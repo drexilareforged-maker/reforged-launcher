@@ -1,0 +1,6 @@
+# The player's own, made on this PC: the map catalog, the launcher's settings, the engines' working folders and logs
+/cache/
+/settings.json
+/data/
+/logs/
+/bridge/__pycache__/

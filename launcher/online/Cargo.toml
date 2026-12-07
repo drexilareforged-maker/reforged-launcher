@@ -1,0 +1,30 @@
+# The launcher's online side (step 6, 2026-11-30): our server's API (HTTPS, its certificate pinned), the game's link
+# through the server's relay (a local UDP port for each other player, as FAF's ICE adapter does), the GPGNet server
+# the game connects to, and a session that runs one online game from the lobby to its replay in the vault.
+# A library for the desktop app (../src-tauri) and a command-line tool (sc64-online) for tests on this PC.
+[package]
+name = "sc64-online"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "sc64_online"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sc64-online"
+path = "src/bin/sc64-online.rs"
+
+[dependencies]
+ureq = { version = "2", features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+sha2 = "0.10"
+# the updates' signatures (verified here; made by sc64-server sign)
+ed25519-dalek = "2"
+# the replay files (a game's length for its result; shared with the server)
+sc64-replay = { path = "../../shared/sc64-replay" }
+
+[profile.release]
+strip = true

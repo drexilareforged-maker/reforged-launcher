@@ -1,0 +1,295 @@
+// The launcher UI's only door to the outside: every call the views make goes through here.
+// In Tauri (window.__TAURI__) each call is a Rust command of the same name (launcher/src-tauri, step 2).
+// In a plain browser it answers from the bundled data and the map catalog, and Launch shows the
+// session file it would write, so the UI can be designed and checked before the Rust side exists.
+// Status: written 2026-11-27.
+
+window.Api = (() => {
+  const tauri = window.__TAURI__ && window.__TAURI__.core;
+  const invoke = (cmd, args) => tauri.invoke(cmd, args || {});
+  const bridged = !tauri && window.SC64_BRIDGE === true;  // (launcher/bridge/serve.py, until Tauri is built)
+  const D = window.LAUNCHER_DATA;
+
+  const mock = {
+    async install() {
+      return { gameDir: "C:\\Games\\Supreme Commander Forged Alliance", source: "preview", gameVersion: "1.6.6", ok: true };
+    },
+    async engines() { return D.engines; },
+    async maps() { return (window.MAP_CATALOG || []).filter((m) => m.players >= 2); },
+    async mods() { return D.mods.map((m) => Object.assign({ builtin: true }, m)); },
+    async replays() { return []; },
+    async saves() { return []; },
+    async logs() { return []; },
+    async content() { return []; },
+    async lanInfo() { return { address: null, port: 16010, network: null }; },
+    async lanGames() { return { ok: true, games: [] }; },
+    async mapShare() { return { ok: false, error: "Opened in a browser." }; },
+    async mapFetch() { return { ok: false, error: "Opened in a browser." }; },
+    async internetInfo() { return { upnp: false, error: "Opened in a browser: the router isn't asked.", port: 16010 }; },
+    async internetPort() { return { ok: false, error: "Opened in a browser." }; },
+    // (in a browser the project's pages open in a new tab, from D.links)
+    async openLink(which) {
+      const l = (D.links || []).find((x) => x.key === which);
+      if (l) window.open(l.url, "_blank", "noopener");
+      return { ok: !!l };
+    },
+    async onlineInfo() { return { ok: true, configured: false, user: null, lobby: null, lines: [], running: false, dev: true }; },
+    async updateCheck() { return { ok: true, configured: false }; },
+    async launch(config) {
+      return { ok: true, preview: true, session: Session.toLua(config), command: Session.command(config) };
+    },
+  };
+
+  // (a replay's time, from the file's: the PC's own clock and format)
+  const dated = (list) =>
+    (list || []).map((r) => Object.assign({}, r, {
+      date: r.date || (r.modified ? new Date(r.modified).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""),
+    }));
+  // The desktop app (launcher/src-tauri, 2026-11-28): engines are its manifests (launcher/engines/*.json: installed or
+  // not, the build on disk, what each can start); mods stay the bundled list until the mod manager; map previews come
+  // over the app's sc64cache scheme. A launch carries the AIs' names, for the notes on what an engine had to change.
+  const withNames = (config) => Object.assign({}, config, { aiNames: Object.fromEntries(D.ais.map((a) => [a.key, a.name])) });
+  const real = {
+    install: () => invoke("install"),
+    engines: () => invoke("engines"),
+    maps: () => invoke("maps"),
+    // (the bundled list: the mods our fork brings and uses by itself (the fixes); then the player's
+    // own, from their mods folder, each a sim mod they turn on here or a UI mod the game's Mods menu turns on)
+    // (the bundled list's "Game" entries are the original game's own mods, which the app now reads from its mods.scd)
+    mods: () => invoke("mods").then((own) => D.mods.filter((m) => m.kind !== "Game").map((m) => Object.assign({ builtin: true }, m)).concat(own || [])),
+    setMod: (uid, on) => invoke("set_mod", { uid, on }),
+    setMuted: (names) => invoke("set_muted", { names }),
+    openFolder: (which) => invoke("open_folder", { which }),  // (the player's maps or mods folder, in Explorer; 2026-11-30)
+    openLink: (which) => invoke("open_link", { which }),  // (Ko-fi, Patreon, Discord, YouTube in the browser: online.json's links; 2026-12-06)
+    refreshMaps: () => invoke("refresh_maps"),
+    engineInstall: (id) => invoke("engine_install", { id }),
+    content: () => invoke("content"),
+    contentInstall: (id) => invoke("content_install", { id }),
+    lanInfo: () => invoke("lan_info"),
+    lanGames: () => invoke("lan_games"),
+    mapShare: (on) => invoke("map_share", { on }),
+    mapFetch: (address, folder) => invoke("map_fetch", { address, folder }),
+    internetInfo: () => invoke("internet_info"),
+    internetPort: (open) => invoke("internet_port", { open }),
+    engineRemove: (id) => invoke("engine_remove", { id }),
+    replays: () => invoke("replays").then(dated),
+    saves: () => invoke("saves").then(dated),
+    launch: (config) => invoke("launch", { config: withNames(config), session: Session.toLua(config) }),
+    launchPreview: (config) => invoke("launch_preview", { config: withNames(config) }),
+    setGameDir: (dir) => invoke("set_game_dir", { dir }),
+    // (a log's start: the launch's stamp in its name, YYYYMMDD-HHMMSS; its file's time is when it was last written)
+    logs: () => invoke("logs").then((list) => dated(list).map((l) => {
+      const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/.exec(l.stamp || "");
+      const started = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+      return Object.assign(l, { started: started ? started.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : l.date });
+    })),
+    readLog: (file) => invoke("read_log", { file }),
+    // Online play and updates (step 6, 2026-11-30: src-tauri/src/online.rs)
+    onlineInfo: () => invoke("online_info"),
+    onlineSignup: (invite, name, password) => invoke("online_signup", { invite, name, password }),
+    onlineSignin: (name, password) => invoke("online_signin", { name, password }),
+    onlineSignout: () => invoke("online_signout"),
+    onlineLobbies: () => invoke("online_lobbies"),
+    onlineHost: (config) => invoke("online_host", { config }),
+    onlineJoin: (config) => invoke("online_join", { config }),
+    onlineLeave: () => invoke("online_leave"),
+    onlineRejoinable: () => invoke("online_rejoinable"),
+    onlineRejoin: (id, config) => invoke("online_rejoin", { id, config }),
+    // (the launcher's lobby, task E: a change, the host's or the player's own; a chat line; the host's Launch with the
+    // session made from the setup it saw; a player sent away)
+    onlineChange: (op, mine) => invoke("online_change", { op, mine: !!mine }),
+    onlineChat: (text) => invoke("online_chat", { text }),
+    onlineLaunch: (session, rev) => invoke("online_launch", { session, rev }),
+    onlineKick: (user) => invoke("online_kick", { user }),
+    onlineResume: (config) => invoke("online_resume", { config }),  // (a saved online game in a lobby of its own: task F)
+    onlineReplays: () => invoke("online_replays"),
+    onlineReplayGet: (id, engine) => invoke("online_replay_get", { id, engine }),
+    updateCheck: () => invoke("update_check"),
+    updateInstall: (kind) => invoke("update_install", { kind }),
+    // Launcher 0.12.0 (2026-12-01: src-tauri/src/extras.rs, discord.rs): players and ratings, the match history, the
+    // vault searched, live games, reports and the admins' tools, the notice and the server's state, the connection
+    // test, the map vault, mods installed and removed, a replay's setup (Rehost), Discord status
+    onlineMe: () => invoke("online_me"),
+    onlinePlayers: (search) => invoke("online_players", { search }),
+    onlinePlayer: (name) => invoke("online_player", { name }),
+    onlineGames: (player) => invoke("online_games", { player }),
+    onlineReplaySearch: (filter) => invoke("online_replay_search", { filter }),
+    onlineReport: (name, reason) => invoke("online_report", { name, reason }),
+    onlineAdmin: (action, body) => invoke("online_admin", { action, body: body || {} }),
+    onlineNotice: () => invoke("online_notice"),
+    onlineStatus: () => invoke("online_status"),
+    onlineLive: () => invoke("online_live"),
+    onlineLiveWatch: (game, engine) => invoke("online_live_watch", { game, engine }),
+    onlineLiveState: () => invoke("online_live_state"),
+    onlineLiveStop: () => invoke("online_live_stop"),
+    netTest: () => invoke("net_test"),
+    vaultMaps: (search) => invoke("vault_maps", { search }),
+    vaultMapGet: (id) => invoke("vault_map_get", { id }),
+    vaultMapPreview: (id) => invoke("vault_map_preview", { id }),
+    vaultMapShare: (o) => invoke("vault_map_share", o),
+    modInstall: (path) => invoke("mod_install", { path }),
+    modRemove: (uid) => invoke("mod_remove", { uid }),
+    replaySetup: (file) => invoke("replay_setup", { file }),
+    discordState: () => invoke("discord_state"),
+    discordSet: (on) => invoke("discord_set", { on }),
+    discordActivity: (activity) => invoke("discord_activity", { activity }),
+    // Launcher 0.13.0 (src-tauri/src/extras2.rs, online.rs, discord.rs): passwords, crash reports, friends, the lobby's
+    // missing map and mods, the 1v1 queue, a Discord friend's Join
+    onlinePassword: (old, nw) => invoke("online_password", { old, new: nw }),
+    onlinePasswordReset: (name, code, nw) => invoke("online_password_reset", { name, code, new: nw }),
+    crashPreview: (file) => invoke("crash_preview", { file }),
+    crashSend: (file, note) => invoke("crash_send", { file, note }),
+    onlineFriends: () => invoke("online_friends"),
+    onlineFriend: (name, add) => invoke("online_friend", { name, add }),
+    onlineWant: (kind, name) => invoke("online_want", { kind, name }),
+    onlineQueue: (join, config) => invoke("online_queue", { join, config }),
+    onlineQueuePoll: (config) => invoke("online_queue_poll", { config }),
+    discordTakeJoin: () => invoke("discord_take_join"),
+    // Launcher 0.15.0 (src-tauri/src/chat.rs): the Chat page (the Reforged chat, private chats, blocks, friends)
+    chatCall: (method, path, body) => invoke("chat_call", { method, path, body: body || null }),
+  };
+
+  const get = (path) => fetch(path, { cache: "no-store" }).then((r) => r.json());
+  const bridge = Object.assign({}, mock, {
+    install: () => get("/api/install"),
+    replays: () => get("/api/replays").then(dated),
+    launch: (config) =>
+      fetch("/api/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-SC64": "1" },
+        body: JSON.stringify({ config, session: Session.toLua(config) }),
+      }).then((r) => r.json()),
+  });
+
+  return Object.assign({ isPreview: !tauri && !bridged }, tauri ? real : bridged ? bridge : mock);
+})();
+
+// The game configuration a lobby hands the engine (FA-Remaster: --session <file>), written as Lua.
+window.Session = (() => {
+  const luaStr = (s) => "'" + String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+  const luaKey = (k) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) ? k : "[" + luaStr(k) + "]");
+  const val = (v) =>
+    typeof v === "boolean" || typeof v === "number" ? String(v)
+    : Array.isArray(v) ? "{" + v.map((x) => ` ${val(x)},`).join("") + " }"
+    : v && typeof v === "object" ? "{" + Object.keys(v).map((k) => ` ${luaKey(k)} = ${val(v[k])},`).join("") + " }"
+    : luaStr(v);
+
+  function build(config) {
+    const D = window.LAUNCHER_DATA;
+    const factionIds = [1, 2, 3, 4];
+    const mods = new Set();
+    const players = config.slots
+      .filter((s) => s.kind !== "open")
+      .map((s, i) => {
+        // (an AI this launcher doesn't list, as an online lobby made by an older launcher may hold: the Reforged AI)
+        const ai = s.kind === "ai" ? (D.ais.find((a) => a.key === s.ai) || D.ais.find((a) => a.key === "reforged")) : null;
+        if (ai && ai.mod) mods.add(ai.mod);
+        const faction = s.faction === 0 ? factionIds[Math.floor(Math.random() * 4)] : s.faction;
+        // (an online lobby's: each player by their account's id and name, the AIs the host's, as a game lobby owns
+        // them; a skirmish's one player is owner 1)
+        return {
+          AIPersonality: ai ? ai.key : "",
+          // (the colours are twenty since launcher 0.10.0, the original game's ten and ours: a number past them, as a
+          // lobby made by an older launcher may hold, is brought within them)
+          ArmyColor: ((Math.max(1, s.color || 1) - 1) % D.colors.length) + 1,
+          PlayerColor: ((Math.max(1, s.color || 1) - 1) % D.colors.length) + 1,
+          Civilian: false,
+          Faction: faction,
+          Human: s.kind === "human",
+          OwnerID: s.kind === "human" ? (s.owner || "1") : (config.aiOwner || ""),
+          PlayerName: s.kind === "human" ? (s.name || config.playerName) : (ai ? ai.name : "AI"),
+          StartSpot: s.spot,
+          Team: s.team === 0 ? i + 2 : s.team + 1,
+          Ready: true,
+        };
+      });
+    // As the game's lobby launches: every option at its default (lobby-defaults.js: the original game's own lobby
+    // options), then what this launcher fixes, then the player's choices.
+    const options = Object.assign(
+      {},
+      window.LOBBY_DEFAULTS || {},
+      {
+        ScenarioFile: `/maps/${config.map}/${config.map}_scenario.lua`,
+        // (observing allowed, as a game lobby sets it in every single-player game: a player who spectates may switch
+        // between the armies' views and the whole map, and one defeated may watch on; false before 2026-11-29)
+        AllowObservers: true,
+        Timeouts: "-1",
+        // (starts as the launcher sets them: the original's own default would shuffle them)
+        TeamSpawn: "fixed",
+      },
+      config.options
+    );
+    // (units that can't be built: kept as "T4,NUKET3ML", the game takes its list of presets; none: no restriction)
+    const restricted = String(options.RestrictedCategories || "").split(",").map((s) => s.trim()).filter((s) => /^[A-Z0-9_]+$/.test(s));
+    if (restricted.length) options.RestrictedCategories = restricted;
+    else delete options.RestrictedCategories;
+    // (the player's sim mods turned on, as a lobby's host puts his in GameMods: config.mods, [{uid, info}] from the
+    // app's mods list; 2026-11-28)
+    const modInfo = {};
+    (config.mods || []).forEach((m) => { if (m && m.uid) { mods.add(m.uid); if (m.info) modInfo[m.uid] = m.info; } });
+    // Spectating (no slot is the player's): he is the game's one observer, owner 1 as a player would be (the engine
+    // gives him the session's first command source, which commands no army, and no focus army: the whole map).
+    // An online lobby's observers are its members without a start.
+    const observers = config.observers ? config.observers.map((o) => ({ PlayerName: o.name, OwnerID: o.owner, Human: true, Ready: true }))
+      : players.some((p) => p.Human) ? [] : [{ PlayerName: config.playerName, OwnerID: "1", Human: true, Ready: true }];
+    return { GameMods: [...mods], GameOptions: options, Observers: observers, PlayerOptions: players, modInfo };
+  }
+
+  // A launcher lobby's setup (the server's, step 6 task E) as build() takes a battle: a player's start theirs (owner:
+  // their account's id), the AIs the host's, the members without a start observers. The options are the Skirmish
+  // page's defaults with the host's choices over them.
+  function fromLobby(lobby) {
+    const D = window.LAUNCHER_DATA;
+    const s = lobby.setup || {};
+    const names = Object.fromEntries((lobby.members || []).map((m) => [m.id, m.name]));
+    return {
+      map: s.map,
+      options: Object.assign(Object.fromEntries(D.options.map((o) => [o.key, o.def])), s.options || {}),
+      mods: s.mods || [],
+      slots: (s.slots || []).map((x) => ({
+        spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: x.ai, faction: x.faction, team: x.team, color: x.color,
+        owner: x.kind === "player" ? String(x.user) : "", name: x.kind === "player" ? names[x.user] || "Player" : "",
+      })),
+      // (the AIs belong to nobody: with the host's command source they were defeated when the host left, the game's
+      // rule for an abandoned army; task F)
+      aiOwner: "",
+      observers: (s.observers || []).map((u) => ({ name: names[u] || "Observer", owner: String(u) })),
+      playerName: names[lobby.host_id] || "Host",
+    };
+  }
+
+  function toLua(config) {
+    const g = build(config);
+    const lines = ["-- Written by the SupCom 64 launcher. The game configuration a lobby hands the engine.", "GameConfig = {"];
+    lines.push("  GameMods = {");
+    g.GameMods.forEach((uid) => {
+      const info = g.modInfo[uid] || { uid };
+      const body = Object.keys(info).sort().map((k) => `${k} = ${val(info[k])}`).join(", ");
+      lines.push(`    { ${body} },`);
+    });
+    lines.push("  },", "  GameOptions = {");
+    Object.keys(g.GameOptions).sort().forEach((k) => lines.push(`    ${k} = ${val(g.GameOptions[k])},`));
+    lines.push("  },", "  Observers = {");
+    g.Observers.forEach((o, k) => {
+      const body = Object.keys(o).sort().map((key) => `${key} = ${val(o[key])}`).join(", ");
+      lines.push(`    [${k + 1}] = { ${body} },`);
+    });
+    lines.push("  },", "  PlayerOptions = {");
+    // Keyed by start position, as a game lobby keys them: the engine gives PlayerOptions[n] the map's n-th army
+    // (sim/session.cpp). (Before 2026-11-28 they were numbered 1, 2, 3 with the open slots left out, so an open
+    // slot shifted every army after it to another start.)
+    g.PlayerOptions.forEach((p) => {
+      const body = Object.keys(p).sort().map((k) => `${k} = ${val(p[k])}`).join(", ");
+      lines.push(`    [${p.StartSpot}] = { ${body} },`);
+    });
+    lines.push("  },", "}");
+    return lines.join("\n") + "\n";
+  }
+
+  function command(config) {
+    const mode = config.fullscreen ? "--fullscreen" : "--window --size " + config.size;
+    return `moho64ui.exe --init play\\init_play.lua --session <this file> ${mode}`;
+  }
+
+  return { build, toLua, command, fromLobby };
+})();

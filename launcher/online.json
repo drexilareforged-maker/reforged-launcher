@@ -1,0 +1,13 @@
+{
+  "server": "https://207.148.13.142:16500",
+  "pin": "a935ae284babc4333ac3e9c76fe736c4ac1136e6402d1709b469be5462122be0",
+  "update_key": "ca29c86e9504e8fe3b2d61101995de147d88daf42c477f0abc436eeedf7eeeaa",
+  "discord_app_id": "1578902233523818578",
+  "links": {
+    "kofi": "https://ko-fi.com/reforgedprojects",
+    "patreon": "https://www.patreon.com/cw/ReforgedProjects",
+    "discord": "https://discord.gg/Jf9KnfsHf",
+    "youtube": "https://www.youtube.com/channel/UC1tOkNCsOZBtmi5TR_DjiDg",
+    "faremastered": "https://github.com/invictus-1/FA-Remaster"
+  }
+}

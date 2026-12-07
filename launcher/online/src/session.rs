@@ -1,0 +1,892 @@
+// One online game, from a lobby on our server to its replay in the vault. The launcher has hosted or joined the
+// lobby (the API's answer: the lobby, this member's relay ticket, who this player is); this starts the game with the
+// GPGNet link, drives FAF's lobby in it, and follows the server's lobby events:
+//   the game says GameState Idle      -> CreateLobby [0, its lobby port, name, id, 1]
+//   the game says GameState Lobby     -> the host: HostGame [map, game name]; a joiner: JoinGame [the host's local
+//                                        port, host name, host id], and ConnectToPeer for each other player there
+//   the server: someone joined        -> a joiner: ConnectToPeer for them (the host's lobby takes joiners itself)
+//   the server: someone left          -> DisconnectFromPeer
+//   the game says GameState Launching -> the host tells the server (the lobby leaves the list)
+//   the game ends                     -> its replay goes to the vault (when it was launched); the lobby is left
+// Every player is reached through the relay: the game sees them at local ports (link.rs).
+use crate::api::Api;
+use crate::gpgnet::{self, Arg, Message};
+use crate::link::{self, Link};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::net::ToSocketAddrs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+pub enum Role {
+    Host { map: String, game_name: String },
+    Join,
+}
+
+/// How the game is started: the program and its arguments (the session adds --gpgnet), its working folder, and the
+/// folder its replays are written in (for the vault).
+pub struct Plan {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    pub replays: Option<PathBuf>,
+    /// (0.13.0) the game scripts' own arguments, after the engine's "--": always the very last
+    pub tail: Vec<String>,
+}
+
+pub struct Outcome {
+    pub launched: bool,
+    pub replay_id: Option<i64>,
+    pub exit_code: Option<i32>,
+}
+
+enum Ev {
+    Gpg(Option<Message>),
+    Lobby(Value),
+    LobbyClosed,
+    Exited(Option<i32>),
+}
+
+fn gpg_wrap(m: Option<Message>) -> Ev {
+    Ev::Gpg(m)
+}
+
+fn s(v: &str) -> Arg {
+    Arg::Str(v.to_string())
+}
+
+/// The newest replay in `dir` (any depth) written after `since`.
+pub fn newest_replay(dir: &Path, since: SystemTime) -> Option<PathBuf> {
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().map_or(false, |x| x.eq_ignore_ascii_case("SCFAReplay")) {
+                if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
+                    if t >= since && best.as_ref().map_or(true, |b| t > b.0) {
+                        best = Some((t, p));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+fn url_escape(text: &str) -> String {
+    text.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) })
+        .collect()
+}
+
+/// Runs the game to its end. `say` gets a line for each step (for the launcher's page and its log); `stop` set
+/// ends it early (the game is closed). The lobby is left at the end either way.
+pub fn run(api: &Api, token: &str, role: Role, joined: &Value, plan: &Plan, stop: Arc<AtomicBool>, say: &(dyn Fn(&str) + Sync)) -> Result<Outcome, String> {
+    let lobby = &joined["lobby"];
+    let lobby_id = lobby["id"].as_u64().ok_or("the server's answer has no lobby")?;
+    let me_id = joined["you"]["id"].as_i64().ok_or("the server's answer has no player")?;
+    let me_name = joined["you"]["name"].as_str().unwrap_or("Player").to_string();
+    let host_id = lobby["host_id"].as_i64().unwrap_or(-1);
+    let ticket: [u8; 16] = crate::api::unhex(joined["ticket"].as_str().unwrap_or("")).and_then(|t| t.try_into().ok()).ok_or("the server's answer has no relay ticket")?;
+    let mut members: HashMap<i64, String> = HashMap::new();
+    for m in lobby["members"].as_array().cloned().unwrap_or_default() {
+        if let (Some(id), Some(name)) = (m["id"].as_i64(), m["name"].as_str()) {
+            members.insert(id, name.to_string());
+        }
+    }
+    let host_name = members.get(&host_id).cloned().unwrap_or_else(|| lobby["host"].as_str().unwrap_or("Host").to_string());
+    let leave = || {
+        let _ = api.call("POST", &format!("/api/v1/lobbies/{}/leave", lobby_id), Some(token), None);
+    };
+
+    // the relay, and the game's link through it
+    let info = api.call("GET", "/api/v1/info", None, None)?;
+    let relay_port = info["relay_port"].as_u64().ok_or("the server names no relay port")? as u16;
+    let relay_addr = (api.host().as_str(), relay_port).to_socket_addrs().map_err(|e| format!("the relay's address: {}", e))?.find(|a| a.is_ipv4()).ok_or("the relay has no IPv4 address")?;
+    let game_port = link::free_udp_port().map_err(|e| e.to_string())?;
+    let link = Link::start(relay_addr, ticket, game_port).map_err(|e| format!("the relay link: {}", e))?;
+    for &id in members.keys() {
+        if id != me_id {
+            let _ = link.peer_port(id);
+        }
+    }
+
+    // the game, with the GPGNet link
+    let server = gpgnet::Server::listen().map_err(|e| format!("the game's link: {}", e))?;
+    let (tx, rx) = mpsc::channel::<Ev>();
+    let started = SystemTime::now();
+    let mut cmd = std::process::Command::new(&plan.exe);
+    cmd.args(&plan.args).arg("--gpgnet").arg(format!("127.0.0.1:{}", server.port())).args(&plan.tail);
+    if let Some(c) = &plan.cwd {
+        cmd.current_dir(c);
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        leave();
+        format!("the game could not be started: {}", e)
+    })?;
+    say("The game is starting");
+    let conn = match server.accept(Duration::from_secs(90), tx.clone(), gpg_wrap) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = child.kill();
+            leave();
+            link.stop();
+            return Err(format!("the game didn't connect to the launcher: {}", e));
+        }
+    };
+    let pid = child.id();
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let code = child.wait().ok().and_then(|s| s.code());
+            let _ = tx.send(Ev::Exited(code));
+        });
+    }
+    // the server's lobby events
+    let polling = Arc::new(AtomicBool::new(true));
+    {
+        let (api, token, tx, polling) = (api.clone(), token.to_string(), tx.clone(), polling.clone());
+        let mut after = lobby["seq"].as_u64().unwrap_or(0);
+        std::thread::spawn(move || {
+            let mut failures = 0;
+            while polling.load(Ordering::Relaxed) {
+                match api.call("GET", &format!("/api/v1/lobbies/{}/events?after={}&wait=20", lobby_id, after), Some(&token), None) {
+                    Ok(v) => {
+                        failures = 0;
+                        for e in v["events"].as_array().cloned().unwrap_or_default() {
+                            after = after.max(e["seq"].as_u64().unwrap_or(after));
+                            let _ = tx.send(Ev::Lobby(e));
+                        }
+                        if v["closed"].as_bool() == Some(true) {
+                            let _ = tx.send(Ev::LobbyClosed);
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        failures += 1;
+                        std::thread::sleep(Duration::from_secs(if failures > 3 { 5 } else { 1 }));
+                    }
+                }
+            }
+        });
+    }
+
+    let is_host = matches!(role, Role::Host { .. });
+    let send = |m: Message, say: &(dyn Fn(&str) + Sync)| {
+        if conn.send(&m).is_err() {
+            say("The game's link is gone");
+        }
+    };
+    let mut in_lobby = false;
+    let mut connected: HashSet<i64> = HashSet::new();
+    let mut launched = false;
+    let mut exit_code = None;
+    let connect = |id: i64, name: &str, connected: &mut HashSet<i64>| -> Option<Message> {
+        if id == me_id || id == host_id || connected.contains(&id) {
+            return None;
+        }
+        let port = link.peer_port(id).ok()?;
+        connected.insert(id);
+        Some(Message::new("ConnectToPeer", vec![s(&format!("127.0.0.1:{}", port)), s(name), Arg::Int(id as i32)]))
+    };
+    let mut last_report = Instant::now();
+    let mut killed = false;
+    let mut close_at: Option<Instant> = None;
+    loop {
+        if (stop.load(Ordering::Relaxed) || close_at.map_or(false, |t| Instant::now() >= t)) && !killed {
+            killed = true;
+            say("Closing the game");
+            kill(pid);
+        }
+        let ev = match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(e) => e,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if last_report.elapsed() > Duration::from_secs(60) {
+                    let (o, i) = link.counts();
+                    say(&format!("The relay: {} packets out, {} in{}", o, i, if link.bound() { "" } else { " (the relay hasn't answered)" }));
+                    last_report = Instant::now();
+                }
+                continue;
+            }
+            Err(_) => break,
+        };
+        match ev {
+            Ev::Gpg(Some(m)) => {
+                if m.command == "GameState" {
+                    let state = m.arg(0);
+                    match state.as_str() {
+                        "Idle" => send(Message::new("CreateLobby", vec![Arg::Int(0), Arg::Int(game_port as i32), s(&me_name), Arg::Int(me_id as i32), Arg::Int(1)]), say),
+                        "Lobby" if !in_lobby => {
+                            in_lobby = true;
+                            match &role {
+                                Role::Host { map, game_name } => {
+                                    say("Your lobby is open: players who join appear in it");
+                                    send(Message::new("HostGame", vec![s(map), s(game_name)]), say);
+                                }
+                                Role::Join => {
+                                    let port = match link.peer_port(host_id) {
+                                        Ok(p) => p,
+                                        Err(e) => {
+                                            say(&format!("The link to the host could not be made: {}", e));
+                                            kill(pid);
+                                            continue;
+                                        }
+                                    };
+                                    say(&format!("Joining {}'s lobby", host_name));
+                                    send(Message::new("JoinGame", vec![s(&format!("127.0.0.1:{}", port)), s(&host_name), Arg::Int(host_id as i32)]), say);
+                                    let others: Vec<(i64, String)> = members.iter().map(|(k, v)| (*k, v.clone())).collect();
+                                    for (id, name) in others {
+                                        if let Some(msg) = connect(id, &name, &mut connected) {
+                                            send(msg, say);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "Launching" if !launched => {
+                            launched = true;
+                            say("The game has started");
+                            if is_host {
+                                let _ = api.call("POST", &format!("/api/v1/lobbies/{}/launched", lobby_id), Some(token), None);
+                            }
+                        }
+                        "Ended" => say("The game has ended"),
+                        _ => {}
+                    }
+                }
+            }
+            Ev::Gpg(None) => {}
+            Ev::Lobby(e) => {
+                let kind = e["kind"].as_str().unwrap_or("");
+                let id = e["user"]["id"].as_i64().unwrap_or(-1);
+                let name = e["user"]["name"].as_str().unwrap_or("").to_string();
+                match kind {
+                    "joined" if id != me_id => {
+                        if members.insert(id, name.clone()).is_none() {
+                            say(&format!("{} joined", name));
+                        }
+                        let _ = link.peer_port(id);
+                        if !is_host && in_lobby {
+                            if let Some(msg) = connect(id, &name, &mut connected) {
+                                send(msg, say);
+                            }
+                        }
+                    }
+                    "left" if id != me_id => {
+                        if members.remove(&id).is_some() {
+                            say(&format!("{} left", name));
+                        }
+                        connected.remove(&id);
+                        // (the host leaving before the game closes the lobby: LobbyClosed below ends this game's)
+                        if in_lobby && !launched && id != host_id {
+                            send(Message::new("DisconnectFromPeer", vec![Arg::Int(id as i32)]), say);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ev::LobbyClosed => {
+                // Before the game: the lobby is gone, so this player's game closes (asked to, then made to). Once the
+                // game runs, the server's lobby closing changes nothing here.
+                if !launched && !is_host && close_at.is_none() {
+                    say("The host closed the lobby");
+                    send(Message::new("Exit", vec![]), say);
+                    close_at = Some(Instant::now() + Duration::from_secs(4));
+                }
+            }
+            Ev::Exited(code) => {
+                exit_code = code;
+                break;
+            }
+        }
+    }
+    polling.store(false, Ordering::Relaxed);
+    let (o, i) = link.counts();
+    say(&format!("The game closed; the relay carried {} packets out and {} in", o, i));
+    link.stop();
+
+    // the replay to the vault
+    let mut replay_id = None;
+    if launched {
+        if let Some(file) = plan.replays.as_ref().and_then(|d| newest_replay(d, started)) {
+            match std::fs::read(&file) {
+                Ok(bytes) => {
+                    // (the game's own id: the server names the replay from the lobby and keeps one for the game, the
+                    // longest of its players' copies; the title here is for a server that no longer knows the lobby)
+                    let map = lobby["map"].as_str().unwrap_or("");
+                    let title = lobby["name"].as_str().unwrap_or("Online game");
+                    let path = format!("/api/v1/replays?game={}&title={}&map={}&players={}", url_escape(lobby["game"].as_str().unwrap_or("")), url_escape(title), url_escape(map),
+                        url_escape(&me_name));
+                    match api.post_bytes(&path, token, &bytes) {
+                        Ok(v) => {
+                            replay_id = v["id"].as_i64();
+                            say(&format!("The replay is in the vault (#{}{})", replay_id.unwrap_or(0), if v["new"].as_bool() == Some(true) { "" } else { ", another player's copy kept" }));
+                        }
+                        Err(e) => say(&format!("The replay could not go to the vault: {}", e)),
+                    }
+                }
+                Err(e) => say(&format!("The replay could not be read: {}", e)),
+            }
+        } else {
+            say("No replay of this game was found for the vault");
+        }
+    }
+    leave();
+    Ok(Outcome { launched, replay_id, exit_code })
+}
+
+// --- the launcher's lobby (task E, 2026-11-30): the game started straight into the battle ---
+
+pub enum DirectRole {
+    /// The host's game gets the setup: the session text the launcher made from the lobby's setup, as Skirmish's
+    /// `--session` file (`GameConfig = {...}`, checked as that is), and it starts the battle.
+    Host { session: String, map: String, game_name: String },
+    Join,
+    /// (0.13.0) Back into the battle under way, which this player left: the game catches up from the battle's replay
+    /// (this file, kept growing from the server: follow_live_as), then plays on with the others (the engine's rejoin).
+    Rejoin { file: std::path::PathBuf },
+}
+
+/// What else a start of the launcher's lobby needs (task F): a resumed game's save (this PC's copy and its SHA-256),
+/// and this copy's game build, written beside a save made during the battle.
+#[derive(Default, Clone)]
+pub struct DirectExtras {
+    pub resume: Option<(String, String)>,
+    pub build: String,
+}
+
+/// The seats beside a saved online game (`<save>.sc64.json`, task F): what the launcher resumes it from. The armies
+/// are the game's own (its header's owners: a resumed game keeps the first game's), each seat a player's or an AI's;
+/// a player who left during the battle has the AI's seat now.
+pub fn save_sidecar(lobby: &Value, saved_by: &Value, label: &str, build: &str, gone: &HashSet<i64>) -> Value {
+    let setup = &lobby["setup"];
+    let names: HashMap<i64, String> = lobby["members"].as_array().cloned().unwrap_or_default().iter()
+        .filter_map(|m| Some((m["id"].as_i64()?, m["name"].as_str()?.to_string()))).collect();
+    let mut seats = Vec::new();
+    for s in setup["slots"].as_array().cloned().unwrap_or_default() {
+        let kind = s["kind"].as_str().unwrap_or("open");
+        if kind != "player" && kind != "ai" {
+            continue;
+        }
+        // (the army's owner in the game: the save's own seat when this game was itself resumed, else who sat there)
+        let owner = s["seat_of"].as_i64().or(s["user"].as_i64());
+        // (whoever played it left during the battle, or nobody sat in it when this game resumed: the AI's now)
+        let left = s["user"].as_i64().map_or(true, |u| gone.contains(&u));
+        let mut seat = serde_json::json!({ "spot": s["spot"], "faction": s["faction"], "team": s["team"], "color": s["color"] });
+        if kind == "player" && !left {
+            seat["kind"] = serde_json::json!("player");
+            seat["user"] = serde_json::json!(owner);
+            let name = s["seat_name"].as_str().filter(|n| !n.is_empty()).map(str::to_string)
+                .or_else(|| owner.and_then(|o| names.get(&o).cloned())).unwrap_or_else(|| "Player".into());
+            seat["name"] = serde_json::json!(name);
+        } else if kind == "player" {
+            seat["kind"] = serde_json::json!("ai");
+            seat["ai"] = serde_json::json!("reforged");
+            seat["was"] = serde_json::json!(s["seat_name"].as_str().filter(|n| !n.is_empty()).map(str::to_string)
+                .or_else(|| owner.and_then(|o| names.get(&o).cloned())));
+        } else {
+            seat["kind"] = serde_json::json!("ai");
+            seat["ai"] = s["ai"].clone();
+        }
+        seats.push(seat);
+    }
+    let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    serde_json::json!({
+        "format": 1, "name": label, "lobby": lobby["name"], "game": lobby["game"], "map": setup["map"], "options": setup["options"],
+        "mods": setup["mods"], "seats": seats, "build": build, "saved": now, "saved_by": saved_by["name"],
+    })
+}
+
+fn lua_string(s: &str) -> String {
+    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'").replace('\n', " ").replace('\r', " "))
+}
+
+fn lua_value(v: &Value) -> String {
+    match v {
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => lua_string(s),
+        _ => "''".into(),
+    }
+}
+
+/// The game configuration a resumed game's host starts with (task F), as a Skirmish session's text is (a plain table,
+/// GameConfig = {...}): the save's file on this PC and who sits in each seat now (SC64Resume: the engine takes the rest
+/// from the save itself), and for the starting screen's checks the map, the mods and the seated players.
+pub fn resume_session(lobby: &Value, file: &str) -> String {
+    let setup = &lobby["setup"];
+    let map = setup["map"].as_str().unwrap_or("");
+    let names: HashMap<i64, String> = lobby["members"].as_array().cloned().unwrap_or_default().iter()
+        .filter_map(|m| Some((m["id"].as_i64()?, m["name"].as_str()?.to_string()))).collect();
+    let mut out = vec!["-- Written by the SupCom 64 launcher: a saved online game resumed.".to_string(), "GameConfig = {".into(), "  GameMods = {".into()];
+    for m in setup["mods"].as_array().cloned().unwrap_or_default() {
+        if let Some(uid) = m["uid"].as_str() {
+            out.push(format!("    {{ uid = {} }},", lua_string(uid)));
+        }
+    }
+    out.push("  },".into());
+    out.push("  GameOptions = {".into());
+    out.push(format!("    ScenarioFile = {},", lua_string(&format!("/maps/{}/{}_scenario.lua", map, map))));
+    for (k, v) in setup["options"].as_object().cloned().unwrap_or_default() {
+        if k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && k != "ScenarioFile" {
+            out.push(format!("    {} = {},", k, lua_value(&v)));
+        }
+    }
+    out.push("  },".into());
+    out.push("  Observers = {".into());
+    out.push("  },".into());
+    out.push("  PlayerOptions = {".into());
+    let mut seats = Vec::new();
+    for s in setup["slots"].as_array().cloned().unwrap_or_default() {
+        let (Some(spot), Some(user)) = (s["spot"].as_u64(), s["user"].as_i64()) else { continue };
+        if s["kind"].as_str() != Some("player") {
+            continue;
+        }
+        let owner = s["seat_of"].as_i64().unwrap_or(user);
+        seats.push((owner, user));
+        let color = s["color"].as_u64().unwrap_or(1);
+        out.push(format!("    [{}] = {{ AIPersonality = '', ArmyColor = {}, Civilian = false, Faction = {}, Human = true, OwnerID = {}, PlayerColor = {}, PlayerName = {}, Ready = true, StartSpot = {}, Team = {} }},",
+            spot, color, s["faction"].as_u64().unwrap_or(0), lua_string(&user.to_string()), color,
+            lua_string(names.get(&user).map(String::as_str).unwrap_or("Player")), spot, s["team"].as_u64().unwrap_or(0) + 1));
+    }
+    out.push("  },".into());
+    out.push(format!("  SC64Resume = {{ File = {}, Seats = {{", lua_string(file)));
+    for (owner, user) in seats {
+        out.push(format!("    [{}] = {},", lua_string(&owner.to_string()), lua_string(&user.to_string())));
+    }
+    out.push("  } },".into());
+    out.push("}".into());
+    out.join("\n") + "\n"
+}
+
+pub struct DirectOutcome {
+    pub launched: bool,
+    pub replay_id: Option<i64>,
+    pub exit_code: Option<i32>,
+    /// The start was called off before the battle (a game's check, a player gone): why. The players are back in
+    /// the lobby, which they haven't left.
+    pub cancelled: Option<String>,
+}
+
+/// One start of a launcher's lobby, its setup settled (the server's "launch" event): every member's game connects
+/// to the others through the relay, with no lobby screen, and the host's checks and launches. `lobby` is the
+/// lobby as the server gave it at the launch; `ticket` and `me` this member's (from hosting or joining).
+///   the game says GameState Idle      -> CreateLobby [1 (FAF's automatch kind: no lobby screen), its port, name, id, 1]
+///   the game says GameState Lobby     -> the host: SC64Setup [the session text], then HostGame [map, game name];
+///                                        a joiner: JoinGame [the host's local port, host name, host id], and
+///                                        ConnectToPeer for each other member
+///   the game says SC64Problem [text]  -> the start is cancelled on the server (everyone back in the lobby)
+///   the server: cancelled             -> this game closes (asked to, then made to)
+///   the game says GameState Launching -> the battle has begun (the host tells the server)
+///   the game says GameResult [army, result, name] -> kept (0.12.0: each army's end, reported to the server at the
+///                                        game's end, for the ratings and the match history)
+///   the battle runs                   -> its replay sent to the server every 10 s as it grows (0.12.0: live replays)
+///   the game ends                     -> the result reported, its replay to the vault, and the lobby is left; or,
+///                                        before the battle, the start is cancelled ("<name>'s game closed")
+pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticket: [u8; 16], me: &Value, plan: &Plan, stop: Arc<AtomicBool>,
+                  extras: &DirectExtras, say: &(dyn Fn(&str) + Sync)) -> Result<DirectOutcome, String> {
+    let mut gone: HashSet<i64> = HashSet::new();
+    let lobby_id = lobby["id"].as_u64().ok_or("the server's answer has no lobby")?;
+    let me_id = me["id"].as_i64().ok_or("the server's answer has no player")?;
+    let me_name = me["name"].as_str().unwrap_or("Player").to_string();
+    let host_id = lobby["host_id"].as_i64().unwrap_or(-1);
+    let mut members: HashMap<i64, String> = HashMap::new();
+    for m in lobby["members"].as_array().cloned().unwrap_or_default() {
+        if let (Some(id), Some(name)) = (m["id"].as_i64(), m["name"].as_str()) {
+            members.insert(id, name.to_string());
+        }
+    }
+    let host_name = members.get(&host_id).cloned().unwrap_or_else(|| lobby["host"].as_str().unwrap_or("Host").to_string());
+    let is_host = matches!(role, DirectRole::Host { .. });
+    let cancel = |why: &str| {
+        let _ = api.call("POST", &format!("/api/v1/lobbies/{}/cancel", lobby_id), Some(token), Some(&serde_json::json!({ "why": why })));
+    };
+
+    let info = api.call("GET", "/api/v1/info", None, None)?;
+    let relay_port = info["relay_port"].as_u64().ok_or("the server names no relay port")? as u16;
+    let relay_addr = (api.host().as_str(), relay_port).to_socket_addrs().map_err(|e| format!("the relay's address: {}", e))?.find(|a| a.is_ipv4()).ok_or("the relay has no IPv4 address")?;
+    let game_port = link::free_udp_port().map_err(|e| e.to_string())?;
+    let link = Link::start(relay_addr, ticket, game_port).map_err(|e| format!("the relay link: {}", e))?;
+    for &id in members.keys() {
+        if id != me_id {
+            let _ = link.peer_port(id);
+        }
+    }
+
+    // (0.13.0, rejoining: the battle's replay so far, kept growing from the server while the game catches up from it)
+    let follow_stop = Arc::new(AtomicBool::new(false));
+    if let DirectRole::Rejoin { file } = &role {
+        let game = lobby["game"].as_str().unwrap_or("").to_string();
+        let _ = std::fs::remove_file(file);
+        let (api2, token2, file2, stop2) = (api.clone(), token.to_string(), file.clone(), follow_stop.clone());
+        let have = Arc::new(Mutex::new(0u64));
+        let have2 = have.clone();
+        std::thread::spawn(move || {
+            let r = crate::extra::follow_live_as(&api2, &token2, &game, &file2, &stop2, Some(me_id), |n, _| *have2.lock().unwrap() = n);
+            if let Err(e) = r {
+                eprintln!("sc64-online: the battle's replay could not be followed: {}", e);
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(60);
+        while *have.lock().unwrap() < 4096 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let n = *have.lock().unwrap();
+        if n == 0 {
+            follow_stop.store(true, Ordering::Relaxed);
+            link.stop();
+            return Err("the battle's replay could not be had from the server".into());
+        }
+        say(&format!("The battle's replay so far: {} KB; the game catches up from it", n / 1024));
+    }
+    let server = gpgnet::Server::listen().map_err(|e| format!("the game's link: {}", e))?;
+    let (tx, rx) = mpsc::channel::<Ev>();
+    let started = SystemTime::now();
+    let mut cmd = std::process::Command::new(&plan.exe);
+    cmd.args(&plan.args).arg("--gpgnet").arg(format!("127.0.0.1:{}", server.port())).args(&plan.tail);
+    if let Some(c) = &plan.cwd {
+        cmd.current_dir(c);
+    }
+    let rejoining = matches!(role, DirectRole::Rejoin { .. });
+    let mut child = cmd.spawn().map_err(|e| {
+        let why = format!("{}'s game could not be started: {}", me_name, e);
+        if !rejoining {
+            cancel(&why);
+        }
+        why
+    })?;
+    say("The game is starting");
+    let conn = match server.accept(Duration::from_secs(90), tx.clone(), gpg_wrap) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = child.kill();
+            link.stop();
+            let why = format!("{}'s game didn't connect to its launcher.", me_name);
+            cancel(&why);
+            return Err(format!("the game didn't connect to the launcher: {}", e));
+        }
+    };
+    let pid = child.id();
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let code = child.wait().ok().and_then(|s| s.code());
+            let _ = tx.send(Ev::Exited(code));
+        });
+    }
+    let polling = Arc::new(AtomicBool::new(true));
+    {
+        let (api, token, tx, polling) = (api.clone(), token.to_string(), tx.clone(), polling.clone());
+        let mut after = lobby["seq"].as_u64().unwrap_or(0);
+        std::thread::spawn(move || {
+            let mut failures = 0;
+            while polling.load(Ordering::Relaxed) {
+                match api.call("GET", &format!("/api/v1/lobbies/{}/events?after={}&wait=20", lobby_id, after), Some(&token), None) {
+                    Ok(v) => {
+                        failures = 0;
+                        for e in v["events"].as_array().cloned().unwrap_or_default() {
+                            after = after.max(e["seq"].as_u64().unwrap_or(after));
+                            let _ = tx.send(Ev::Lobby(e));
+                        }
+                        if v["closed"].as_bool() == Some(true) {
+                            let _ = tx.send(Ev::LobbyClosed);
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        failures += 1;
+                        std::thread::sleep(Duration::from_secs(if failures > 3 { 5 } else { 1 }));
+                    }
+                }
+            }
+        });
+    }
+
+    let send = |m: Message, say: &(dyn Fn(&str) + Sync)| {
+        if conn.send(&m).is_err() {
+            say("The game's link is gone");
+        }
+    };
+    let mut in_lobby = false;
+    let mut launched = false;
+    let mut exit_code = None;
+    let mut cancelled: Option<String> = None;
+    let mut killed = false;
+    let mut close_at: Option<Instant> = None;
+    let mut last_report = Instant::now();
+    let mut results = crate::extra::Results::default();
+    let mut live: Option<crate::extra::LiveSender> = None;
+    loop {
+        if (stop.load(Ordering::Relaxed) || close_at.map_or(false, |t| Instant::now() >= t)) && !killed {
+            killed = true;
+            say("Closing the game");
+            kill(pid);
+        }
+        let ev = match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(e) => e,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if last_report.elapsed() > Duration::from_secs(60) {
+                    let (o, i) = link.counts();
+                    say(&format!("The relay: {} packets out, {} in{}", o, i, if link.bound() { "" } else { " (the relay hasn't answered)" }));
+                    last_report = Instant::now();
+                }
+                continue;
+            }
+            Err(_) => break,
+        };
+        // (closing before the battle: asked to, then made to after 4 s)
+        let mut close = |why: String, said: &str, close_at: &mut Option<Instant>| {
+            if close_at.is_none() {
+                say(said);
+                send(Message::new("Exit", vec![]), say);
+                *close_at = Some(Instant::now() + Duration::from_secs(4));
+            }
+            cancelled.get_or_insert(why);
+        };
+        match ev {
+            Ev::Gpg(Some(m)) => match m.command.as_str() {
+                "GameState" => match m.arg(0).as_str() {
+                    "Idle" if rejoining => {
+                        // (0.13.0) [the replay so far, this player's id, the relay link's port, then each player still in it]
+                        if let DirectRole::Rejoin { file } = &role {
+                            let mut args = vec![s(&file.display().to_string()), Arg::Int(me_id as i32), Arg::Int(game_port as i32)];
+                            let mut n = 0;
+                            for (&id, _) in &members {
+                                if id == me_id {
+                                    continue;
+                                }
+                                if let Ok(port) = link.peer_port(id) {
+                                    args.push(s(&format!("127.0.0.1:{}", port)));
+                                    args.push(Arg::Int(id as i32));
+                                    n += 1;
+                                }
+                            }
+                            say(&format!("Back into the battle: catching up, then playing on with {} player(s)", n));
+                            send(Message::new("ReforgedRejoin", args), say);
+                            launched = true;
+                            if let (Some(dir), Some(game)) = (plan.replays.as_ref(), lobby["game"].as_str()) {
+                                live = Some(crate::extra::LiveSender::start(api.clone(), token.to_string(), game.to_string(), dir.clone(), started));
+                            }
+                        }
+                    }
+                    "Idle" => send(Message::new("CreateLobby", vec![Arg::Int(1), Arg::Int(game_port as i32), s(&me_name), Arg::Int(me_id as i32), Arg::Int(1)]), say),
+                    "Lobby" if !in_lobby => {
+                        in_lobby = true;
+                        // (a resumed game: this PC's copy of the save, before anything else; task F)
+                        if let Some((path, sha)) = &extras.resume {
+                            send(Message::new("SC64ResumeFile", vec![s(path), s(sha)]), say);
+                        }
+                        match &role {
+                            DirectRole::Host { session, map, game_name } => {
+                                say("Waiting for every player's game to connect");
+                                send(Message::new("SC64Setup", vec![s(session)]), say);
+                                send(Message::new("HostGame", vec![s(map), s(game_name)]), say);
+                            }
+                            DirectRole::Join => {
+                                let port = match link.peer_port(host_id) {
+                                    Ok(p) => p,
+                                    Err(e) => {
+                                        say(&format!("The link to the host could not be made: {}", e));
+                                        kill(pid);
+                                        continue;
+                                    }
+                                };
+                                say(&format!("Connecting to {}'s game", host_name));
+                                send(Message::new("JoinGame", vec![s(&format!("127.0.0.1:{}", port)), s(&host_name), Arg::Int(host_id as i32)]), say);
+                                for (&id, name) in &members {
+                                    if id != me_id && id != host_id {
+                                        if let Ok(port) = link.peer_port(id) {
+                                            send(Message::new("ConnectToPeer", vec![s(&format!("127.0.0.1:{}", port)), s(name), Arg::Int(id as i32)]), say);
+                                        }
+                                    }
+                                }
+                            }
+                            DirectRole::Rejoin { .. } => {}  // (its game makes no lobby: GameState Idle above)
+                        }
+                    }
+                    "Launching" if !launched => {
+                        launched = true;
+                        say("The battle has begun");
+                        if is_host {
+                            let _ = api.call("POST", &format!("/api/v1/lobbies/{}/launched", lobby_id), Some(token), None);
+                        }
+                        // (its replay to the server as it grows: anyone may watch it, a few minutes behind)
+                        if let (Some(dir), Some(game)) = (plan.replays.as_ref(), lobby["game"].as_str()) {
+                            live = Some(crate::extra::LiveSender::start(api.clone(), token.to_string(), game.to_string(), dir.clone(), started));
+                        }
+                    }
+                    "Ended" => say("The game has ended"),
+                    _ => {}
+                },
+                // (ours: the host's game found what stops the battle, as another version or a missing map)
+                "SC64Problem" if !launched => {
+                    let why = m.arg(0);
+                    say(&format!("The game can't start: {}", why));
+                    cancel(&why);
+                    close(why, "Closing the game: back to the lobby", &mut close_at);
+                }
+                // (each army's end, as the game was told it: for the result the server keeps)
+                "GameResult" => results.add(&m.arg(0), &m.arg(1), &m.arg(2)),
+                // (0.13.0: the in-game chat's /report and /ban, to the server as this player; the answer back to the game.
+                // The server decides: a ban from anyone who isn't an admin is refused.)
+                "ReforgedReport" => {
+                    let (name, what) = (m.arg(0), m.arg(1));
+                    let reason = format!("From the game's chat: {}", if what.trim().is_empty() { "(no reason given)" } else { what.trim() });
+                    let text = match api.call("POST", "/api/v1/reports", Some(token), Some(&serde_json::json!({ "name": name, "reason": reason }))) {
+                        Ok(_) => format!("The report on {} reached the admins", name),
+                        Err(e) => format!("The report on {} couldn't be sent: {}", name, e),
+                    };
+                    say(&text);
+                    send(Message::new("ReforgedAnswer", vec![s(&text)]), say);
+                }
+                "ReforgedBan" => {
+                    let (name, why) = (m.arg(0), m.arg(2));
+                    let days = m.arg(1).trim().parse::<i64>().unwrap_or(1).clamp(1, 3650);
+                    let text = match api.call("POST", "/api/v1/admin/ban", Some(token), Some(&serde_json::json!({ "name": name, "days": days, "reason": why }))) {
+                        Ok(_) => format!("{} is banned for {} day{}", name, days, if days == 1 { "" } else { "s" }),
+                        Err(e) => format!("The ban on {} was refused: {}", name, e),
+                    };
+                    say(&text);
+                    send(Message::new("ReforgedAnswer", vec![s(&text)]), say);
+                }
+                // (ours, task F: the game was saved; the seats written beside the save, for its resume)
+                "SC64Saved" => {
+                    let (path, label) = (m.arg(0), m.arg(1));
+                    if path.to_ascii_lowercase().ends_with(".scfasavegame") {
+                        let side = save_sidecar(lobby, me, &label, &extras.build, &gone);
+                        match std::fs::write(format!("{}.sc64.json", path), serde_json::to_string_pretty(&side).unwrap_or_default()) {
+                            Ok(()) => say(&format!("The game was saved: {} (resume it from the launcher)", label)),
+                            Err(e) => say(&format!("The game was saved, but who sat where couldn't be kept beside it: {}", e)),
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Ev::Gpg(None) => {}
+            Ev::Lobby(e) => match e["kind"].as_str().unwrap_or("") {
+                "cancelled" if !launched => {
+                    let why = e["text"].as_str().unwrap_or("The start was called off.").to_string();
+                    close(why.clone(), &format!("The start was called off: {}", why), &mut close_at);
+                }
+                "notice" => {
+                    let text = e["text"].as_str().unwrap_or("").to_string();
+                    say(&format!("Server notice: {}", text));
+                    // (0.13.0: into the running game too, where the player sees it: the game's /moho64ui/reforged/hud.lua)
+                    if !text.is_empty() {
+                        send(Message::new("ReforgedNotice", vec![s(&text)]), say);
+                    }
+                }
+                // (0.13.0) a player who left comes back: this game connects to them (their own launcher's rejoin)
+                "rejoin" if launched => {
+                    let (id, name) = (e["user"]["id"].as_i64().unwrap_or(-1), e["user"]["name"].as_str().unwrap_or("A player").to_string());
+                    if id >= 0 && id != me_id {
+                        members.insert(id, name.clone());
+                        gone.remove(&id);
+                        match link.peer_port(id) {
+                            Ok(port) => {
+                                say(&format!("{} is coming back into the battle ({} s after the game started)", name, started.elapsed().map(|d| d.as_secs()).unwrap_or(0)));
+                                send(Message::new("ReforgedRejoinPeer", vec![s(&format!("127.0.0.1:{}", port)), s(&name), Arg::Int(id as i32)]), say);
+                                if let Some(l) = &live {
+                                    l.hurry(Duration::from_secs(180));
+                                }
+                            }
+                            Err(e) => say(&format!("{} can't be connected to: {}", name, e)),
+                        }
+                    }
+                }
+                "left" | "kicked" => {
+                    let name = e["user"]["name"].as_str().unwrap_or("A player");
+                    if let Some(id) = e["user"]["id"].as_i64() {
+                        gone.insert(id);  // (their army the AI's from now on: so a save says)
+                    }
+                    say(&format!("{} left", name));
+                }
+                _ => {}
+            },
+            Ev::LobbyClosed => {
+                if !launched {
+                    close("The host closed the lobby.".into(), "The host closed the lobby", &mut close_at);
+                }
+            }
+            Ev::Exited(code) => {
+                exit_code = code;
+                break;
+            }
+        }
+    }
+    polling.store(false, Ordering::Relaxed);
+    follow_stop.store(true, Ordering::Relaxed);
+    let (o, i) = link.counts();
+    say(&format!("The game closed; the relay carried {} packets out and {} in", o, i));
+    link.stop();
+    // (closed before the battle, and not because the start was called off: this member's game is gone, so the
+    // others' can't start; said to them)
+    if !launched && cancelled.is_none() {
+        let why = if stop.load(Ordering::Relaxed) { format!("{} left the start.", me_name) } else { format!("{}'s game closed before the battle.", me_name) };
+        cancel(&why);
+        cancelled = Some(why);
+    }
+
+    if let Some(l) = live.take() {
+        let sent = l.finish();
+        if sent > 0 {
+            say(&format!("The live replay is complete on the server ({} KB)", sent / 1024));
+        }
+    }
+    let mut replay_id = None;
+    if launched {
+        // (how it ended, as this player's game was told: the server settles the game from every player's account)
+        let file = plan.replays.as_ref().and_then(|d| newest_replay(d, started));
+        if let Some(game) = lobby["game"].as_str().filter(|_| !results.list.is_empty()) {
+            let beats = file.as_deref().map(crate::extra::replay_beats).unwrap_or(0);
+            match results.report(api, token, game, beats) {
+                Ok(v) => say(&match v["status"].as_str() {
+                    Some("done") if v["rated"] == true => "The result is in: a rated game".to_string(),
+                    Some("done") => format!("The result is in (not rated: {})", v["why"].as_str().unwrap_or("")),
+                    _ => "The result is in; the server waits for the other players' games to say the same".to_string(),
+                }),
+                Err(e) => say(&format!("The result couldn't be reported: {}", e)),
+            }
+        }
+        if let Some(file) = file {
+            match std::fs::read(&file) {
+                Ok(bytes) => {
+                    let map = lobby["setup"]["map"].as_str().or(lobby["map"].as_str()).unwrap_or("");
+                    let title = lobby["name"].as_str().unwrap_or("Online game");
+                    let path = format!("/api/v1/replays?game={}&title={}&map={}&players={}", url_escape(lobby["game"].as_str().unwrap_or("")), url_escape(title), url_escape(map),
+                        url_escape(&me_name));
+                    match api.post_bytes(&path, token, &bytes) {
+                        Ok(v) => {
+                            replay_id = v["id"].as_i64();
+                            say(&format!("The replay is in the vault (#{}{})", replay_id.unwrap_or(0), if v["new"].as_bool() == Some(true) { "" } else { ", another player's copy kept" }));
+                        }
+                        Err(e) => say(&format!("The replay could not go to the vault: {}", e)),
+                    }
+                }
+                Err(e) => say(&format!("The replay could not be read: {}", e)),
+            }
+        } else {
+            say("No replay of this game was found for the vault");
+        }
+        let _ = api.call("POST", &format!("/api/v1/lobbies/{}/leave", lobby_id), Some(token), None);
+    }
+    Ok(DirectOutcome { launched, replay_id, exit_code, cancelled })
+}
+
+fn kill(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill").arg(pid.to_string()).output();
+    }
+}

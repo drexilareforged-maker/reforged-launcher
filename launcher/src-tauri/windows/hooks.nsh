@@ -1,0 +1,32 @@
+; Supreme Commander Reforged's own steps (SupCom 64's until 2026-11-30) in Tauri's NSIS installer (tauri.conf.json bundle.windows.nsis.installerHooks).
+;
+; The uninstaller deletes the files the installer put there. The launcher also writes inside its own folder: the
+; downloads (engines\: FAF's game code, Microsoft's shader compiler, any engine installed from Settings, each with
+; its kept archive), the map catalog (launcher\cache), the launcher's settings, the launch sessions and
+; play\paths.lua, and (step 6) the game build and the updates' downloads from our server (releases\, launcher\downloads).
+; Those go too only when the
+; player ticks the uninstaller's "Delete the application data" box; without it they stay, so that installing again
+; uses them as they are (several hundred MB are not downloaded twice).
+;
+; Only inside this install's own folder, and only when it is ours: its engine manifests and play\init_play.lua are
+; still there (this runs before the installer's own files are deleted). The player's game, replays, saved games,
+; maps and mods live elsewhere and are never touched.
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ; (the sign-in to our server, step 6: a token, never kept past an uninstall)
+  Delete "$INSTDIR\launcher\account.json"
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} ${FileExists} "$INSTDIR\launcher\engines\fa-remaster-fork.json"
+  ${AndIf} ${FileExists} "$INSTDIR\play\init_play.lua"
+    DetailPrint "Removing the launcher's downloads and its own files in $INSTDIR"
+    RMDir /r "$INSTDIR\engines"
+    RMDir /r "$INSTDIR\launcher\cache"
+    RMDir /r "$INSTDIR\play\sessions"
+    Delete "$INSTDIR\launcher\settings.json"
+    Delete "$INSTDIR\play\paths.lua"
+    ; (step 6: the game build and the updates' downloads, fetched from our server; the shader compiler is placed
+    ; beside the game's program, in releases\play)
+    RMDir /r "$INSTDIR\releases"
+    RMDir /r "$INSTDIR\launcher\downloads"
+  ${EndIf}
+!macroend

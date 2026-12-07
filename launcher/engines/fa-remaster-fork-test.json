@@ -1,0 +1,106 @@
+{
+  "manifest_version": 1,
+  "id": "fa-remaster-fork-test",
+  "name": "Supreme Commander Reforged (test build)",
+  "version": "ui-43",
+  "bits": 64,
+  "license": "MIT",
+  "default": false,
+  "note": "The newest build, to try out. Its own settings, replays and saves (releases/test-profile): your own are not touched.",
+  "exe": "{project}/releases/test/build-ui/moho64ui.exe",
+  "build_from_hash": true,
+  "game_args": true,
+  "process": "moho64ui.exe",
+  "needs": { "content": ["fa-game-data", "dxc"] },
+  "replays": { "dir": "{project}/releases/test-profile/replays", "ext": "SCFAReplay" },
+  "saves": { "dir": "{project}/releases/test-profile/savegames", "ext": "SCFASaveGame" },
+  "logs": { "ended_well": "moho64ui: closed in order", "crash": ["error: crash: "] },
+  "write": [
+    {
+      "path": "{project}/play/paths.lua",
+      "text": "-- Written by the SupCom 64 launcher. Do not edit by hand.\nGameDir = [[{game_dir}]]\n"
+    }
+  ],
+  "launch": {
+    "skirmish": {
+      "takes": "gameconfig",
+      "players": { "factions": true, "colors": true, "teams": true, "open_slots": true, "ai": "any", "mods": true, "spectate": true },
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--session", "{session}",
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "replay": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--replay", "{replay}",
+        { "if": "live", "then": ["--replay-live"] },
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "menu": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "online": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "campaign": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--log", "{log}",
+        {"if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"]},
+        "--", "/campaign", "{campaign}"
+      ]
+    },
+    "continue": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--load", "{save}",
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "lan": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--open", "lan",
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "join": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--join", "{address}",
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    }
+  }
+}

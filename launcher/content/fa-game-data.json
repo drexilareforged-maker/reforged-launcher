@@ -1,0 +1,17 @@
+{
+  "manifest_version": 1,
+  "id": "fa-game-data",
+  "name": "Forged Alliance's own game files",
+  "kind": "game-data",
+  "version": "",
+  "path": "{game_dir}",
+  "files": [
+    "bin/SupremeCommander.exe",
+    "gamedata/units.scd", "gamedata/textures.scd", "gamedata/skins.scd", "gamedata/props.scd",
+    "gamedata/projectiles.scd", "gamedata/objects.scd", "gamedata/mods.scd", "gamedata/meshes.scd",
+    "gamedata/loc_us.scd", "gamedata/env.scd", "gamedata/effects.scd"
+  ],
+  "folders": ["movies", "sounds", "maps", "fonts"],
+  "repair": "In Steam: right-click Supreme Commander: Forged Alliance, then Properties, Installed Files, Verify integrity of game files.",
+  "license_note": "The player's own copy, read in place at run time. Never copied or shipped (goals/constraints.md)."
+}

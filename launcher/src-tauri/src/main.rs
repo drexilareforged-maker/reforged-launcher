@@ -1,0 +1,2793 @@
+// SupCom 64 launcher, the desktop app (step 2; written 2026-11-28): the Rust side of launcher/ui/api.js.
+// The core knows no engine. Each engine is a manifest in launcher/engines/*.json (format: launcher/engines/README.md),
+// its game code a manifest in launcher/content/*.json; the core fills a manifest's placeholders from the player's setup
+// and starts what it describes. The commands:
+//   install       where Forged Alliance is: launcher/settings.json's "gameDir", Steam's libraries (app 9420), GOG's
+//                 registry keys, play/paths.lua; and its exe's version
+//   set_game_dir  the player's own folder for it (Settings), checked; "" goes back to finding it
+//   engines       the manifests: installed or not, the build on disk, what each can start
+//   maps          the map catalog (catalog.rs's launcher/cache/maps-data.js, as tools/map_catalog.py makes it), previews over sc64cache
+//   replays       the replays of every engine whose manifest names a folder for them
+//   launch        builds the engine's command from its manifest and starts it
+//   launch_preview  the same command, built and not started (the checks and the tests)
+// Safety: the game folder is only read; one game at a time; a session must be a plain GameConfig table (no code); a
+// manifest writes only inside the project folder; no shell; the UI is inside the exe and only it can call.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod catalog;
+mod chat;
+mod discord;
+mod extras;
+mod extras2;
+mod lan;
+mod mapshare;
+mod online;
+mod upnp;
+
+use serde_json::{json, Map, Value};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+const STEAM_APP: &str = "9420";
+const STEAM_FOLDER: &str = "Supreme Commander Forged Alliance";
+const CACHE_SCHEME: &str = "sc64cache";
+
+struct App {
+    root: Option<PathBuf>, // the project folder (play/, launcher/, fork/): SC64_PROJECT, or found up from the exe
+}
+
+// --- the project's folders ---
+
+fn is_project(d: &Path) -> bool {
+    d.join("play").join("init_play.lua").is_file() && d.join("launcher").is_dir()
+}
+
+fn find_project() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("SC64_PROJECT").map(PathBuf::from) {
+        if is_project(&p) {
+            return Some(p);
+        }
+    }
+    project_above(std::env::current_exe().ok()?.parent()?)
+}
+
+// The installed launcher sits in its project's root; a built one (launcher/src-tauri/target/release) belongs to the
+// checkout above it. The build copies the installer's files beside it there too (play/, launcher/, fork/), so a
+// folder inside a cargo build's target is passed over: it would hold no engines, no game code and no settings.
+fn project_above(start: &Path) -> Option<PathBuf> {
+    let in_build = |d: &Path| {
+        d.ancestors().any(|a| a.file_name() == Some("target".as_ref())
+            && a.parent().and_then(|p| p.file_name()) == Some("src-tauri".as_ref()))
+    };
+    start.ancestors().find(|d| is_project(d) && !in_build(d)).map(Path::to_path_buf)
+}
+
+fn local_app_data() -> String {
+    std::env::var("LOCALAPPDATA").unwrap_or_default()
+}
+
+// --- programs run hidden (reg, tasklist) ---
+
+fn hidden(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null())
+}
+
+fn reg_query(args: &[&str]) -> Option<String> {
+    let mut c = Command::new("reg");
+    c.arg("query").args(args);
+    let out = hidden(&mut c).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+// "    Name    REG_SZ    value" -> (name, value)
+fn reg_line(line: &str) -> Option<(String, String)> {
+    let t = line.trim();
+    for ty in ["REG_SZ", "REG_EXPAND_SZ"] {
+        let sep = format!("    {}", ty);
+        if let Some(i) = t.find(&sep) {
+            let name = t[..i].trim().to_string();
+            let value = t[i + sep.len()..].trim().to_string();
+            return Some((name, value));
+        }
+    }
+    None
+}
+
+// The programs running now, by name, lower case (tasklist's first column)
+fn running_programs() -> HashSet<String> {
+    let mut c = Command::new("tasklist");
+    c.args(["/FO", "CSV", "/NH"]);
+    let mut out = HashSet::new();
+    if let Ok(o) = hidden(&mut c).output() {
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            if let Some(name) = line.split(',').next() {
+                out.insert(name.trim_matches('"').to_ascii_lowercase());
+            }
+        }
+    }
+    out
+}
+
+// --- where the game is, and Steam ---
+
+fn is_game(dir: &Path) -> bool {
+    dir.join("bin").join("SupremeCommander.exe").is_file()
+}
+
+// The quoted strings of a Valve key-value file, in order, unescaped (\\ and \").
+fn vdf_strings(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut s = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    if let Some(n) = chars.next() {
+                        s.push(n);
+                    }
+                }
+                '"' => break,
+                _ => s.push(c),
+            }
+        }
+        out.push(s);
+    }
+    out
+}
+
+fn steam_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for (key, name) in [
+        ("HKCU\\Software\\Valve\\Steam", "SteamPath"),
+        ("HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath"),
+        ("HKLM\\SOFTWARE\\Valve\\Steam", "InstallPath"),
+    ] {
+        if let Some(text) = reg_query(&[key, "/v", name]) {
+            for (n, v) in text.lines().filter_map(reg_line) {
+                if n.eq_ignore_ascii_case(name) && !v.is_empty() {
+                    roots.push(PathBuf::from(v.replace('/', "\\")));
+                }
+            }
+        }
+    }
+    roots
+}
+
+fn steam_exe() -> Option<PathBuf> {
+    steam_roots().into_iter().map(|r| r.join("steam.exe")).find(|p| p.is_file()).map(as_on_disk)
+}
+
+fn steam_game() -> Option<PathBuf> {
+    let mut seen: Vec<String> = Vec::new();
+    for root in steam_roots() {
+        let mut libs = vec![root.clone()];
+        if let Ok(text) = fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) {
+            let t = vdf_strings(&text);
+            for w in t.windows(2) {
+                if w[0].eq_ignore_ascii_case("path") {
+                    libs.push(PathBuf::from(&w[1]));
+                }
+            }
+        }
+        for lib in libs {
+            let key = lib.to_string_lossy().to_ascii_lowercase().trim_end_matches('\\').to_string();
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            let apps = lib.join("steamapps");
+            // (the app's manifest names its folder; Steam's libraryfolders.vdf does not always list the app)
+            let mut folder = STEAM_FOLDER.to_string();
+            if let Ok(text) = fs::read_to_string(apps.join(format!("appmanifest_{}.acf", STEAM_APP))) {
+                let t = vdf_strings(&text);
+                if let Some(w) = t.windows(2).find(|w| w[0].eq_ignore_ascii_case("installdir")) {
+                    folder = w[1].clone();
+                }
+            }
+            let dir = apps.join("common").join(&folder);
+            if is_game(&dir) {
+                return Some(dir);
+            }
+        }
+    }
+    None
+}
+
+// The game in a folder an install names: the folder itself, its "Supreme Commander Forged Alliance", or one folder
+// down (a bundle such as GOG's Supreme Commander Gold may hold both games side by side)
+fn game_in(dir: &Path) -> Option<PathBuf> {
+    if dir.as_os_str().is_empty() || !dir.is_dir() {
+        return None;
+    }
+    if is_game(dir) {
+        return Some(dir.to_path_buf());
+    }
+    if is_game(&dir.join(STEAM_FOLDER)) {
+        return Some(dir.join(STEAM_FOLDER));
+    }
+    let mut subs: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    subs.sort();
+    // (the Forged Alliance one first: a bundle's other game has the same exe name)
+    subs.sort_by_key(|p| !p.to_string_lossy().to_ascii_lowercase().contains("forged"));
+    subs.into_iter().find(|p| is_game(p))
+}
+
+fn names_the_game(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("forged alliance") || n.contains("supreme commander")
+}
+
+// A `reg query ... /s` listing's blocks: each key's values, by name (lower case)
+fn reg_blocks(text: &str) -> Vec<HashMap<String, String>> {
+    let mut out = Vec::new();
+    let mut cur: Option<HashMap<String, String>> = None;
+    for line in text.lines() {
+        if line.starts_with("HKEY_") {
+            if let Some(b) = cur.take() {
+                out.push(b);
+            }
+            cur = Some(HashMap::new());
+        } else if let (Some(b), Some((n, v))) = (cur.as_mut(), reg_line(line)) {
+            b.insert(n.to_ascii_lowercase(), v);
+        }
+    }
+    out.extend(cur);
+    out
+}
+
+// GOG's registry keys (GOG.com\Games\<id>: gameName, path), its installers' entries in the installed-programs list
+// (DisplayName, InstallLocation), and the disc version's key (THQ\Gas Powered Games): the folders they name for the
+// game. Untested against a real GOG copy (the user has none); the key and value names are GOG's and Windows' own.
+fn install_paths_from(gog: &str, uninstall: &str) -> Vec<(PathBuf, &'static str)> {
+    let mut out = Vec::new();
+    for b in reg_blocks(gog) {
+        if names_the_game(b.get("gamename").map(String::as_str).unwrap_or("")) {
+            for k in ["path", "workingdir", "exe"] {
+                if let Some(v) = b.get(k).filter(|v| !v.is_empty()) {
+                    let p = PathBuf::from(v);
+                    // (exe is a file: its folder, or the one above a bin\)
+                    let dir = if k == "exe" {
+                        p.parent().and_then(|d| if d.ends_with("bin") { d.parent() } else { Some(d) }).map(Path::to_path_buf).unwrap_or(p)
+                    } else {
+                        p
+                    };
+                    out.push((dir, "GOG"));
+                }
+            }
+        }
+    }
+    for b in reg_blocks(uninstall) {
+        if names_the_game(b.get("displayname").map(String::as_str).unwrap_or("")) {
+            if let Some(v) = b.get("installlocation").filter(|v| !v.is_empty()) {
+                out.push((PathBuf::from(v.trim_matches('"')), "the installed programs list"));
+            }
+        }
+    }
+    out
+}
+
+fn gog_game() -> Option<(PathBuf, &'static str)> {
+    let gog: String = ["HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games", "HKLM\\SOFTWARE\\GOG.com\\Games"]
+        .iter()
+        .filter_map(|k| reg_query(&[k, "/s"]))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let uninstall: String = [
+        "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+    ]
+    .iter()
+    .filter_map(|k| reg_query(&[k, "/s"]))
+    .collect::<Vec<_>>()
+    .join("\n");
+    let mut candidates = install_paths_from(&gog, &uninstall);
+    // the disc version's own key
+    for key in ["HKLM\\SOFTWARE\\WOW6432Node\\THQ\\Gas Powered Games\\Supreme Commander - Forged Alliance",
+                "HKLM\\SOFTWARE\\THQ\\Gas Powered Games\\Supreme Commander - Forged Alliance"] {
+        if let Some(text) = reg_query(&[key, "/v", "InstallationDirectory"]) {
+            candidates.extend(text.lines().filter_map(reg_line).filter(|(n, _)| n.eq_ignore_ascii_case("InstallationDirectory"))
+                .map(|(_, v)| (PathBuf::from(v), "the disc version")));
+        }
+    }
+    // GOG's usual folders, when nothing names it
+    let mut roots: Vec<PathBuf> = ["C", "D", "E"].iter().map(|d| PathBuf::from(format!("{}:\\GOG Games", d))).collect();
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Ok(p) = std::env::var(var) {
+            roots.push(Path::new(&p).join("GOG Galaxy").join("Games"));
+        }
+    }
+    for r in roots {
+        for e in fs::read_dir(&r).into_iter().flatten().flatten() {
+            if names_the_game(&e.file_name().to_string_lossy()) {
+                candidates.push((e.path(), "a GOG games folder"));
+            }
+        }
+    }
+    candidates.iter().find_map(|(c, from)| game_in(c).map(|d| (d, *from)))
+}
+
+fn settings_file(root: &Path) -> PathBuf {
+    root.join("launcher").join("settings.json")
+}
+
+fn read_settings(root: &Path) -> Map<String, Value> {
+    fs::read_to_string(settings_file(root))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+// launcher/settings.json: {"gameDir": "..."}, the player's own choice (Settings)
+fn settings_game(root: &Path) -> Option<PathBuf> {
+    let dir = PathBuf::from(read_settings(root).get("gameDir")?.as_str()?);
+    is_game(&dir).then_some(dir)
+}
+
+// play/paths.lua's GameDir = [[...]] (Play-FA64.ps1 and every launch of our fork write it)
+fn paths_lua_game(root: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(root.join("play").join("paths.lua")).ok()?;
+    let start = text.find("GameDir = [[")? + "GameDir = [[".len();
+    let end = start + text[start..].find("]]")?;
+    let dir = PathBuf::from(&text[start..end]);
+    is_game(&dir).then_some(dir)
+}
+
+// The folder as the disk spells it (Steam's registry value is lower case: "d:/games/steam")
+fn as_on_disk(dir: PathBuf) -> PathBuf {
+    match fs::canonicalize(&dir) {
+        Ok(c) => {
+            let s = c.to_string_lossy();
+            PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
+        }
+        Err(_) => dir,
+    }
+}
+
+fn find_game(root: Option<&Path>) -> Option<(PathBuf, &'static str)> {
+    let found = if let Some(d) = root.and_then(settings_game) {
+        Some((d, "your setting"))
+    } else if let Some(d) = steam_game() {
+        Some((d, "Steam (app 9420)"))
+    } else if let Some(found) = gog_game() {
+        Some(found)
+    } else {
+        root.and_then(paths_lua_game).map(|d| (d, "play/paths.lua"))
+    };
+    found.map(|(d, s)| (as_on_disk(d), s))
+}
+
+// The file version in an exe's version resource (VS_FIXEDFILEINFO, found by its signature 0xFEEF04BD).
+fn file_version(path: &Path) -> Option<String> {
+    let data = fs::read(path).ok()?;
+    let i = data.windows(4).position(|w| w == [0xBD, 0x04, 0xEF, 0xFE])?;
+    let rd = |o: usize| data.get(i + o..i + o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let (ms, ls) = (rd(8)?, rd(12)?);
+    let mut parts = vec![ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff];
+    while parts.len() > 2 && parts.last() == Some(&0) {
+        parts.pop();
+    }
+    Some(parts.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("."))
+}
+
+// The first 8 hex digits of a file's SHA-256, as CHANGES.md names the builds
+fn short_hash(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let data = fs::read(path).ok()?;
+    let digest = Sha256::digest(&data);
+    Some(digest.iter().take(4).map(|b| format!("{:02x}", b)).collect())
+}
+
+// --- the session: a plain GameConfig table ---
+
+const BANNED: [&str; 11] =
+    ["function", "dofile", "loadstring", "loadfile", "require", "os", "io", "debug", "setmetatable", "getfenv", "setfenv"];
+
+// '...' strings (with \ escapes) blanked to '' before looking for code; an unclosed one stays as it is
+fn blank_strings(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\'' {
+            let mut j = i + 1;
+            let mut closed = false;
+            while j < chars.len() {
+                match chars[j] {
+                    '\\' => j += 2,
+                    '\'' => {
+                        closed = true;
+                        break;
+                    }
+                    _ => j += 1,
+                }
+            }
+            if closed {
+                out.push_str("''");
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+// The bridge's session_ok: comments and the table only; no function, library or concatenation, no calls.
+fn session_ok(text: &str) -> bool {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.len() >= 200_000 {
+        return false;
+    }
+    let body = text.lines().filter(|l| !l.trim_start().starts_with("--")).collect::<Vec<_>>().join("\n");
+    if !body.trim_start().starts_with("GameConfig = {") {
+        return false;
+    }
+    let stripped = blank_strings(&body);
+    if stripped.contains("..") || stripped.contains('(') || stripped.contains(')') {
+        return false;
+    }
+    !stripped.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| BANNED.contains(&w))
+}
+
+fn size_parts(s: &str) -> Option<(String, String)> {
+    let (w, h) = s.split_once('x')?;
+    let num = |p: &str| (3..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+    (num(w) && num(h)).then(|| (w.to_string(), h.to_string()))
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct LocalTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    ms: u16,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetLocalTime(t: *mut LocalTime);
+}
+
+fn stamp() -> String {
+    let mut t = LocalTime::default();
+    #[cfg(windows)]
+    unsafe {
+        GetLocalTime(&mut t)
+    };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second)
+}
+
+fn new_seed() -> u32 {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1);
+    ((n ^ (n >> 31)) % 2_000_000_000) as u32
+}
+
+// --- manifests ---
+
+fn load_dir(dir: &Path) -> Vec<(PathBuf, Result<Value, String>)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.extension().map(|x| x.eq_ignore_ascii_case("json")).unwrap_or(false) {
+                let parsed = fs::read_to_string(&p)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()))
+                    .and_then(|v| {
+                        if v.get("manifest_version").and_then(Value::as_u64) != Some(1) {
+                            Err("not a format-1 manifest".to_string())
+                        } else if v.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+                            Err("no id".to_string())
+                        } else {
+                            Ok(v)
+                        }
+                    });
+                out.push((p, parsed));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn engine_manifests(root: &Path) -> Vec<(PathBuf, Result<Value, String>)> {
+    load_dir(&root.join("launcher").join("engines"))
+}
+
+fn find_engine(root: &Path, id: &str) -> Option<Value> {
+    engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()).find(|m| m.get("id").and_then(Value::as_str) == Some(id))
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+// What placeholders mean: values, flags (for "if") and lists (for "each")
+#[derive(Clone, Default)]
+struct Vars {
+    s: HashMap<String, String>,
+    flags: HashSet<String>,
+    lists: HashMap<String, Vec<HashMap<String, String>>>,
+}
+
+impl Vars {
+    fn set(&mut self, k: &str, v: impl Into<String>) {
+        self.s.insert(k.to_string(), v.into());
+    }
+}
+
+const PATH_PLACEHOLDERS: [&str; 7] = ["{project}", "{exe_dir}", "{game_dir}", "{localappdata}", "{content:", "{steam_dir}", "{documents}"];
+
+// A template string filled: {name} by its value, {{ as {. A string that begins with a path placeholder gets
+// Windows separators (manifests write paths with /).
+fn fill(t: &str, v: &Vars) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        if let Some(stripped) = after.strip_prefix('{') {
+            out.push('{');
+            rest = stripped;
+            continue;
+        }
+        let j = after.find('}').ok_or_else(|| format!("an unclosed {{ in \"{}\"", t))?;
+        let name = &after[..j];
+        let val = v.s.get(name).ok_or_else(|| match name {
+            "game_dir" => "Forged Alliance was not found: set your own folder on the Settings page.".to_string(),
+            "steam_exe" | "steam_dir" => "Steam was not found on this PC.".to_string(),
+            _ => format!("nothing for {{{}}} in \"{}\"", name, t),
+        })?;
+        out.push_str(val);
+        rest = &after[j + 1..];
+    }
+    out.push_str(rest);
+    if PATH_PLACEHOLDERS.iter().any(|p| t.starts_with(p)) {
+        out = out.replace('/', "\\");
+    }
+    Ok(out)
+}
+
+// A manifest's args (strings, "if", "pick", "each") into a command line
+fn expand(items: &Value, v: &Vars, out: &mut Vec<String>) -> Result<(), String> {
+    let list = items.as_array().ok_or("args must be a list")?;
+    for item in list {
+        match item {
+            Value::String(t) => out.push(fill(t, v)?),
+            Value::Object(o) => {
+                if let Some(c) = o.get("if").and_then(Value::as_str) {
+                    let branch = if v.flags.contains(c) { "then" } else { "else" };
+                    if let Some(b) = o.get(branch) {
+                        expand(b, v, out)?;
+                    }
+                } else if let Some(name) = o.get("pick").and_then(Value::as_str) {
+                    let val = v.s.get(name).cloned().unwrap_or_default();
+                    if let Some(b) = o.get(&val).filter(|_| val != "pick").or_else(|| o.get("else")) {
+                        expand(b, v, out)?;
+                    }
+                } else if let Some(name) = o.get("each").and_then(Value::as_str) {
+                    let args = o.get("args").ok_or("an \"each\" without \"args\"")?;
+                    for entry in v.lists.get(name).map(|l| l.as_slice()).unwrap_or(&[]) {
+                        let mut w = v.clone();
+                        for (k, x) in entry {
+                            w.set(k, x.clone());
+                        }
+                        expand(args, &w, out)?;
+                    }
+                } else {
+                    return Err(format!("an item the launcher does not know: {}", item));
+                }
+            }
+            _ => return Err(format!("an item the launcher does not know: {}", item)),
+        }
+    }
+    Ok(())
+}
+
+// The player's Documents folder as Windows has it (OneDrive may hold it: "Shell Folders"\Personal), else the profile's
+fn documents_dir() -> Option<String> {
+    if let Some(text) = reg_query(&["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "/v", "Personal"]) {
+        if let Some((_, v)) = text.lines().filter_map(reg_line).find(|(n, v)| n.eq_ignore_ascii_case("Personal") && !v.is_empty()) {
+            return Some(v);
+        }
+    }
+    std::env::var("USERPROFILE").ok().map(|p| format!("{}\\Documents", p))
+}
+
+// FAF's vault folder: maps\ and mods\ below it (play/init_play.lua, launcher/content/player-mods.json)
+fn vault_dir(documents: &str) -> PathBuf {
+    Path::new(documents).join("My Games").join("Gas Powered Games").join("Supreme Commander Forged Alliance")
+}
+
+// What every launch knows before its engine: the folders, Steam, the time (injected for the tests)
+struct Base {
+    root: PathBuf,
+    game_dir: Option<PathBuf>,
+    steam_exe: Option<PathBuf>,
+    localappdata: String,
+    documents: Option<String>,
+    stamp: String,
+    seed: u32,
+}
+
+impl Base {
+    fn now(root: &Path) -> Base {
+        Base { game_dir: find_game(Some(root)).map(|(d, _)| d), steam_exe: steam_exe(), stamp: stamp(), seed: new_seed(), ..Base::light(root) }
+    }
+
+    // (for listing: no game, Steam, time or seed)
+    fn light(root: &Path) -> Base {
+        Base { root: root.to_path_buf(), game_dir: None, steam_exe: None, localappdata: local_app_data(), documents: documents_dir(),
+               stamp: String::new(), seed: 0 }
+    }
+
+    fn vars(&self) -> Vars {
+        let mut v = Vars::default();
+        v.set("project", self.root.display().to_string());
+        v.set("localappdata", self.localappdata.clone());
+        if let Some(d) = &self.documents {
+            v.set("documents", d.clone());
+            if vault_dir(d).is_dir() {
+                v.flags.insert("vault".into()); // (RTS Core's --vault: only a folder that is there)
+            }
+        }
+        v.set("stamp", self.stamp.clone());
+        v.set("seed", self.seed.to_string());
+        if let Some(g) = &self.game_dir {
+            v.set("game_dir", g.display().to_string());
+        }
+        if let Some(s) = &self.steam_exe {
+            v.set("steam_exe", s.display().to_string());
+            if let Some(d) = s.parent() {
+                v.set("steam_dir", d.display().to_string());
+            }
+        }
+        v
+    }
+}
+
+// The engine's own values: its exe, its content
+fn engine_vars(base: &Base, m: &Value) -> Result<Vars, String> {
+    let mut v = base.vars();
+    let name = str_of(m, "name");
+    if let Some(list) = m.pointer("/needs/content").and_then(Value::as_array) {
+        for c in list.iter().filter_map(Value::as_str) {
+            let content = load_dir(&base.root.join("launcher").join("content"))
+                .into_iter()
+                .filter_map(|(_, r)| r.ok())
+                .find(|x| str_of(x, "id") == c)
+                .ok_or_else(|| format!("{} needs the content \"{}\", which has no manifest in launcher/content.", name, c))?;
+            let dir = fill(str_of(&content, "path"), &v)?;
+            if !Path::new(&dir).exists() {
+                return Err(format!("{} needs {}, which is not there: {}", name, str_of(&content, "name"), dir));
+            }
+            // the content's own files and folders, all there (G1: the install checked before a launch, only read)
+            let list = |k: &str| content.get(k).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+            let mut missing: Vec<String> = list("files").into_iter().filter(|f| !Path::new(&dir).join(f).is_file()).collect();
+            missing.extend(list("folders").into_iter().filter(|f| !Path::new(&dir).join(f).is_dir()).map(|f| f + "/"));
+            if !missing.is_empty() {
+                return Err(format!("{} needs {}, and {} {} missing from {}: {}. {}", name, str_of(&content, "name"), missing.len(),
+                                   if missing.len() == 1 { "is" } else { "are" }, dir, missing.join(", "), str_of(&content, "repair")).trim().to_string());
+            }
+            v.set(&format!("content:{}", c), dir);
+        }
+    }
+    let exe = fill(str_of(m, "exe"), &v)?;
+    v.set("exe", exe.clone());
+    if let Some(d) = Path::new(&exe).parent() {
+        v.set("exe_dir", d.display().to_string());
+    }
+    Ok(v)
+}
+
+fn ai_name(config: &Value, key: &str) -> String {
+    config.pointer(&format!("/aiNames/{}", key)).and_then(Value::as_str).unwrap_or(key).to_string()
+}
+
+// The armies table and the options, as placeholders; and what the engine cannot take, said
+fn lobby_vars(config: &Value, kind: &Value, engine: &str, v: &mut Vars, notes: &mut Vec<String>) -> Result<(), String> {
+    let map = str_of(config, "map");
+    if map.is_empty() || map.contains(['/', '\\', ':']) || map.contains("..") {
+        return Err("No map chosen.".into());
+    }
+    v.set("map", map);
+    v.set("map_scenario", format!("/maps/{}/{}_scenario.lua", map, map));
+    let opts = config.get("options").cloned().unwrap_or(Value::Null);
+    let opt = |k: &str, d: &str| opts.get(k).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_else(|| d.to_string());
+    v.set("victory", opt("Victory", "demoralization"));
+    v.set("fog", opt("FogOfWar", "explored"));
+    v.set("unit_cap", opt("UnitCap", "1000"));
+
+    let spec = kind.get("players").cloned().unwrap_or(Value::Null);
+    let takes = |k: &str| spec.get(k).and_then(Value::as_bool).unwrap_or(true);
+    let mut slots: Vec<Value> = config.get("slots").and_then(Value::as_array).cloned().unwrap_or_default();
+    slots.retain(|s| str_of(s, "kind") != "open");
+    slots.sort_by_key(|s| s.get("spot").and_then(Value::as_u64).unwrap_or(0));
+    if slots.len() < 2 {
+        return Err("A battle needs at least two armies.".into());
+    }
+    v.set("armies", slots.len().to_string());
+    let spot = |s: &Value| s.get("spot").and_then(Value::as_u64).unwrap_or(0);
+    let open_slots = takes("open_slots");
+    if !open_slots && slots.iter().enumerate().any(|(i, s)| spot(s) != i as u64 + 1) {
+        notes.push(format!("{} fills the first start spots, so the armies start at spots 1 to {}, in the table's order.", engine, slots.len()));
+    }
+    let human = slots.iter().position(|s| str_of(s, "kind") == "human");
+    // (no slot the player's: he spectates, only where the engine's manifest says it can start him as an observer,
+    // "players": {"spectate": true}; 2026-11-29)
+    if human.is_none() && !spec.get("spectate").and_then(Value::as_bool).unwrap_or(false) {
+        return Err(format!("{} can't start you as a spectator: pick yourself in one of the slots.", engine));
+    }
+    v.set("player", human.map(|i| (i + 1).to_string()).unwrap_or_else(|| "0".into()));
+    v.set("player_spot", human.map(|i| spot(&slots[i]).to_string()).unwrap_or_else(|| "0".into()));
+
+    // teams: everyone for themselves, odd spots against even, or another split
+    let teams: Vec<(u64, i64)> = slots
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (if open_slots { spot(s) } else { i as u64 + 1 }, s.get("team").and_then(Value::as_i64).unwrap_or(0)))
+        .collect();
+    let layout = if teams.iter().all(|t| t.1 == 0) {
+        "ffa"
+    } else {
+        let side = |odd: bool| teams.iter().filter(|t| (t.0 % 2 == 1) == odd).map(|t| t.1).collect::<HashSet<_>>();
+        let (odd, even) = (side(true), side(false));
+        if teams.iter().all(|t| t.1 != 0) && odd.len() == 1 && even.len() == 1 && odd != even { "odd-even" } else { "custom" }
+    };
+    v.set("teams_layout", layout);
+    if let Some(list) = spec.get("teams").and_then(Value::as_array) {
+        let has: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
+        if !has.contains(&layout) {
+            let instead = if has.contains(&"odd-even") { "odd start spots against even" } else { "everyone for themselves" };
+            notes.push(format!("{} can't make these teams, so it plays {}.", engine, instead));
+        }
+    }
+    if !takes("factions") || !takes("colors") {
+        let what = match (takes("factions"), takes("colors")) {
+            (false, false) => "the factions and colours",
+            (false, true) => "the factions",
+            _ => "the colours",
+        };
+        notes.push(format!("{} picks {} itself.", engine, what));
+    }
+
+    // the AI armies: their army number, start spot, and AI (one the engine has, or its stand-in)
+    let (keys, fallback): (Option<Vec<String>>, String) = match spec.get("ai") {
+        Some(Value::Object(o)) => (
+            o.get("keys").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+            o.get("fallback").and_then(Value::as_str).unwrap_or("reforged").to_string(),
+        ),
+        _ => (None, String::new()),
+    };
+    let mut said: HashSet<String> = HashSet::new();
+    let mut ai_slots = Vec::new();
+    for (i, s) in slots.iter().enumerate() {
+        if str_of(s, "kind") != "ai" {
+            continue;
+        }
+        let mut ai = str_of(s, "ai").to_string();
+        if let Some(k) = &keys {
+            if !k.contains(&ai) {
+                if said.insert(ai.clone()) {
+                    notes.push(format!("{} has no {}, so {} plays in its place.", engine, ai_name(config, &ai), ai_name(config, &fallback)));
+                }
+                ai = fallback.clone();
+            }
+        }
+        ai_slots.push(HashMap::from([
+            ("index".to_string(), (i + 1).to_string()),
+            ("spot".to_string(), spot(s).to_string()),
+            ("ai".to_string(), ai),
+        ]));
+    }
+    v.lists.insert("ai_slots".into(), ai_slots);
+    Ok(())
+}
+
+// A launch, built and not yet done
+struct Plan {
+    program: PathBuf,
+    args: Vec<String>,
+    env: Vec<(String, String)>, // (the manifest's "env", filled: e.g. RTS Core's WGPU_BACKEND)
+    cwd: PathBuf,
+    writes: Vec<(PathBuf, String)>,
+    session_file: Option<PathBuf>,
+    log: Option<PathBuf>,
+    notes: Vec<String>,
+    // (0.13.0) the game scripts' own arguments, after the engine's "--", always last: the UI mods turned on here
+    // (/reforgeduimods uid,uid) and the muted players (/reforgedmuted name,name), for a manifest with "game_args"
+    tail: Vec<String>,
+}
+
+fn inside(root: &Path, p: &Path) -> bool {
+    let r = root.to_string_lossy().to_ascii_lowercase();
+    let s = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+    let r = r.trim_end_matches('\\').to_string() + "\\";
+    s.starts_with(&r) && !s.split('\\').any(|c| c == "..")
+}
+
+fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan, String> {
+    let name = str_of(m, "name").to_string();
+    let kind = m
+        .pointer(&format!("/launch/{}", kind_name))
+        .ok_or_else(|| format!("{} can't be started that way from the launcher ({}).", name, kind_name))?;
+    let mut v = engine_vars(base, m)?;
+    let mut notes = Vec::new();
+    // (a live replay: the game plays the file as it grows, launcher 0.12.0 with game ui-35)
+    if config.get("live").and_then(Value::as_bool).unwrap_or(false) {
+        v.flags.insert("live".into());
+    }
+    if config.get("fullscreen").and_then(Value::as_bool).unwrap_or(false) {
+        v.flags.insert("fullscreen".into());
+    } else {
+        v.flags.insert("windowed".into());
+    }
+    let (w, h) = size_parts(config.get("size").and_then(Value::as_str).unwrap_or("")).unwrap_or(("1920".into(), "1080".into()));
+    v.set("width", w);
+    v.set("height", h);
+    if kind_name == "skirmish" {
+        lobby_vars(config, kind, &name, &mut v, &mut notes)?;
+        // the player's sim mods turned on: {each: "mods"} with {uid}, {name}; a gameconfig engine gets them in the
+        // session's GameMods (api.js Session.build, from the same list); one whose manifest takes none says so
+        let on: Vec<Value> = player_mods(base).into_iter().filter(|m| m["enabled"].as_bool().unwrap_or(false) && !m["ui_only"].as_bool().unwrap_or(false)).collect();
+        let takes_mods = kind.pointer("/players/mods").and_then(Value::as_bool).unwrap_or(false);
+        if !on.is_empty() && !takes_mods {
+            let names: Vec<&str> = on.iter().map(|m| str_of(m, "name")).collect();
+            notes.push(format!("{} doesn't take mods from the launcher, so it plays without {}.", name, names.join(", ")));
+        }
+        let list = if takes_mods {
+            on.iter().map(|m| HashMap::from([("uid".to_string(), str_of(m, "uid").to_string()), ("name".to_string(), str_of(m, "name").to_string())])).collect()
+        } else {
+            Vec::new()
+        };
+        v.lists.insert("mods".into(), list);
+    }
+    // (a replay to watch, or a saved game to continue: only one of this engine's own, in its manifest's folder for
+    // them, with their extension)
+    for (kind, field, what) in [("replay", "replays", "replays"), ("continue", "saves", "saved games")] {
+        if kind_name != kind {
+            continue;
+        }
+        let key = if kind == "replay" { "replay" } else { "save" };
+        let file = PathBuf::from(str_of(config, key));
+        let r = m.get(field).ok_or_else(|| format!("{} keeps no {} the launcher knows of.", name, what))?;
+        let dir = PathBuf::from(fill(str_of(r, "dir"), &v)?);
+        let ext_ok = file.extension().map(|e| e.eq_ignore_ascii_case(str_of(r, "ext"))).unwrap_or(false);
+        if !(inside(&dir, &file) && ext_ok && file.is_file()) {
+            return Err(format!("That isn't one of {}'s {}: {}", name, what, file.display()));
+        }
+        v.set(key, file.display().to_string());
+    }
+    if kind_name == "join" {
+        // (a friend's game: a name or an IPv4 address and a port, as the fork's --join takes them; nothing else)
+        let a = str_of(config, "address").trim();
+        if !join_address_ok(a) {
+            return Err(format!("That isn't an address and a port, as 192.168.1.20:16010: \"{}\"", a));
+        }
+        v.set("address", a.to_string());
+    }
+    if kind_name == "campaign" {
+        // (2026-12-06, the user: "add an option for campaign to start or continue": the game's own campaign screens, by
+        // the fork's uimain.lua hook: a new campaign, the next operation, or the list of operations; nothing else)
+        let c = str_of(config, "campaign").trim();
+        if !matches!(c, "new" | "continue" | "select") {
+            return Err(format!("No such way into the campaign: \"{}\"", c));
+        }
+        v.set("campaign", c.to_string());
+    }
+    let session_file = (str_of(kind, "takes") == "gameconfig")
+        .then(|| base.root.join("play").join("sessions").join(format!("session_{}.lua", base.stamp)));
+    if let Some(s) = &session_file {
+        v.set("session", s.display().to_string());
+    }
+    let log = match kind.get("log").and_then(Value::as_str) {
+        Some(t) => Some(PathBuf::from(fill(t, &v)?)),
+        None => None,
+    };
+    if let Some(l) = &log {
+        v.set("log", l.display().to_string());
+    }
+    let mut writes = Vec::new();
+    for list in [m.get("write"), kind.get("write")].into_iter().flatten() {
+        for w in list.as_array().ok_or("\"write\" must be a list")? {
+            let path = PathBuf::from(fill(str_of(w, "path"), &v)?);
+            if !inside(&base.root, &path) {
+                return Err(format!("{}'s manifest writes outside the project folder: {}", name, path.display()));
+            }
+            writes.push((path, fill(str_of(w, "text"), &v)?));
+        }
+    }
+    let mut args = Vec::new();
+    expand(kind.get("args").unwrap_or(&json!([])), &v, &mut args)?;
+    let mut env = Vec::new();
+    for table in [m.get("env"), kind.get("env")].into_iter().flatten() {
+        for (k, x) in table.as_object().ok_or("\"env\" must be a table of names and values")? {
+            if k.is_empty() || k.contains('=') {
+                return Err(format!("{}'s manifest has a bad environment name: {}", name, k));
+            }
+            env.push((k.clone(), fill(x.as_str().ok_or("an \"env\" value must be text")?, &v)?));
+        }
+    }
+    let program = match kind.get("via").and_then(Value::as_str) {
+        Some(t) => PathBuf::from(fill(t, &v)?),
+        None => PathBuf::from(v.s["exe"].clone()),
+    };
+    let cwd = match kind.get("cwd").and_then(Value::as_str) {
+        Some(t) => PathBuf::from(fill(t, &v)?),
+        None => program.parent().map(Path::to_path_buf).unwrap_or_else(|| base.root.clone()),
+    };
+    if let Some(list) = kind.get("notes").and_then(Value::as_array) {
+        notes.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
+    }
+    let tail = if m.get("game_args").and_then(Value::as_bool).unwrap_or(false) { game_args(base) } else { Vec::new() };
+    Ok(Plan { program, args, env, cwd, writes, session_file, log, notes, tail })
+}
+
+// (0.13.0) What the game's scripts are given after "--": the player's UI mods turned on in the launcher, and the players
+// muted in it, each list joined by commas (none: nothing at all)
+fn game_args(base: &Base) -> Vec<String> {
+    let ui: Vec<String> = player_mods(base)
+        .into_iter()
+        .filter(|x| x["ui_only"].as_bool().unwrap_or(false) && x["enabled"].as_bool().unwrap_or(false))
+        .map(|x| str_of(&x, "uid").to_string())
+        .filter(|u| !u.is_empty() && !u.contains(',') && !u.contains(' '))
+        .collect();
+    let muted: Vec<String> = read_settings(&base.root)
+        .get("muted")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(Value::as_str).map(|s| s.trim().replace(',', "")).filter(|s| !s.is_empty() && !s.contains(' ')).collect())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    if ui.is_empty() && muted.is_empty() {
+        return out;
+    }
+    out.push("--".to_string());
+    if !ui.is_empty() {
+        out.push("/reforgeduimods".to_string());
+        out.push(ui.join(","));
+    }
+    if !muted.is_empty() {
+        out.push("/reforgedmuted".to_string());
+        out.push(muted.join(","));
+    }
+    out
+}
+
+// A friend's game to join: host:port, the host a name or an IPv4 address (letters, digits, dots and dashes, at most
+// 253), the port 1 to 65535.
+fn join_address_ok(a: &str) -> bool {
+    let Some((host, port)) = a.rsplit_once(':') else { return false };
+    let host_ok = !host.is_empty() && host.len() <= 253
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !host.starts_with('-') && !host.starts_with('.');
+    let port_ok = !port.is_empty() && port.len() <= 5 && port.chars().all(|c| c.is_ascii_digit())
+        && matches!(port.parse::<u32>(), Ok(1..=65535));
+    host_ok && port_ok
+}
+
+// This PC's address on its network, the one a friend types to join: the source address the system picks for its
+// default route. A UDP socket's connect only looks the route up; nothing is sent.
+fn lan_address_of() -> Option<String> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;  // (TEST-NET-1, RFC 5737: never a real host; only the route is looked up)
+    match s.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip.to_string()),
+        _ => None,
+    }
+}
+
+fn kind_of(config: &Value) -> &str {
+    match str_of(config, "kind") {
+        "" => "skirmish",
+        k => k,
+    }
+}
+
+// --- the commands ---
+
+#[tauri::command]
+fn install(app: tauri::State<'_, App>) -> Value {
+    let root = app.root.as_deref();
+    let found = find_game(root);
+    let dir = found.as_ref().map(|(d, _)| d.clone());
+    let set = root.map(read_settings).and_then(|s| s.get("gameDir").and_then(Value::as_str).map(str::to_string));
+    json!({
+        "gameDir": dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
+        "source": found.as_ref().map(|(_, s)| *s).unwrap_or("not found"),
+        "gameVersion": dir.as_ref().and_then(|d| file_version(&d.join("bin").join("SupremeCommander.exe"))).unwrap_or_default(),
+        "gameCode": "the game's own, from your install",
+        "ok": dir.is_some(),
+        "setDir": set.unwrap_or_default(),
+        "project": root.map(|r| r.display().to_string()).unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+fn set_game_dir(app: tauri::State<'_, App>, dir: String) -> Value {
+    let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
+    let mut s = read_settings(root);
+    let dir = dir.trim().trim_matches('"').to_string();
+    if dir.is_empty() {
+        s.remove("gameDir");
+    } else if !is_game(Path::new(&dir)) {
+        return fail(format!("No Forged Alliance there: {} has no bin\\SupremeCommander.exe.", dir));
+    } else {
+        s.insert("gameDir".into(), json!(as_on_disk(PathBuf::from(&dir)).display().to_string()));
+    }
+    match fs::write(settings_file(root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default()) {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => fail(format!("Could not save the setting: {}", e)),
+    }
+}
+
+#[tauri::command]
+fn engines(app: tauri::State<'_, App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return json!([]) };
+    let base = Base { game_dir: find_game(Some(root)).map(|(d, _)| d), ..Base::light(root) };
+    let mut out = Vec::new();
+    for (file, m) in engine_manifests(root) {
+        let file = file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let m = match m {
+            Ok(m) => m,
+            Err(e) => {
+                out.push(json!({ "id": file, "name": file, "built": false, "error": e, "launches": [] }));
+                continue;
+            }
+        };
+        let vars = engine_vars(&base, &m);
+        let exe = vars.as_ref().ok().and_then(|v| v.s.get("exe").cloned()).map(PathBuf::from).filter(|p| p.is_file());
+        let mut version = str_of(&m, "version").to_string();
+        if m.get("version_from_exe").and_then(Value::as_bool).unwrap_or(false) {
+            if let Some(ver) = exe.as_deref().and_then(file_version) {
+                version = ver;
+            }
+        }
+        let build = if m.get("build_from_hash").and_then(Value::as_bool).unwrap_or(false) {
+            exe.as_deref().and_then(short_hash).unwrap_or_default()
+        } else {
+            str_of(&m, "build").to_string()
+        };
+        let launches: Vec<String> = m.get("launch").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        out.push(json!({
+            "id": str_of(&m, "id"), "name": str_of(&m, "name"), "version": version, "build": build,
+            "bits": m.get("bits").cloned().unwrap_or(json!(0)), "license": str_of(&m, "license"), "note": str_of(&m, "note"),
+            "default": m.get("default").and_then(Value::as_bool).unwrap_or(false),
+            "built": exe.is_some(), "exe": exe.map(|p| p.display().to_string()).unwrap_or_default(),
+            "launches": launches, "manifest": file,
+            "installable": source_of(&base, &m).is_ok(), "downloadBytes": m.pointer("/source/bytes").cloned().unwrap_or(Value::Null),
+            "updateOf": str_of(&m, "update_of"),
+            "error": vars.err().unwrap_or_default(),
+        }));
+    }
+    out.sort_by_key(|e| (!e["default"].as_bool().unwrap_or(false), e["name"].as_str().unwrap_or("").to_string()));
+    Value::Array(out)
+}
+
+#[tauri::command]
+fn maps(app: tauri::State<'_, App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return json!([]) };
+    let file = root.join("launcher").join("cache").join("maps-data.js");
+    if !file.is_file() {
+        let _ = make_catalog(root); // (the first start on a PC: the catalog made now, a second or two)
+    }
+    let Ok(text) = fs::read_to_string(&file) else { return json!([]) };
+    let start = text.find('=').and_then(|e| text[e..].find('[').map(|b| e + b));
+    let end = text.rfind(']');
+    let (Some(start), Some(end)) = (start, end) else { return json!([]) };
+    let Ok(mut list) = serde_json::from_str::<Vec<Value>>(&text[start..=end]) else { return json!([]) };
+    list.retain(|m| m.get("players").and_then(Value::as_u64).unwrap_or(0) >= 2);
+    for m in list.iter_mut() {
+        if let Some(p) = m.get("preview").and_then(Value::as_str).map(str::to_string) {
+            m["preview"] = json!(format!("http://{}.localhost/{}", CACHE_SCHEME, p));
+        }
+    }
+    Value::Array(list)
+}
+
+#[tauri::command]
+fn replays(app: tauri::State<'_, App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return json!([]) };
+    kept_files(root, "replays")
+}
+
+// The saved games of every engine whose manifest names a folder for them ("saves"), newest first
+#[tauri::command]
+fn saves(app: tauri::State<'_, App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return json!([]) };
+    kept_files(root, "saves")
+}
+
+// The files of `field` ("replays", "saves": { dir, ext }) of every engine, in the folder or a profile's folder in it
+fn kept_files(root: &Path, field: &str) -> Value {
+    let base = Base::light(root);
+    let mut out: Vec<(u128, Value)> = Vec::new();
+    for m in engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()) {
+        let Some(r) = m.get(field) else { continue };
+        let Ok(dir) = fill(str_of(r, "dir"), &base.vars()) else { continue };
+        let ext = str_of(r, "ext").to_string();
+        let engine = str_of(&m, "id").to_string();
+        let mut add = |path: &Path, profile: &str| {
+            let ok = path.extension().map(|e| e.eq_ignore_ascii_case(&ext)).unwrap_or(false);
+            let Ok(meta) = fs::metadata(path) else { return };
+            if !ok || !meta.is_file() {
+                return;
+            }
+            let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
+            // (a saved online game: who sat where, beside it, as the launcher wrote it at the save; task F)
+            let online = fs::read_to_string(format!("{}.sc64.json", path.display())).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .filter(|v| v["seats"].is_array());
+            out.push((modified, json!({
+                "name": path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                "profile": profile, "engine": engine, "file": path.display().to_string(),
+                "bytes": meta.len(), "modified": modified as u64, "online": online,
+            })));
+        };
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    let profile = e.file_name().to_string_lossy().into_owned();
+                    for f in fs::read_dir(&p).into_iter().flatten().flatten() {
+                        add(&f.path(), &profile);
+                    }
+                } else {
+                    add(&p, "");
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    Value::Array(out.into_iter().take(200).map(|(_, v)| v).collect())
+}
+
+fn fail(why: impl Into<String>) -> Value {
+    json!({ "ok": false, "error": why.into() })
+}
+
+// --- the engines' logs (G1: per-engine logs, the last one after a crash) ---
+
+struct LogFile {
+    engine: String,
+    engine_name: String,
+    stamp: String, // (the {stamp} in its name: when the launcher started the game)
+    path: PathBuf,
+    bytes: u64,
+    modified: u128,
+}
+
+// (launcher 0.13.0: the logs' paths, for a crash report, which sends only one of them)
+fn logs_of(root: &Path) -> Vec<String> {
+    all_logs(&Base::light(root)).into_iter().map(|(f, _)| f.path.display().to_string()).collect()
+}
+
+// Every log file of every engine: the names its launches' "log" templates give, {stamp} as the wildcard
+fn all_logs(base: &Base) -> Vec<(LogFile, Value)> {
+    let mut out = Vec::new();
+    for m in engine_manifests(&base.root).into_iter().filter_map(|(_, m)| m.ok()) {
+        let mut patterns: Vec<(PathBuf, String, String)> = Vec::new();
+        for kind in m.get("launch").and_then(Value::as_object).map(|o| o.values().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            let Some(t) = kind.get("log").and_then(Value::as_str) else { continue };
+            let mut v = base.vars();
+            v.set("stamp", "\u{1}");
+            let Ok(filled) = fill(t, &v) else { continue };
+            let p = PathBuf::from(filled);
+            let (Some(dir), Some(file)) = (p.parent(), p.file_name().map(|f| f.to_string_lossy().into_owned())) else { continue };
+            let Some((pre, post)) = file.split_once('\u{1}') else { continue };
+            let pat = (dir.to_path_buf(), pre.to_string(), post.to_string());
+            if !patterns.contains(&pat) {
+                patterns.push(pat);
+            }
+        }
+        for (dir, pre, post) in patterns {
+            for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.len() <= pre.len() + post.len() || !n.starts_with(&pre) || !n.ends_with(&post) {
+                    continue;
+                }
+                let Ok(meta) = e.metadata() else { continue };
+                let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
+                let stamp = n[pre.len()..n.len() - post.len()].to_string();
+                out.push((LogFile { engine: str_of(&m, "id").into(), engine_name: str_of(&m, "name").into(), stamp, path: e.path(),
+                                    bytes: meta.len(), modified }, m.clone()));
+            }
+        }
+    }
+    out.sort_by(|a, b| b.0.modified.cmp(&a.0.modified));
+    out
+}
+
+// The last `max` bytes of a file, as text from its first whole line
+fn tail(path: &Path, max: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else { return String::new() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = len.saturating_sub(max);
+    let mut buf = Vec::new();
+    if f.seek(SeekFrom::Start(from)).is_err() || f.read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    if from > 0 { text.split_once('\n').map(|(_, r)| r.to_string()).unwrap_or(text) } else { text }
+}
+
+// closed (its manifest's last line is there), crashed (one of its crash lines), running (the newest, its program
+// running now), or ended (neither: closed by force, the power gone, or the program froze)
+fn log_status(text: &str, m: &Value, running_now: bool) -> &'static str {
+    let spec = m.get("logs").cloned().unwrap_or(Value::Null);
+    let crash = spec.get("crash").and_then(Value::as_array).cloned().unwrap_or_default();
+    if crash.iter().filter_map(Value::as_str).any(|c| !c.is_empty() && text.contains(c)) {
+        return "crashed";
+    }
+    let ok = str_of(&spec, "ended_well");
+    if !ok.is_empty() && text.contains(ok) {
+        return "closed";
+    }
+    if running_now { "running" } else { "ended" }
+}
+
+#[tauri::command]
+fn logs(app: tauri::State<'_, App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return json!([]) };
+    let base = Base::light(root);
+    let running = running_programs();
+    let mut per: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for (f, m) in all_logs(&base) {
+        let n = per.entry(f.engine.clone()).or_insert(0);
+        *n += 1;
+        if *n > 8 || out.len() >= 24 {
+            continue;
+        }
+        let running_now = *n == 1 && running.contains(&str_of(&m, "process").to_ascii_lowercase());
+        let status = log_status(&tail(&f.path, 256 * 1024), &m, running_now);
+        out.push(json!({
+            "engine": f.engine, "engineName": f.engine_name, "stamp": f.stamp, "file": f.path.display().to_string(),
+            "name": f.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            "bytes": f.bytes, "modified": f.modified as u64, "status": status,
+        }));
+    }
+    Value::Array(out)
+}
+
+// The end of one of the engines' logs (only those: the file must be one all_logs lists)
+#[tauri::command]
+fn read_log(app: tauri::State<'_, App>, file: String) -> Value {
+    let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
+    let base = Base::light(root);
+    let want = PathBuf::from(&file);
+    let Some((f, m)) = all_logs(&base).into_iter().find(|(f, _)| f.path == want) else {
+        return fail("That isn't one of the engines' logs.");
+    };
+    let text = tail(&f.path, 512 * 1024);
+    let lines: Vec<&str> = text.lines().collect();
+    let keep = 400;
+    let shown = &lines[lines.len().saturating_sub(keep)..];
+    json!({
+        "ok": true, "file": f.path.display().to_string(), "engineName": f.engine_name,
+        "status": log_status(&text, &m, false), "bytes": f.bytes, "cut": lines.len() > keep || f.bytes > 512 * 1024,
+        "text": shown.join("\n"),
+    })
+}
+
+fn shown_command(p: &Plan) -> String {
+    let quote = |s: &str| if s.contains(' ') || s.is_empty() { format!("\"{}\"", s) } else { s.to_string() };
+    std::iter::once(quote(&p.program.display().to_string())).chain(p.args.iter().chain(p.tail.iter()).map(|a| quote(a))).collect::<Vec<_>>().join(" ")
+}
+
+#[tauri::command]
+fn launch_preview(app: tauri::State<'_, App>, config: Value) -> Value {
+    let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
+    let id = str_of(&config, "engine");
+    let Some(m) = find_engine(root, id) else { return fail(format!("No engine manifest for \"{}\".", id)) };
+    match plan(&Base::now(root), &m, kind_of(&config), &config) {
+        Ok(p) => json!({
+            "ok": true, "program": p.program.display().to_string(), "args": p.args, "cwd": p.cwd.display().to_string(),
+            "env": p.env.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>(),
+            "writes": p.writes.iter().map(|(f, _)| f.display().to_string()).collect::<Vec<_>>(),
+            "session": p.session_file.map(|s| s.display().to_string()), "log": p.log.map(|l| l.display().to_string()),
+            "notes": p.notes, "command": shown_command_of(&p.program, &p.args),
+        }),
+        Err(e) => fail(e),
+    }
+}
+
+fn shown_command_of(program: &Path, args: &[String]) -> String {
+    shown_command(&Plan { program: program.to_path_buf(), args: args.to_vec(), env: vec![], cwd: PathBuf::new(), writes: vec![],
+                          session_file: None, log: None, notes: vec![], tail: vec![] })
+}
+
+#[tauri::command]
+fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
+    let Some(root) = app.root.clone() else {
+        return fail("The project folder was not found (set SC64_PROJECT to it).");
+    };
+    let id = str_of(&config, "engine").to_string();
+    let Some(m) = find_engine(&root, &id) else { return fail(format!("No engine manifest for \"{}\".", id)) };
+    let name = str_of(&m, "name").to_string();
+    // one game at a time, whichever engine
+    let running = running_programs();
+    for other in engine_manifests(&root).into_iter().filter_map(|(_, m)| m.ok()) {
+        let p = str_of(&other, "process").to_ascii_lowercase();
+        if !p.is_empty() && running.contains(&p) {
+            return fail(format!("{} is already running. Close it first.", str_of(&other, "name")));
+        }
+    }
+    let base = Base::now(&root);
+    let p = match plan(&base, &m, kind_of(&config), &config) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    let exe = engine_vars(&base, &m).ok().and_then(|v| v.s.get("exe").cloned()).unwrap_or_default();
+    if !Path::new(&exe).is_file() {
+        return fail(format!("{} is not installed: {}", name, exe));
+    }
+    if !p.program.is_file() {
+        return fail(format!("The program to start is not there: {}", p.program.display()));
+    }
+    if p.session_file.is_some() && !session_ok(&session) {
+        return fail("The session is not a plain game configuration.");
+    }
+    let mut dirs: Vec<&Path> = [p.session_file.as_ref(), p.log.as_ref()].into_iter().flatten().filter_map(|f| f.parent()).collect();
+    if !p.cwd.is_dir() && inside(&root, &p.cwd) {
+        dirs.push(&p.cwd); // (an engine's own working folder in the project: launcher/data/<engine>)
+    }
+    for dir in dirs {
+        if let Err(e) = fs::create_dir_all(dir) {
+            return fail(format!("Could not make {}: {}", dir.display(), e));
+        }
+    }
+    if let Some(s) = &p.session_file {
+        if let Err(e) = fs::write(s, session.as_bytes()) {
+            return fail(format!("Could not write the session: {}", e));
+        }
+    }
+    for (path, text) in &p.writes {
+        if let Err(e) = fs::write(path, text) {
+            return fail(format!("Could not write {}: {}", path.display(), e));
+        }
+    }
+    let mut cmd = Command::new(&p.program);
+    cmd.args(&p.args).args(&p.tail).envs(p.env.iter().map(|(k, x)| (k.as_str(), x.as_str()))).current_dir(&p.cwd);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(DETACHED_PROCESS);
+    match cmd.spawn() {
+        Ok(child) => json!({
+            "ok": true, "pid": child.id(), "engine": id, "notes": p.notes, "command": shown_command(&p),
+            "session": p.session_file.map(|s| s.display().to_string()), "log": p.log.map(|l| l.display().to_string()),
+        }),
+        Err(e) => fail(format!("{} did not start: {}", name, e)),
+    }
+}
+
+// --- the map catalog made again (maps added to the player's maps folder; the game's, after a Steam update) ---
+
+// The catalog made by the launcher itself (src/catalog.rs, tools/map_catalog.py's work: no Python needed), from the
+// game's maps and the player's maps folder into launcher/cache. An async command, so the window is not held while it
+// reads the maps and makes their previews.
+fn make_catalog(root: &Path) -> Result<String, String> {
+    let game = find_game(Some(root)).map(|(d, _)| d).ok_or("Forged Alliance was not found, so its maps can't be read.")?;
+    let player = documents_dir().map(|d| vault_dir(&d).join("maps"));
+    let (n, yours, previews) = catalog::build(&game.join("maps"), player.as_deref(), &root.join("launcher").join("cache"))?;
+    Ok(format!("{} maps ({} of yours), {} with previews", n, yours, previews))
+}
+
+#[tauri::command]
+async fn refresh_maps(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    Ok(match make_catalog(&root) {
+        Ok(said) => json!({ "ok": true, "said": said }),
+        Err(e) => fail(e),
+    })
+}
+
+// --- engine downloads (G1: install, update and remove engine packages, each checked by its SHA-256) ---
+// A manifest's "source": { "kind": "zip", "url", "sha256", "bytes", "folder", "extract_to" }. The folder is
+// engines/<name>/<version>/ (goals/constraints.md: third-party downloads go there, the archive kept untouched beside
+// what is unpacked from it). Windows' own curl.exe downloads and its own tar.exe (bsdtar: it refuses absolute paths
+// and "..") unpacks; nothing is unpacked before the archive's SHA-256 matches the manifest's.
+
+fn sha256_hex(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = fs::File::open(path).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(h.finalize().iter().map(|b| format!("{:02x}", b)).collect())
+}
+
+struct Source {
+    url: String,
+    sha256: String,
+    bytes: Option<u64>,
+    folder: PathBuf,   // engines/<name>/<version>
+    archive: PathBuf,  // <folder>/download/<the url's file name>
+    unpacked: PathBuf, // <folder>/<extract_to>
+}
+
+fn source_of(base: &Base, m: &Value) -> Result<Source, String> {
+    let name = str_of(m, "name");
+    let s = m.get("source").ok_or_else(|| format!("{} has no download in its manifest.", name))?;
+    if str_of(s, "kind") != "zip" {
+        return Err(format!("{}'s download is of a kind the launcher can't install: {}", name, str_of(s, "kind")));
+    }
+    let v = base.vars();
+    let folder = PathBuf::from(fill(str_of(s, "folder"), &v)?);
+    if !inside(&base.root.join("engines"), &folder) {
+        return Err(format!("{}'s download must go in the project's engines folder, not {}", name, folder.display()));
+    }
+    let url = str_of(s, "url").to_string();
+    // (the archive's own name, when the address has none: GitHub's source archives end in the tag, ".../tags/3841")
+    let file = match str_of(s, "file") {
+        "" => url.rsplit('/').next().unwrap_or("").to_string(),
+        f => f.to_string(),
+    };
+    if !(url.starts_with("https://") || url.starts_with("file:///")) || file.is_empty() || file.contains(['\\', ':', '?', '*']) || file == ".." {
+        return Err(format!("{}'s download address isn't one the launcher takes: {}", name, url));
+    }
+    let sha256 = str_of(s, "sha256").to_ascii_lowercase();
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{}'s manifest has no SHA-256 for its download.", name));
+    }
+    let into = str_of(s, "extract_to");
+    let into = if into.is_empty() || into.contains(['/', '\\']) || into.contains("..") { "app" } else { into };
+    Ok(Source { url, sha256, bytes: s.get("bytes").and_then(Value::as_u64), archive: folder.join("download").join(&file),
+                unpacked: folder.join(into), folder })
+}
+
+fn install_engine(base: &Base, m: &Value) -> Result<String, String> {
+    let name = format!("{} {}", str_of(m, "name"), str_of(m, "version")).trim().to_string();
+    let src = source_of(base, m)?;
+    // (the program's path from the plain placeholders: installing needs none of the content a launch needs)
+    let exe = fill(str_of(m, "exe"), &base.vars()).ok().filter(|e| !e.is_empty()).map(PathBuf::from);
+    if exe.as_ref().map(|e| e.is_file()).unwrap_or(false) {
+        return Ok(format!("{} is installed already.", name));
+    }
+    let downloaded = fetch_and_unpack(&name, &src)?;
+    match exe {
+        Some(e) if e.is_file() => Ok(format!("{} installed{}.", name, if downloaded { "" } else { " from the archive kept from before" })),
+        Some(e) => Err(format!("{} was unpacked, but its program isn't where its manifest says: {}", name, e.display())),
+        None => Err(format!("{}'s manifest names no program.", name)),
+    }
+}
+
+// Content with a source (FAF's game code, Microsoft's shader compiler): installed when its `path` is there. Its
+// `place` steps copy a file of what was unpacked to where a program looks for it (the compiler beside our fork's exe),
+// inside the project folder only.
+fn install_content(base: &Base, c: &Value) -> Result<String, String> {
+    let name = str_of(c, "name").to_string();
+    let src = source_of(base, c)?;
+    let target = PathBuf::from(fill(str_of(c, "path"), &base.vars())?);
+    if target.exists() {
+        return Ok(format!("{} is there already.", name));
+    }
+    let downloaded = fetch_and_unpack(&name, &src)?;
+    for step in c.get("place").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let from = PathBuf::from(fill(str_of(&step, "from"), &base.vars())?);
+        let to = PathBuf::from(fill(str_of(&step, "to"), &base.vars())?);
+        if !inside(&src.unpacked, &from) || !inside(&base.root, &to) {
+            return Err(format!("{}'s manifest places a file from or to a folder it may not: {} to {}", name, from.display(), to.display()));
+        }
+        if let Some(dir) = to.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        fs::copy(&from, &to).map_err(|e| format!("Could not put {} in place: {}", to.display(), e))?;
+    }
+    if target.exists() {
+        Ok(format!("{} installed{}.", name, if downloaded { "" } else { " from the archive kept from before" }))
+    } else {
+        Err(format!("{} was unpacked, but isn't where its manifest says: {}", name, target.display()))
+    }
+}
+
+// The archive (the one kept from before when its SHA-256 is still the manifest's, else downloaded), unpacked into
+// its folder: true when it was downloaded
+fn fetch_and_unpack(name: &str, src: &Source) -> Result<bool, String> {
+    fs::create_dir_all(src.archive.parent().unwrap_or(&src.folder)).map_err(|e| format!("Could not make {}: {}", src.folder.display(), e))?;
+    // the archive: the one kept from before when its SHA-256 is still the manifest's, else downloaded
+    let mut downloaded = false;
+    if sha256_hex(&src.archive).as_deref() != Some(src.sha256.as_str()) {
+        let partial = src.archive.with_extension("partial");
+        let _ = fs::remove_file(&partial);
+        let mut c = Command::new("curl.exe");
+        c.args(["-L", "--fail", "--silent", "--show-error", "--proto", "=https,file", "-o"]).arg(&partial).arg(&src.url);
+        let out = hidden(&mut c).output().map_err(|e| format!("Windows' curl.exe could not be run: {}", e))?;
+        if !out.status.success() {
+            let _ = fs::remove_file(&partial);
+            return Err(format!("{} could not be downloaded: {}", name, String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let got = fs::metadata(&partial).map(|x| x.len()).unwrap_or(0);
+        let hash = sha256_hex(&partial).unwrap_or_default();
+        if hash != src.sha256 || src.bytes.map(|b| b != got).unwrap_or(false) {
+            let _ = fs::remove_file(&partial);
+            return Err(format!("{}'s download doesn't match its manifest (SHA-256 {}, {} bytes): it was deleted, nothing was unpacked.", name, hash, got));
+        }
+        let _ = fs::remove_file(&src.archive);
+        fs::rename(&partial, &src.archive).map_err(|e| format!("Could not keep the download: {}", e))?;
+        // (the digest written beside it, as every download in engines/ has: SHA256.txt)
+        let line = format!("{}  {}  (matched its manifest's SHA-256 when the launcher downloaded it, {})\n", src.sha256,
+                           src.archive.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), stamp());
+        let list = src.archive.with_file_name("SHA256.txt");
+        let old = fs::read_to_string(&list).unwrap_or_default();
+        let _ = fs::write(&list, old + &line);
+        downloaded = true;
+    }
+    // unpacked into a folder of its own first, then put in place
+    let partial = src.unpacked.with_extension("partial");
+    let _ = fs::remove_dir_all(&partial);
+    fs::create_dir_all(&partial).map_err(|e| format!("Could not make {}: {}", partial.display(), e))?;
+    let mut c = Command::new("tar.exe");
+    c.arg("-xf").arg(&src.archive).arg("-C").arg(&partial);
+    let out = hidden(&mut c).output().map_err(|e| format!("Windows' tar.exe could not be run: {}", e))?;
+    if !out.status.success() {
+        let _ = fs::remove_dir_all(&partial);
+        return Err(format!("{}'s archive could not be unpacked: {}", name, String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    if src.unpacked.exists() {
+        fs::remove_dir_all(&src.unpacked).map_err(|e| format!("Could not replace {}: {}", src.unpacked.display(), e))?;
+    }
+    fs::rename(&partial, &src.unpacked).map_err(|e| format!("Could not put {} in place: {}", src.unpacked.display(), e))?;
+    Ok(downloaded)
+}
+
+// The Multiplayer page's facts: this PC's address on its network (for a friend's Join) and the port a hosted game
+// uses when its Auto Port is off (FAF's gamecreate.lua defaultPort)
+const GAME_PORT: u16 = 16010;
+
+#[tauri::command]
+async fn lan_info() -> Value {
+    json!({ "address": lan_address_of(), "port": GAME_PORT, "network": network_kind() })
+}
+
+// Windows' profile of the network this PC is on, the one with the internet: "Public", "Private" or
+// "DomainAuthenticated" (None off Windows, or when it doesn't say). On a Public network Windows' firewall question
+// for the game must be answered for public networks, or the network set to Private first.
+fn network_kind() -> Option<String> {
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-NonInteractive", "-Command",
+            "(Get-NetConnectionProfile | Sort-Object { $_.IPv4Connectivity -ne 'Internet' } | Select-Object -First 1).NetworkCategory"]);
+    let out = hidden(&mut c).output().ok()?;
+    let kind = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    matches!(kind.as_str(), "Public" | "Private" | "DomainAuthenticated").then_some(kind)
+}
+
+// The games hosted on this network, as the game's LAN screen lists them (lan.rs): asked for 1.2 s
+#[tauri::command]
+async fn lan_games() -> Value {
+    match lan::browse(std::time::Duration::from_millis(1200)) {
+        Ok(list) => json!({ "ok": true, "games": list }),
+        Err(e) => fail(format!("The network couldn't be asked: {}", e)),
+    }
+}
+
+// Maps passed between players on this network (mapshare.rs): the player's own maps folder shared while they say so,
+// and a map a listed game needs fetched from its host's launcher
+static MAP_SHARE: std::sync::Mutex<Option<mapshare::Server>> = std::sync::Mutex::new(None);
+
+fn player_maps() -> Option<PathBuf> {
+    documents_dir().map(|d| vault_dir(&d).join("maps"))
+}
+
+#[tauri::command]
+fn map_share(on: bool) -> Value {
+    let mut kept = MAP_SHARE.lock().unwrap_or_else(|p| p.into_inner());
+    if !on {
+        *kept = None;  // (dropped: the server stops)
+        return json!({ "ok": true, "on": false });
+    }
+    if kept.is_some() {
+        return json!({ "ok": true, "on": true, "port": mapshare::SHARE_PORT });
+    }
+    let Some(maps) = player_maps() else { return fail("Your Documents folder wasn't found.") };
+    match mapshare::serve(maps, std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, mapshare::SHARE_PORT))) {
+        Ok(server) => {
+            *kept = Some(server);
+            json!({ "ok": true, "on": true, "port": mapshare::SHARE_PORT })
+        }
+        Err(e) => fail(format!("Your maps couldn't be shared: {}", e)),
+    }
+}
+
+// The map `folder` from the launcher of the game hosted at `address` (its game's ip:port), into your maps folder,
+// then the catalog made again so the map shows
+#[tauri::command]
+async fn map_fetch(app: tauri::State<'_, App>, address: String, folder: String) -> Result<Value, String> {
+    let ip = address.rsplit_once(':').map(|(h, _)| h).unwrap_or(&address);
+    let Ok(ip) = ip.parse::<std::net::Ipv4Addr>() else { return Ok(fail(format!("Not an address on this network: {}", address))) };
+    let Some(maps) = player_maps() else { return Ok(fail("Your Documents folder wasn't found.")) };
+    match mapshare::fetch(std::net::SocketAddr::from((ip, mapshare::SHARE_PORT)), &folder, &maps) {
+        Ok((files, bytes)) => {
+            let said = app.root.as_deref().map(make_catalog).transpose().unwrap_or_else(|e| Some(e));
+            Ok(json!({ "ok": true, "files": files, "bytes": bytes, "catalog": said }))
+        }
+        Err(e) => Ok(fail(format!("The map couldn't be fetched: {}. The host shares its maps from its Multiplayer page.", e))),
+    }
+}
+
+// Hosting over the internet (upnp.rs): the router, found when the player asks and kept for this run
+static GATEWAY: std::sync::Mutex<Option<upnp::Gateway>> = std::sync::Mutex::new(None);
+
+fn gateway(fresh: bool) -> Result<upnp::Gateway, String> {
+    let mut kept = GATEWAY.lock().unwrap_or_else(|p| p.into_inner());
+    if fresh || kept.is_none() {
+        *kept = Some(upnp::discover(std::time::Duration::from_secs(3))?);
+    }
+    Ok(kept.clone().expect("just found"))
+}
+
+// An internet address a friend can't reach from outside: the router is itself behind another (a private address),
+// or behind the provider's shared one (carrier-grade NAT, 100.64.0.0/10)
+fn behind_another(ip: &str) -> bool {
+    ip.parse::<std::net::Ipv4Addr>().map(|a| a.is_private() || (a.octets()[0] == 100 && (a.octets()[1] & 0xc0) == 64)).unwrap_or(false)
+}
+
+// What the router says: { upnp, router, external, reachable, open, local, port } or { upnp: false, error, local, port }
+#[tauri::command]
+async fn internet_info() -> Value {
+    match gateway(true) {
+        Ok(g) => {
+            let external = upnp::external_ip(&g);
+            let reachable = external.as_ref().map(|ip| !behind_another(ip)).unwrap_or(false);
+            json!({
+                "upnp": true, "router": g.name, "external": external.as_ref().ok(), "externalError": external.as_ref().err(),
+                "reachable": reachable, "open": upnp::mapped_here(&g, GAME_PORT, "UDP"), "local": g.local_ip, "port": GAME_PORT,
+            })
+        }
+        Err(e) => json!({ "upnp": false, "error": e, "local": lan_address_of(), "port": GAME_PORT }),
+    }
+}
+
+// Forward the game's port (UDP) to this PC, or stop: only when the player clicks, as it changes the router's settings
+#[tauri::command]
+async fn internet_port(open: bool) -> Value {
+    let g = match gateway(false) {
+        Ok(g) => g,
+        Err(e) => return fail(e),
+    };
+    let done = if open { upnp::add_mapping(&g, GAME_PORT, "UDP") } else { upnp::delete_mapping(&g, GAME_PORT, "UDP") };
+    match done {
+        Ok(()) => json!({ "ok": true, "open": open, "local": g.local_ip, "port": GAME_PORT }),
+        Err(e) => fail(format!("{} port {}: {}", if open { "Couldn't open" } else { "Couldn't close" }, GAME_PORT, e)),
+    }
+}
+
+// The content manifests a player may need to get: kind "game-code" (FAF's scripts), with which engines need them
+#[tauri::command]
+fn content(app: tauri::State<'_, App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return json!([]) };
+    let base = Base { game_dir: find_game(Some(root)).map(|(d, _)| d), ..Base::light(root) };
+    let engines: Vec<Value> = engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()).collect();
+    let mut out = Vec::new();
+    for c in load_dir(&root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()) {
+        if !["game-code", "tool"].contains(&str_of(&c, "kind")) {
+            continue;
+        }
+        let id = str_of(&c, "id").to_string();
+        let there = fill(str_of(&c, "path"), &base.vars()).map(|p| Path::new(&p).exists()).unwrap_or(false);
+        let needed_by: Vec<String> = engines
+            .iter()
+            .filter(|m| m.pointer("/needs/content").and_then(Value::as_array).map(|l| l.iter().any(|x| x.as_str() == Some(id.as_str()))).unwrap_or(false))
+            .map(|m| format!("{} {}", str_of(m, "name"), str_of(m, "version")).trim().to_string())
+            .collect();
+        out.push(json!({
+            "id": id, "name": str_of(&c, "name"), "installed": there, "installable": source_of(&base, &c).is_ok(),
+            "downloadBytes": c.pointer("/source/bytes").cloned().unwrap_or(Value::Null), "neededBy": needed_by,
+            "license": str_of(&c, "license_note"),
+        }));
+    }
+    Value::Array(out)
+}
+
+#[tauri::command]
+async fn content_install(app: tauri::State<'_, App>, id: String) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    let found = load_dir(&root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()).find(|c| str_of(c, "id") == id);
+    let Some(c) = found else { return Ok(fail(format!("No content manifest for \"{}\".", id))) };
+    Ok(match install_content(&Base::light(&root), &c) {
+        Ok(said) => json!({ "ok": true, "said": said }),
+        Err(e) => fail(e),
+    })
+}
+
+// The unpacked engine deleted; its archive kept, so installing it again needs no download
+fn remove_engine(base: &Base, m: &Value) -> Result<String, String> {
+    let name = format!("{} {}", str_of(m, "name"), str_of(m, "version")).trim().to_string();
+    let src = source_of(base, m)?;
+    if !inside(&base.root.join("engines"), &src.unpacked) || src.unpacked == src.folder {
+        return Err(format!("{}'s folder isn't one the launcher removes.", name));
+    }
+    let p = str_of(m, "process").to_ascii_lowercase();
+    if !p.is_empty() && running_programs().contains(&p) {
+        return Err(format!("{} is running. Close it first.", name));
+    }
+    if !src.unpacked.exists() {
+        return Ok(format!("{} isn't installed.", name));
+    }
+    fs::remove_dir_all(&src.unpacked).map_err(|e| format!("Could not remove {}: {}", src.unpacked.display(), e))?;
+    Ok(format!("{} removed. Its download is kept, so installing it again needs no download.", name))
+}
+
+#[tauri::command]
+async fn engine_install(app: tauri::State<'_, App>, id: String) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    let Some(m) = find_engine(&root, &id) else { return Ok(fail(format!("No engine manifest for \"{}\".", id))) };
+    let base = Base { game_dir: find_game(Some(&root)).map(|(d, _)| d), ..Base::light(&root) };
+    Ok(match install_engine(&base, &m) {
+        Ok(said) => json!({ "ok": true, "said": said }),
+        Err(e) => fail(e),
+    })
+}
+
+#[tauri::command]
+async fn engine_remove(app: tauri::State<'_, App>, id: String) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    let Some(m) = find_engine(&root, &id) else { return Ok(fail(format!("No engine manifest for \"{}\".", id))) };
+    Ok(match remove_engine(&Base::light(&root), &m) {
+        Ok(said) => json!({ "ok": true, "said": said }),
+        Err(e) => fail(e),
+    })
+}
+
+// --- mods (G1: listed, turned on and off) ---
+
+// A mod_info.lua's top-level `name = value` pairs: strings, numbers and booleans. Tables (requires, conflicts, ...)
+// are skipped, comments too; nothing is run.
+fn mod_info_fields(text: &str) -> HashMap<String, Value> {
+    let c: Vec<char> = text.chars().collect();
+    let n = c.len();
+    let (mut i, mut depth) = (0usize, 0i32);
+    let mut out = HashMap::new();
+    let (mut last, mut want): (Option<String>, Option<String>) = (None, None);
+    let long_close = |i: usize| -> Option<(usize, usize)> {
+        // "[[" or "[=*[": (the index after it, the count of =)
+        if c.get(i) != Some(&'[') {
+            return None;
+        }
+        let mut j = i + 1;
+        while c.get(j) == Some(&'=') {
+            j += 1;
+        }
+        (c.get(j) == Some(&'[')).then(|| (j + 1, j - i - 1))
+    };
+    let find_close = |from: usize, eq: usize| -> (String, usize) {
+        let close: String = std::iter::once(']').chain(std::iter::repeat('=').take(eq)).chain(std::iter::once(']')).collect();
+        let rest: String = c[from.min(n)..].iter().collect();
+        match rest.find(&close) {
+            Some(p) => (rest[..p].to_string(), from + rest[..p].chars().count() + close.chars().count()),
+            None => (rest, n),
+        }
+    };
+    while i < n {
+        let ch = c[i];
+        if ch == '-' && c.get(i + 1) == Some(&'-') {
+            if let Some((after, eq)) = long_close(i + 2) {
+                i = find_close(after, eq).1;
+            } else {
+                while i < n && c[i] != '\n' {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        let value: Option<Value>;
+        if ch == '"' || ch == '\'' {
+            let mut s = String::new();
+            i += 1;
+            while i < n && c[i] != ch {
+                if c[i] == '\\' && i + 1 < n {
+                    i += 1;
+                    s.push(match c[i] { 'n' => '\n', 't' => '\t', o => o });
+                } else {
+                    s.push(c[i]);
+                }
+                i += 1;
+            }
+            i += 1;
+            value = Some(json!(s));
+        } else if let Some((after, eq)) = long_close(i) {
+            let (s, next) = find_close(after, eq);
+            i = next;
+            value = Some(json!(s.trim_start_matches('\n')));
+        } else if ch == '{' {
+            depth += 1;
+            want = None;
+            i += 1;
+            continue;
+        } else if ch == '}' {
+            depth -= 1;
+            i += 1;
+            continue;
+        } else if ch == '=' && c.get(i + 1) != Some(&'=') {
+            want = if depth == 0 { last.take() } else { None };
+            i += 1;
+            continue;
+        } else if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = i;
+            while i < n && (c[i].is_ascii_alphanumeric() || c[i] == '_') {
+                i += 1;
+            }
+            let word: String = c[start..i].iter().collect();
+            match word.as_str() {
+                "true" => value = Some(json!(true)),
+                "false" => value = Some(json!(false)),
+                "nil" => value = Some(Value::Null),
+                _ => {
+                    last = Some(word);
+                    continue;
+                }
+            }
+        } else if ch.is_ascii_digit() || (ch == '-' && c.get(i + 1).map(|d| d.is_ascii_digit()).unwrap_or(false)) {
+            let start = i;
+            i += 1;
+            while i < n && (c[i].is_ascii_digit() || c[i] == '.') {
+                i += 1;
+            }
+            let t: String = c[start..i].iter().collect();
+            value = Some(t.parse::<i64>().map(|x| json!(x)).unwrap_or_else(|_| t.parse::<f64>().map(|x| json!(x)).unwrap_or(Value::Null)));
+        } else {
+            i += 1;
+            continue;
+        }
+        if let (Some(k), Some(v)) = (want.take(), value) {
+            if depth == 0 {
+                out.insert(k, v);
+            }
+        }
+        last = None;
+    }
+    out
+}
+
+// The player's mods: each folder with a mod_info.lua in the "mods" content (launcher/content, kind "mods"), with
+// whether the player turned it on (launcher/settings.json "mods": its uid)
+fn player_mods(base: &Base) -> Vec<Value> {
+    let on: HashSet<String> = read_settings(&base.root)
+        .get("mods")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for c in load_dir(&base.root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()) {
+        // each mod: (its folder's name, where it is, its mod_info.lua's text)
+        let mut found: Vec<(String, String, String)> = Vec::new();
+        match str_of(&c, "kind") {
+            "mods" => {
+                let Ok(dir) = fill(str_of(&c, "path"), &base.vars()) else { continue };
+                let mut folders: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+                folders.sort();
+                for p in folders {
+                    if let Ok(text) = fs::read_to_string(p.join("mod_info.lua")) {
+                        let folder = p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+                        found.push((folder, p.display().to_string(), text));
+                    }
+                }
+            }
+            // (mods inside a game archive, read in place: Windows' tar.exe lists it and prints a file of it; nothing
+            // is written)
+            "mods-archive" => {
+                let Ok(archive) = fill(str_of(&c, "archive"), &base.vars()) else { continue };
+                if !Path::new(&archive).is_file() {
+                    continue;
+                }
+                let inside = str_of(&c, "inside").trim_matches('/').to_string();
+                let mut list = Command::new("tar.exe");
+                list.arg("-tf").arg(&archive);
+                let Ok(o) = hidden(&mut list).output() else { continue };
+                let mut entries: Vec<String> = String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .map(|l| l.trim().replace('\\', "/"))
+                    .filter(|l| {
+                        let parts: Vec<&str> = l.split('/').collect();
+                        parts.len() == 3 && parts[0].eq_ignore_ascii_case(&inside) && parts[2].eq_ignore_ascii_case("mod_info.lua")
+                            && !parts[1].is_empty() && parts[1] != ".."
+                    })
+                    .collect();
+                entries.sort();
+                for e in entries {
+                    let mut read = Command::new("tar.exe");
+                    read.arg("-xOf").arg(&archive).arg(&e);
+                    if let Ok(r) = hidden(&mut read).output() {
+                        let folder = e.split('/').nth(1).unwrap_or("").to_string();
+                        found.push((folder, format!("{} ({})", archive, e), String::from_utf8_lossy(&r.stdout).into_owned()));
+                    }
+                }
+            }
+            _ => continue,
+        }
+        for (folder, place, text) in found {
+            let f = mod_info_fields(&text);
+            let s = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let b = |k: &str, d: bool| f.get(k).and_then(Value::as_bool).unwrap_or(d);
+            let uid = s("uid");
+            if uid.is_empty() || !seen.insert(uid.clone()) {
+                continue;
+            }
+            let location = format!("{}/{}", str_of(&c, "location").trim_end_matches('/'), folder);
+            let ui_only = b("ui_only", false);
+            let selectable = b("selectable", true);
+            let version = f.get("version").cloned().unwrap_or(json!(1));
+            // (the mods it needs, and those it can't be on with: their uids, from its requires and conflicts lists)
+            let uids_of = |key: &str| -> Vec<String> {
+                let re = regex::Regex::new(&format!(r"(?m)^\s*{}\s*=\s*\{{([^}}]*)\}}", key)).unwrap();
+                re.captures(&text)
+                    .map(|c| regex::Regex::new(r#""([^"]+)"|'([^']+)'"#).unwrap().captures_iter(&c[1]).filter_map(|m| m.get(1).or(m.get(2)).map(|x| x.as_str().to_string())).collect())
+                    .unwrap_or_default()
+            };
+            // (what a lobby puts in GameMods for it: the fields the game's mods.lua reads)
+            let info = json!({
+                "uid": uid, "name": s("name"), "version": version, "author": s("author"), "location": location,
+                "icon": s("icon"), "ui_only": ui_only, "selectable": b("selectable", true), "exclusive": b("exclusive", false),
+                "enabled": true,
+            });
+            out.push(json!({
+                "uid": uid, "name": if s("name").is_empty() { folder.clone() } else { s("name") }, "version": version,
+                "author": s("author"), "note": s("description"), "kind": if ui_only { "UI" } else { "Sim" },
+                "ui_only": ui_only, "selectable": selectable, "enabled": selectable && on.contains(&uid),
+                "folder": place, "source": str_of(&c, "name"), "info": info, "requires": uids_of("requires"), "conflicts": uids_of("conflicts"),
+                "removable": str_of(&c, "kind") == "mods",
+            }));
+        }
+    }
+    out
+}
+
+// (with the game's folder: the game's own mods are inside its gamedata/mods.scd)
+fn mods_base(root: &Path) -> Base {
+    Base { game_dir: find_game(Some(root)).map(|(d, _)| d), ..Base::light(root) }
+}
+
+#[tauri::command]
+fn mods(app: tauri::State<'_, App>) -> Value {
+    match app.root.as_deref() {
+        Some(root) => Value::Array(player_mods(&mods_base(root))),
+        None => json!([]),
+    }
+}
+
+// A sim mod of the player's turned on or off (UI mods are the game's own Mods menu's: its preferences' active_mods)
+#[tauri::command]
+fn set_mod(app: tauri::State<'_, App>, uid: String, on: bool) -> Value {
+    let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
+    let found = player_mods(&mods_base(root)).into_iter().find(|m| str_of(m, "uid") == uid);
+    let Some(m) = found else { return fail("That mod isn't in your mods folder or the game's own.") };
+    // (0.13.0: a UI mod too, passed to the game at the launch: Plan.tail)
+    if on && !m["selectable"].as_bool().unwrap_or(true) {
+        return fail("That mod isn't one to turn on: the game uses it itself.");
+    }
+    let mut s = read_settings(root);
+    let mut list: Vec<String> = s.get("mods").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    list.retain(|u| u != &uid);
+    if on {
+        list.push(uid);
+    }
+    s.insert("mods".into(), json!(list));
+    match fs::write(settings_file(root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default()) {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => fail(format!("Could not save the setting: {}", e)),
+    }
+}
+
+// (0.13.0) The players muted in the launcher (its Settings), kept for the game: their chat and taunts hidden in battle
+// too (Plan.tail's /reforgedmuted). Names only, at most 500.
+#[tauri::command]
+fn set_muted(app: tauri::State<'_, App>, names: Vec<String>) -> Value {
+    let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
+    let list: Vec<String> = names.into_iter().map(|n| n.trim().chars().take(40).collect::<String>()).filter(|n| !n.is_empty()).take(500).collect();
+    let mut s = read_settings(root);
+    s.insert("muted".into(), json!(list));
+    match fs::write(settings_file(root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default()) {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => fail(format!("Could not save the setting: {}", e)),
+    }
+}
+
+// The player's own maps or mods folder opened in Explorer (the Maps and Mods pages, 2026-11-30), made first when it
+// isn't there yet. Only these two folders: the page names which, never a path.
+#[tauri::command]
+fn open_folder(which: String) -> Value {
+    let Some(docs) = documents_dir() else { return fail("Your Documents folder wasn't found.") };
+    let dir = match which.as_str() {
+        "maps" => vault_dir(&docs).join("maps"),
+        "mods" => vault_dir(&docs).join("mods"),
+        _ => return fail("That isn't a folder the launcher opens."),
+    };
+    if let Err(e) = fs::create_dir_all(&dir) {
+        return fail(format!("The folder {} could not be made: {}", dir.display(), e));
+    }
+    match Command::new("explorer.exe").arg(&dir).spawn() {
+        Ok(_) => json!({ "ok": true, "path": dir.display().to_string() }),
+        Err(e) => fail(format!("Explorer could not be started: {}", e)),
+    }
+}
+
+// One of the project's own pages opened in the player's web browser (launcher 0.15.0, 2026-12-06; the user: "Add all of
+// these in as buttons in the launcher"): Ko-fi, Patreon, Discord, YouTube. Only the addresses in launcher/online.json's
+// "links" (shipped with the launcher), only https, nothing a page, a chat line or a server could put there: the page
+// names which, never an address.
+#[tauri::command]
+fn open_link(app: tauri::State<'_, App>, which: String) -> Value {
+    let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
+    let file: Value = fs::read_to_string(root.join("launcher").join("online.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let url = file.get("links").and_then(|l| l.get(which.as_str())).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let plain = url.starts_with("https://") && url.len() < 300 && url.chars().all(|c| c.is_ascii_graphic() && !"\"'`<>^|".contains(c));
+    if !plain {
+        return fail("That link isn't set up in this launcher.");
+    }
+    match Command::new("explorer.exe").arg(&url).spawn() {
+        Ok(_) => json!({ "ok": true }),
+        Err(e) => fail(format!("Your web browser could not be opened: {}", e)),
+    }
+}
+
+// --- the map previews: http://sc64cache.localhost/<path> from launcher/cache ---
+
+fn percent_decode(s: &str) -> String {
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(hi), Some(lo)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn serve_cache(root: Option<&Path>, path: &str) -> tauri::http::Response<Cow<'static, [u8]>> {
+    let missing = || {
+        tauri::http::Response::builder().status(404).body(Cow::Borrowed(&b""[..])).expect("a plain response")
+    };
+    let Some(root) = root else { return missing() };
+    let rel = percent_decode(path.trim_start_matches('/'));
+    if rel.is_empty() || rel.contains("..") || rel.contains('\\') || rel.contains(':') {
+        return missing();
+    }
+    let kind = match rel.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("js") => "text/javascript",
+        Some("json") => "application/json",
+        _ => return missing(),
+    };
+    match fs::read(root.join(&rel)) {
+        Ok(data) => tauri::http::Response::builder()
+            .header("Content-Type", kind)
+            .header("Cache-Control", "max-age=600")
+            .body(Cow::Owned(data))
+            .expect("a plain response"),
+        Err(_) => missing(),
+    }
+}
+
+fn main() {
+    let root = find_project();
+    let cache = root.as_ref().map(|r| r.join("launcher").join("cache"));
+    tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .manage(App { root })
+        .manage(online::Online::default())
+        .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
+        .invoke_handler(tauri::generate_handler![install, set_game_dir, engines, maps, replays, launch, launch_preview, logs, read_log,
+                                                 mods, set_mod, set_muted, open_folder, open_link, refresh_maps, engine_install, engine_remove, content, content_install,
+                                                 lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
+                                                 online::online_info, online::online_signup, online::online_signin, online::online_signout,
+                                                 online::online_lobbies, online::online_replays, online::online_replay_get,
+                                                 online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
+                                                 online::online_change, online::online_chat, online::online_launch, online::online_kick,
+                                                 online::online_resume,
+                                                 online::update_check, online::update_install,
+                                                 extras::online_me, extras::online_players, extras::online_player, extras::online_games,
+                                                 extras::online_replay_search, extras::online_report, extras::online_admin, extras::online_notice,
+                                                 extras::online_status, extras::online_live, extras::online_live_watch, extras::online_live_state,
+                                                 extras::online_live_stop, extras::net_test, extras::vault_maps, extras::vault_map_get,
+                                                 extras::vault_map_preview, extras::vault_map_share, extras::mod_install, extras::mod_remove,
+                                                 extras::replay_setup, discord::discord_state, discord::discord_set, discord::discord_activity,
+                                                 extras2::online_password, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
+                                                 extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
+                                                 online::online_queue_poll, discord::discord_take_join, chat::chat_call])
+        .run(tauri::generate_context!())
+        .expect("the launcher's window could not be opened");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = "-- Written by the SupCom 64 launcher.\nGameConfig = {\n  GameOptions = { ScenarioFile = '/maps/SCMP_009/SCMP_009_scenario.lua', Victory = 'demoralization', M28DodgeMicro = 1 },\n  PlayerOptions = { [1] = { PlayerName = 'Commander (os) .. io', Human = true } },\n}\n";
+
+    #[test]
+    fn project_roots() {
+        let root = std::env::temp_dir().join(format!("sc64-roots-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let release = root.join("launcher").join("src-tauri").join("target").join("release");
+        for d in [&root, &release] {
+            fs::create_dir_all(d.join("play")).unwrap();
+            fs::create_dir_all(d.join("launcher")).unwrap();
+            fs::write(d.join("play").join("init_play.lua"), "").unwrap();
+        }
+        assert_eq!(project_above(&release), Some(root.clone()), "a build's copy is passed over for its checkout");
+        assert_eq!(project_above(&root), Some(root.clone()), "an install is its own root");
+        let other = root.join("launcher").join("engines");
+        fs::create_dir_all(&other).unwrap();
+        assert_eq!(project_above(&other), Some(root.clone()), "from a folder inside it");
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(project_above(&release.join("x")), None, "no project anywhere above");
+    }
+
+    #[test]
+    fn sessions() {
+        assert!(session_ok(GOOD), "the launcher's own session");
+        assert!(session_ok(&format!("\u{feff}{}", GOOD)), "a byte-order mark is not code");
+        assert!(!session_ok("GameConfig = { x = os.execute('calc') }"), "a library call");
+        assert!(!session_ok("GameConfig = { x = function() end }"), "a function");
+        assert!(!session_ok("GameConfig = { x = 'a' .. 'b' }"), "a concatenation");
+        assert!(!session_ok("print('hi')\nGameConfig = {}"), "not a GameConfig table");
+        assert!(!session_ok("GameConfig = { x = 'it\\'s' , y = io }"), "an escaped quote does not hide io");
+        assert!(!session_ok(&format!("GameConfig = {{ x = '{}' }}", "a".repeat(200_000))), "too long");
+    }
+
+    #[test]
+    fn sizes_and_lines() {
+        assert_eq!(size_parts("1920x1080"), Some(("1920".into(), "1080".into())));
+        assert!(size_parts("1920x1080 --x").is_none() && size_parts("19x10").is_none());
+        assert_eq!(reg_line("    SteamPath    REG_SZ    d:/games/steam"),
+                   Some(("SteamPath".into(), "d:/games/steam".into())));
+        assert_eq!(vdf_strings(r#""path"		"D:\\Games\\Steam""#), vec!["path", r"D:\Games\Steam"]);
+        assert_eq!(percent_decode("maps/Seton%27s.png"), "maps/Seton's.png");
+    }
+
+    #[test]
+    fn cache_scheme() {
+        let dir = std::env::temp_dir().join(format!("sc64-cache-test-{}", std::process::id()));
+        fs::create_dir_all(dir.join("maps")).unwrap();
+        fs::write(dir.join("maps").join("A.png"), b"png").unwrap();
+        fs::write(dir.join("secret.txt"), b"no").unwrap();
+        let got = |p: &str| serve_cache(Some(&dir), p);
+        assert_eq!(got("/maps/A.png").status(), 200);
+        assert_eq!(got("/maps/A.png").body().as_ref(), b"png");
+        assert_eq!(got("/maps/%2E%2E/secret.txt").status(), 404, "an encoded way up");
+        assert_eq!(got("/../secret.txt").status(), 404, "a way up");
+        assert_eq!(got("/maps%5C..%5Csecret.txt").status(), 404, "backslashes");
+        assert_eq!(got("/C:/Windows/win.ini").status(), 404, "a drive");
+        assert_eq!(got("/secret.txt").status(), 404, "not an image or script");
+        assert_eq!(got("/maps/B.png").status(), 404, "missing");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn templates() {
+        let mut v = Vars::default();
+        v.set("project", r"C:\p");
+        v.set("map", "SCMP_009");
+        v.flags.insert("windowed".into());
+        v.lists.insert("ai_slots".into(), vec![HashMap::from([("index".to_string(), "2".to_string()), ("ai".to_string(), "rush".to_string())])]);
+        assert_eq!(fill("{project}/play/init_play.lua", &v).unwrap(), r"C:\p\play\init_play.lua", "a path gets Windows separators");
+        assert_eq!(fill("/maps/{map}/x", &v).unwrap(), "/maps/SCMP_009/x", "a game path keeps its own");
+        assert_eq!(fill("a {{b}", &v).unwrap(), "a {b}");
+        assert!(fill("{nothing}", &v).is_err() && fill("{open", &v).is_err());
+        let mut out = Vec::new();
+        expand(&json!(["x", {"if": "fullscreen", "then": ["F"], "else": ["W"]}, {"pick": "map", "SCMP_009": ["S"], "else": ["E"]},
+                       {"pick": "map", "else": ["E"]}, {"each": "ai_slots", "args": ["--ai", "{index}={ai}"]}]), &v, &mut out).unwrap();
+        assert_eq!(out, vec!["x", "W", "S", "E", "--ai", "2=rush"]);
+        assert!(expand(&json!([{"unknown": 1}]), &v, &mut Vec::new()).is_err());
+        assert!(inside(Path::new(r"C:\p"), Path::new(r"C:\p\play\paths.lua")));
+        assert!(!inside(Path::new(r"C:\p"), Path::new(r"C:\p\..\x.lua")) && !inside(Path::new(r"C:\p"), Path::new(r"C:\px\y")));
+    }
+
+    // The real manifests in launcher/engines, filled from a set-up as the launcher's page sends it
+    fn project() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().map(|p| {
+            PathBuf::from(p.to_string_lossy().strip_prefix(r"\\?\").unwrap_or(&p.to_string_lossy()).to_string())
+        }).unwrap()
+    }
+
+    // A game folder made of empty files: the ones launcher/content/fa-game-data.json lists, less `skip`
+    fn make_game(dir: &Path, skip: &[&str]) {
+        let c: Value = serde_json::from_str(&fs::read_to_string(project().join("launcher").join("content").join("fa-game-data.json")).unwrap()).unwrap();
+        for f in c["files"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|f| !skip.contains(f)) {
+            let p = dir.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b"").unwrap();
+        }
+        for f in c["folders"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|f| !skip.contains(f)) {
+            fs::create_dir_all(dir.join(f)).unwrap();
+        }
+    }
+
+    fn fake_game() -> PathBuf {
+        static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let d = std::env::temp_dir().join(format!("sc64-fake-game-{}", std::process::id()));
+            make_game(&d, &[]);
+            d
+        })
+        .clone()
+    }
+
+    // RTS Core's manifest, from the archive (see temp_project)
+    fn rts_manifest() -> Value {
+        serde_json::from_str(&fs::read_to_string(project().join("archive").join("rts-core").join("rts-core-engine.json")).unwrap()).unwrap()
+    }
+
+    fn base() -> Base {
+        Base { root: project(), game_dir: Some(fake_game()), steam_exe: Some(PathBuf::from(r"D:\Steam\steam.exe")),
+               localappdata: r"C:\Users\x\AppData\Local".into(), documents: None, stamp: "20261128-120000".into(), seed: 7 }
+    }
+
+    // A project folder of its own (its launcher/settings.json the test's, never the player's): the real manifests, RTS
+    // Core's from archive/rts-core (out of the launcher since 2026-12-01: it runs on FAF's scripts, which Reforged no
+    // longer uses; kept to test the launcher's engines that take arguments) with FAF's game code where it is on this PC,
+    // and a Documents folder with a vault of three mods
+    fn temp_project(name: &str, settings: &str) -> (PathBuf, String) {
+        let root = std::env::temp_dir().join(format!("sc64-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for sub in ["engines", "content"] {
+            let to = root.join("launcher").join(sub);
+            fs::create_dir_all(&to).unwrap();
+            for e in fs::read_dir(project().join("launcher").join(sub)).unwrap().flatten() {
+                if e.path().extension().map(|x| x == "json").unwrap_or(false) {
+                    fs::copy(e.path(), to.join(e.file_name())).unwrap();
+                }
+            }
+        }
+        let archived = project().join("archive").join("rts-core");
+        for f in ["rts-core-engine.json", "rts-core-engine-0.3.json"] {
+            fs::copy(archived.join(f), root.join("launcher").join("engines").join(f)).unwrap();
+        }
+        let faf = project().join("engines").join("faf-lua").join("3841").join("app").join("fa-3841");
+        let mut c: Value = serde_json::from_str(&fs::read_to_string(archived.join("faf-3841.json")).unwrap()).unwrap();
+        c["path"] = json!(faf.display().to_string());
+        fs::write(root.join("launcher/content/faf-3841.json"), c.to_string()).unwrap();
+        fs::write(root.join("launcher").join("settings.json"), settings).unwrap();
+        // (the shader compiler our fork needs beside it: launcher/content/dxc.json's path; beside the playable build's
+        // program since step 6, as an installed copy has no fork/ folder)
+        let build = root.join("releases").join("play").join("build-ui");
+        fs::create_dir_all(&build).unwrap();
+        fs::write(build.join("dxcompiler.dll"), b"").unwrap();
+        let docs = root.join("Documents");
+        let mods = vault_dir(&docs.display().to_string()).join("mods");
+        for (folder, text) in [
+            ("test-sim", "-- a test\nname = \"Test Sim Mod\"\nuid = \"test-sim-uid\"\nversion = 3\nauthor = 'me'\ndescription = [[Two\nlines]]\nui_only = false\nrequires = { \"x\" }\nselectable = true\n"),
+            ("test-ui", "name = \"Test UI Mod\"\nuid = \"test-ui-uid\"\nversion = 1\nui_only = true\n"),
+            ("no-uid", "name = \"Broken\"\n"),
+        ] {
+            fs::create_dir_all(mods.join(folder)).unwrap();
+            fs::write(mods.join(folder).join("mod_info.lua"), text).unwrap();
+        }
+        (root, docs.display().to_string())
+    }
+
+    // The launcher's catalog against tools/map_catalog.py's (launcher/cache/maps-data.js, written by the script), from
+    // the player's real install, by hand: cargo test --release -- --ignored catalog_matches_python
+    #[test]
+    #[ignore]
+    fn catalog_matches_python() {
+        let read = |p: &Path| -> Vec<Value> {
+            let t = fs::read_to_string(p).unwrap();
+            let (s, e) = (t.find('[').unwrap(), t.rfind(']').unwrap());
+            serde_json::from_str(&t[s..=e]).unwrap()
+        };
+        let python = read(&project().join("launcher").join("cache").join("maps-data.js"));
+        let game = find_game(Some(&project())).unwrap().0;
+        let out = std::env::temp_dir().join(format!("sc64-catalog-{}", std::process::id()));
+        let t0 = std::time::Instant::now();
+        let (n, _, previews) = catalog::build(&game.join("maps"), None, &out).unwrap();
+        println!("rust: {} maps, {} previews in {:.2} s; python: {} maps", n, previews, t0.elapsed().as_secs_f64(), python.len());
+        let rust = read(&out.join("maps-data.js"));
+        assert_eq!(rust.len(), python.len());
+        for (r, p) in rust.iter().zip(python.iter()) {
+            for k in ["folder", "name", "description", "type", "size", "players", "km", "source"] {
+                assert_eq!(r[k], p[k], "{} of {}", k, p["folder"]);
+            }
+            assert_eq!(r["preview"].is_null(), p["preview"].is_null(), "preview of {}", p["folder"]);
+            let (rs, ps) = (r["spots"].as_array().unwrap(), p["spots"].as_array().unwrap());
+            assert_eq!(rs.len(), ps.len());
+            for (a, b) in rs.iter().zip(ps.iter()) {
+                assert_eq!(a["army"], b["army"]);
+                for c in ["x", "z"] {
+                    let (x, y) = (a[c].as_f64(), b[c].as_f64());
+                    assert!(x.is_some() == y.is_some() && (x.unwrap_or(0.0) - y.unwrap_or(0.0)).abs() < 1e-9, "{} {} of {}: {:?} {:?}", c, a["army"], p["folder"], x, y);
+                }
+            }
+        }
+        let png = fs::read(out.join("maps").join("SCMP_009.png")).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn engine_downloads() {
+        // a tiny engine as a zip (made by Windows' own tar), "downloaded" from a file:/// address, offline
+        let root = std::env::temp_dir().join(format!("sc64-download-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let stage = root.join("dist").join("stage");
+        fs::create_dir_all(stage.join("bin")).unwrap();
+        fs::write(stage.join("bin").join("test.exe"), b"not really a program").unwrap();
+        fs::write(stage.join("README.txt"), b"a test engine").unwrap();
+        let zip = root.join("dist").join("test-engine-1.0.zip");
+        let made = Command::new("tar.exe").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(&stage).arg(".").status().unwrap();
+        assert!(made.success() && zip.is_file());
+        let sha = sha256_hex(&zip).unwrap();
+        fs::create_dir_all(root.join("launcher").join("engines")).unwrap();
+        fs::create_dir_all(root.join("launcher").join("content")).unwrap();
+        let url = format!("file:///{}", zip.display().to_string().replace('\\', "/"));
+        let manifest = |sha: &str, folder: &str| json!({
+            "manifest_version": 1, "id": "test-engine", "name": "Test Engine", "version": "1.0",
+            "exe": "{project}/engines/test-engine/1.0/app/bin/test.exe",
+            "source": { "kind": "zip", "url": url, "sha256": sha, "folder": folder, "extract_to": "app" },
+        });
+        let b = Base { root: root.clone(), ..base() };
+        let m = manifest(&sha, "{project}/engines/test-engine/1.0");
+        let app = root.join("engines").join("test-engine").join("1.0").join("app");
+        let archive = root.join("engines").join("test-engine").join("1.0").join("download").join("test-engine-1.0.zip");
+        assert_eq!(install_engine(&b, &m).unwrap(), "Test Engine 1.0 installed.");
+        assert!(app.join("bin").join("test.exe").is_file() && app.join("README.txt").is_file());
+        assert_eq!(sha256_hex(&archive).as_deref(), Some(sha.as_str()), "the archive kept, untouched");
+        assert!(fs::read_to_string(archive.with_file_name("SHA256.txt")).unwrap().contains(&sha));
+        assert!(install_engine(&b, &m).unwrap().contains("installed already"));
+        assert!(remove_engine(&b, &m).unwrap().contains("removed") && !app.exists() && archive.is_file());
+        fs::remove_file(&zip).unwrap(); // (the download's address now leads nowhere: the kept archive serves)
+        assert!(install_engine(&b, &m).unwrap().contains("from the archive kept from before") && app.join("bin").join("test.exe").is_file());
+        // a digest that doesn't match: nothing unpacked, nothing kept
+        remove_engine(&b, &m).unwrap();
+        fs::remove_file(&archive).unwrap();
+        fs::copy(root.join("dist").join("stage").join("README.txt"), &zip).unwrap(); // (another file at the address)
+        let e = install_engine(&b, &m).err().unwrap();
+        assert!(e.contains("doesn't match") && !app.exists() && !archive.exists() && !archive.with_extension("partial").exists(), "{}", e);
+        // only in the project's engines folder, only https or file addresses, a real digest
+        assert!(source_of(&b, &manifest(&sha, "{project}/launcher")).is_err());
+        assert!(source_of(&b, &manifest("abc", "{project}/engines/test-engine/1.0")).is_err());
+        let mut http = manifest(&sha, "{project}/engines/test-engine/1.0");
+        http["source"]["url"] = json!("http://example.com/x.zip");
+        assert!(source_of(&b, &http).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // The real thing, by hand only (cargo test --release -- --ignored real_download): RTS Core 0.2.1 from GitHub into
+    // a throwaway project's engines folder, checked against its manifest's SHA-256 and unpacked. Nothing is run.
+    #[test]
+    #[ignore]
+    fn real_download() {
+        let root = std::env::temp_dir().join(format!("sc64-real-download-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("launcher").join("content")).unwrap();
+        let m = rts_manifest();
+        let b = Base { root: root.clone(), ..base() };
+        let t0 = std::time::Instant::now();
+        let said = install_engine(&b, &m).unwrap();
+        let exe = root.join(r"engines\rts-core-engine\0.2.1\app\rts-core-engine-0.2.1-b4c1b1b-windows-x64\rts-core-engine.exe");
+        println!("{} ({:.1} s; the exe {} bytes)", said, t0.elapsed().as_secs_f64(), fs::metadata(&exe).map(|x| x.len()).unwrap_or(0));
+        assert!(said.ends_with("installed.") && exe.is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn content_download() {
+        // game code as FAF's archive is laid out (one top folder), from a file:/// address under its own file name
+        let root = std::env::temp_dir().join(format!("sc64-content-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let stage = root.join("dist").join("stage").join("fa-test");
+        fs::create_dir_all(stage.join("lua")).unwrap();
+        fs::write(stage.join("lua").join("x.lua"), b"-- a test").unwrap();
+        let zip = root.join("dist").join("served");
+        assert!(Command::new("tar.exe").arg("-a").arg("-cf").arg(zip.with_extension("zip")).arg("-C").arg(root.join("dist").join("stage")).arg("fa-test").status().unwrap().success());
+        fs::rename(zip.with_extension("zip"), &zip).unwrap(); // (an address with no .zip at its end, as GitHub's ".../tags/3841")
+        let sha = sha256_hex(&zip).unwrap();
+        let c = json!({
+            "manifest_version": 1, "id": "faf-test", "name": "Test game code", "kind": "game-code",
+            "path": "{project}/engines/faf-lua/test/app/fa-test",
+            "source": { "kind": "zip", "url": format!("file:///{}", zip.display().to_string().replace('\\', "/")), "file": "fa-test.zip",
+                        "sha256": sha, "folder": "{project}/engines/faf-lua/test", "extract_to": "app" },
+        });
+        let b = Base { root: root.clone(), ..base() };
+        assert_eq!(install_content(&b, &c).unwrap(), "Test game code installed.");
+        assert!(root.join(r"engines\faf-lua\test\app\fa-test\lua\x.lua").is_file());
+        assert!(root.join(r"engines\faf-lua\test\download\fa-test.zip").is_file(), "kept under its own name");
+        assert!(install_content(&b, &c).unwrap().contains("there already"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gog_and_others() {
+        // (the registry as `reg query /s` lists it; GOG's keys and value names, the installed-programs list's)
+        let gog = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1207659126\r\n    gameName    REG_SZ    Supreme Commander: Forged Alliance\r\n    path    REG_SZ    C:\\GOG Games\\Supreme Commander - Forged Alliance\r\n    exe    REG_SZ    C:\\GOG Games\\Supreme Commander - Forged Alliance\\bin\\SupremeCommander.exe\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1111\r\n    gameName    REG_SZ    Some Other Game\r\n    path    REG_SZ    C:\\GOG Games\\Other\r\n";
+        let uninstall = "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\1207659126_is1\r\n    DisplayName    REG_SZ    Supreme Commander: Forged Alliance\r\n    InstallLocation    REG_SZ    \"D:\\Games\\FA\\\"\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\npp\r\n    DisplayName    REG_SZ    Notepad++\r\n    InstallLocation    REG_SZ    C:\\Program Files\\Notepad++\r\n";
+        let got = install_paths_from(gog, uninstall);
+        let shown: Vec<(String, &str)> = got.iter().map(|(p, s)| (p.display().to_string(), *s)).collect();
+        assert_eq!(shown, vec![
+            (r"C:\GOG Games\Supreme Commander - Forged Alliance".to_string(), "GOG"),
+            (r"C:\GOG Games\Supreme Commander - Forged Alliance".to_string(), "GOG"),
+            (r"D:\Games\FA\".to_string(), "the installed programs list"),
+        ], "the game's path, its exe's folder above bin\\, and the installer's location; not the other games");
+        // a bundle holding both games (GOG's Supreme Commander Gold): the Forged Alliance one
+        let bundle = std::env::temp_dir().join(format!("sc64-gog-bundle-{}", std::process::id()));
+        for sub in ["Supreme Commander", "Supreme Commander - Forged Alliance"] {
+            let bin = bundle.join(sub).join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join("SupremeCommander.exe"), b"").unwrap();
+        }
+        assert_eq!(game_in(&bundle), Some(bundle.join("Supreme Commander - Forged Alliance")));
+        assert_eq!(game_in(&bundle.join("Supreme Commander - Forged Alliance")), Some(bundle.join("Supreme Commander - Forged Alliance")));
+        assert_eq!(game_in(Path::new("")), None);
+        assert!(names_the_game("Supreme Commander Gold") && !names_the_game("Notepad++"));
+        let _ = fs::remove_dir_all(&bundle);
+    }
+
+    #[test]
+    fn game_archive_mods() {
+        // a game folder whose gamedata/mods.scd is a zip (as the real one is) of two mods, one not selectable
+        let (root, docs) = temp_project("archive-mods", r#"{ "mods": ["archive-sim-uid", "archive-locked-uid"] }"#);
+        let game = root.join("Game");
+        make_game(&game, &["gamedata/mods.scd"]);
+        let stage = root.join("stage");
+        for (folder, text) in [("ArchiveSim", "name = \"Archive Sim\"\nuid = \"archive-sim-uid\"\nversion = 1\nui_only = false\n"),
+                               ("ArchiveLocked", "name = \"Locked\"\nuid = \"archive-locked-uid\"\nselectable = false\n")] {
+            fs::create_dir_all(stage.join("mods").join(folder)).unwrap();
+            fs::write(stage.join("mods").join(folder).join("mod_info.lua"), text).unwrap();
+        }
+        let zip = root.join("mods.zip");
+        assert!(Command::new("tar.exe").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(&stage).arg("mods").status().unwrap().success());
+        fs::rename(&zip, game.join("gamedata").join("mods.scd")).unwrap();
+        let b = Base { root: root.clone(), game_dir: Some(game.clone()), documents: Some(docs), ..base() };
+        let found = player_mods(&b);
+        let archive: Vec<(String, String, bool, bool)> = found.iter().filter(|m| str_of(m, "source") == "The original game's mods")
+            .map(|m| (str_of(m, "uid").to_string(), m["info"]["location"].as_str().unwrap().to_string(), m["selectable"].as_bool().unwrap(), m["enabled"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(archive, vec![
+            ("archive-locked-uid".to_string(), "/mods/ArchiveLocked".to_string(), false, false),
+            ("archive-sim-uid".to_string(), "/mods/ArchiveSim".to_string(), true, true),
+        ], "read in place from the archive; the one that isn't selectable is never on");
+        assert!(found.iter().any(|m| str_of(m, "uid") == "test-sim-uid"), "the player's folder too");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_info() {
+        let f = mod_info_fields("--[[ a comment = 'x' ]]\nname = \"Ultra \\\"Shields\\\"\" -- the name\nuid = '0c5a-9aee'\nversion = 12\nversion2 = 1.5\n\
+                                 ui_only = true\nrequires = { uid = 'inner' , 'b' }\ndescription = [==[A ]] long\nstring]==]\nicon = nil\n");
+        assert_eq!(f.get("name"), Some(&json!("Ultra \"Shields\"")));
+        assert_eq!(f.get("uid"), Some(&json!("0c5a-9aee")), "the inner uid in requires is not the mod's");
+        assert_eq!(f.get("version"), Some(&json!(12)));
+        assert_eq!(f.get("version2"), Some(&json!(1.5)));
+        assert_eq!(f.get("ui_only"), Some(&json!(true)));
+        assert_eq!(f.get("description"), Some(&json!("A ]] long\nstring")));
+        assert_eq!(f.get("icon"), Some(&Value::Null));
+        assert!(!f.contains_key("a comment"));
+    }
+
+    #[test]
+    fn player_mods_listed() {
+        let (root, docs) = temp_project("mods", r#"{ "mods": ["test-sim-uid", "test-ui-uid", "gone-uid"] }"#);
+        let b = Base { root: root.clone(), documents: Some(docs.clone()), ..base() };
+        let found = player_mods(&b);
+        let got: Vec<(String, String, bool)> = found.iter().map(|m| (str_of(m, "uid").to_string(), str_of(m, "kind").to_string(), m["enabled"].as_bool().unwrap())).collect();
+        assert_eq!(got, vec![("test-sim-uid".into(), "Sim".into(), true), ("test-ui-uid".into(), "UI".into(), true)],
+                   "a UI mod is on from here too (0.13.0), the one with no uid is left out");
+        assert_eq!(found[0]["info"]["location"], json!("/mods/test-sim"));
+        assert_eq!(found[0]["info"]["version"], json!(3));
+        // RTS Core: the vault and the mod; the fork: no note (its session carries them)
+        let m = find_engine(&root, "rts-core-engine").unwrap();
+        let p = plan(&b, &m, "skirmish", &setup()).unwrap();
+        let vault = vault_dir(&docs).display().to_string();
+        assert!(p.args.windows(2).any(|w| w[0] == "--vault" && w[1] == vault), "{:?}", p.args);
+        assert!(p.args.windows(2).any(|w| w == ["--mod", "test-sim-uid"]) && !p.args.contains(&"test-ui-uid".to_string()));
+        let fork = find_engine(&root, "fa-remaster-fork").unwrap();
+        let fp = plan(&b, &fork, "skirmish", &setup()).unwrap();
+        assert!(fp.notes.is_empty());
+        // (0.13.0) the UI mod goes to the game's scripts, last, after "--"; never among the session's sim mods
+        assert_eq!(fp.tail, vec!["--".to_string(), "/reforgeduimods".to_string(), "test-ui-uid".to_string()], "{:?}", fp.tail);
+        assert!(!p.tail.iter().any(|a| a == "--"), "an engine without game_args gets none: {:?}", p.tail);
+        // an engine that takes no mods: said, by name
+        let mut none = m.clone();
+        none["launch"]["skirmish"]["players"]["mods"] = json!(false);
+        let n = plan(&b, &none, "skirmish", &setup()).unwrap();
+        assert!(n.notes.iter().any(|x| x.contains("doesn't take mods") && x.contains("Test Sim Mod")), "{:?}", n.notes);
+        assert!(!n.args.contains(&"--mod".to_string()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn install_checked() {
+        let m = find_engine(&project(), "fa-remaster-fork").unwrap();
+        let broken = std::env::temp_dir().join(format!("sc64-broken-game-{}", std::process::id()));
+        make_game(&broken, &["gamedata/units.scd", "maps"]);
+        let mut b = base();
+        b.game_dir = Some(broken.clone());
+        let e = plan(&b, &m, "skirmish", &setup()).err().unwrap();
+        assert!(e.contains("2 are missing") && e.contains("gamedata/units.scd, maps/") && e.contains("Verify integrity"), "{}", e);
+        b.game_dir = None;
+        assert!(plan(&b, &m, "skirmish", &setup()).err().unwrap().contains("Settings page"));
+        let _ = fs::remove_dir_all(&broken);
+    }
+
+    #[test]
+    fn internet_addresses() {
+        for unreachable in ["192.168.0.2", "10.1.2.3", "100.64.0.1", "100.127.255.254"] {
+            assert!(behind_another(unreachable), "{}", unreachable);
+        }
+        for reachable in ["203.0.113.7", "100.128.0.1", "8.8.8.8"] {
+            assert!(!behind_another(reachable), "{}", reachable);
+        }
+    }
+
+    #[test]
+    fn campaign_plans() {
+        // (2026-12-06: the game's own campaign screens: new, continue or select after "--", and nothing else)
+        let m = find_engine(&project(), "fa-remaster-fork").unwrap();
+        let b = base();
+        for how in ["new", "continue", "select"] {
+            let p = plan(&b, &m, "campaign", &json!({ "campaign": how })).unwrap();
+            assert!(p.args.windows(3).any(|w| w[0] == "--" && w[1] == "/campaign" && w[2] == how), "{:?}", p.args);
+            assert!(p.args.iter().all(|a| a != "--session"));
+        }
+        for bad in ["", "load", "new; del", "/map X1CA_001"] {
+            assert!(plan(&b, &m, "campaign", &json!({ "campaign": bad })).is_err(), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn lan_plans() {
+        let m = find_engine(&project(), "fa-remaster-fork").unwrap();
+        let b = base();
+        let p = plan(&b, &m, "lan", &json!({})).unwrap();
+        assert!(p.args.windows(2).any(|w| w[0] == "--open" && w[1] == "lan"), "{:?}", p.args);
+        assert!(p.args.iter().all(|a| a != "--session" && a != "--join"));
+        let p = plan(&b, &m, "join", &json!({ "address": " 192.168.1.20:16010 " })).unwrap();
+        assert!(p.args.windows(2).any(|w| w[0] == "--join" && w[1] == "192.168.1.20:16010"), "{:?}", p.args);
+        for good in ["192.168.1.20:16010", "my-pc.local:1", "host:65535"] {
+            assert!(join_address_ok(good), "{}", good);
+        }
+        for bad in ["192.168.1.20", ":16010", "host:0", "host:65536", "host:16x", "a b:16010", "-x:1", "host:\"1\"", "x;y:1", ""] {
+            assert!(!join_address_ok(bad), "{}", bad);
+            assert!(plan(&b, &m, "join", &json!({ "address": bad })).is_err(), "{}", bad);
+        }
+        // (whatever this PC has: an IPv4 address that isn't loopback, or none)
+        if let Some(a) = lan_address_of() {
+            assert!(a.parse::<std::net::Ipv4Addr>().map(|ip| !ip.is_loopback()).unwrap_or(false), "{}", a);
+        }
+    }
+
+    #[test]
+    fn replay_plan() {
+        let m = find_engine(&project(), "fa-remaster-fork").unwrap();
+        let lad = std::env::temp_dir().join(format!("sc64-lad-replays-{}", std::process::id()));
+        let dir = lad.join("FA Remastered").join("replays").join("Default");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Game_20261128-181217.SCFAReplay");
+        fs::write(&file, b"x").unwrap();
+        fs::write(dir.join("notes.txt"), b"x").unwrap();
+        let mut b = base();
+        b.localappdata = lad.display().to_string();
+        let p = plan(&b, &m, "replay", &json!({ "replay": file.display().to_string() })).unwrap();
+        assert!(p.args.windows(2).any(|w| w[0] == "--replay" && w[1] == file.display().to_string()), "{:?}", p.args);
+        assert!(p.args.iter().all(|a| a != "--session"));
+        assert!(plan(&b, &m, "replay", &json!({ "replay": dir.join("notes.txt").display().to_string() })).is_err(), "not a replay");
+        assert!(plan(&b, &m, "replay", &json!({ "replay": r"C:\Windows\x.SCFAReplay" })).is_err(), "not in its folder");
+        assert!(plan(&b, &m, "replay", &json!({ "replay": dir.join("..").join("..").join("x.SCFAReplay").display().to_string() })).is_err());
+        // a saved game to continue: --load, only one of the engine's own saves
+        let saves = lad.join("FA Remastered").join("savegames").join("Default");
+        fs::create_dir_all(&saves).unwrap();
+        let save = saves.join("bang.SCFASaveGame");
+        fs::write(&save, b"x").unwrap();
+        let p = plan(&b, &m, "continue", &json!({ "save": save.display().to_string() })).unwrap();
+        assert!(p.args.windows(2).any(|w| w[0] == "--load" && w[1] == save.display().to_string()), "{:?}", p.args);
+        assert!(plan(&b, &m, "continue", &json!({ "save": file.display().to_string() })).is_err(), "a replay is not a save");
+        assert!(plan(&b, &m, "continue", &json!({ "save": r"C:\Windows\x.SCFASaveGame" })).is_err(), "not in its folder");
+        let _ = fs::remove_dir_all(&lad);
+    }
+
+    #[test]
+    fn log_files() {
+        let lad = std::env::temp_dir().join(format!("sc64-lad-logs-{}", std::process::id()));
+        let dir = lad.join("FA Remastered").join("logs");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("supcom-fork_20261128-010101.log"), "info: a\ninfo: moho64ui: closed in order\n").unwrap();
+        fs::write(dir.join("supcom-fork_20261128-020202.log"), "info: a\nerror: crash: access violation at 0x1\n").unwrap();
+        fs::write(dir.join("supcom-fork_20261128-030303.log"), "info: a\ninfo: b\n").unwrap();
+        fs::write(dir.join("other.log"), "x").unwrap();
+        let mut b = base();
+        b.localappdata = lad.display().to_string();
+        let found = all_logs(&b);
+        let mut statuses: Vec<(String, &str)> = found
+            .iter()
+            .filter(|(f, _)| f.engine == "fa-remaster-fork")
+            .map(|(f, m)| (f.path.file_name().unwrap().to_string_lossy().into_owned(), log_status(&tail(&f.path, 4096), m, false)))
+            .collect();
+        statuses.sort();
+        assert_eq!(statuses, vec![
+            ("supcom-fork_20261128-010101.log".to_string(), "closed"),
+            ("supcom-fork_20261128-020202.log".to_string(), "crashed"),
+            ("supcom-fork_20261128-030303.log".to_string(), "ended"),
+        ]);
+        let m = rts_manifest();
+        assert_eq!(log_status("x\nERROR panic: crashed: panicked at y\n", &m, false), "crashed");
+        assert_eq!(log_status("x\nINFO rts_core_engine::engine: session closed tick=118\n", &m, false), "closed");
+        assert_eq!(log_status("x\n", &m, true), "running");
+        let long = dir.join("supcom-fork_20261128-040404.log");
+        fs::write(&long, format!("{}\nlast line\n", "y".repeat(10_000))).unwrap();
+        assert_eq!(tail(&long, 100), "last line\n", "from its first whole line");
+        let _ = fs::remove_dir_all(&lad);
+    }
+
+    fn setup() -> Value {
+        json!({
+            "map": "SCMP_009", "engine": "", "fullscreen": false, "size": "1600x900",
+            "options": { "Victory": "demoralization", "FogOfWar": "explored", "UnitCap": "1000" },
+            "aiNames": { "reforged": "Reforged AI", "adaptive": "Adaptive", "rush": "Rush" },
+            "slots": [
+                { "spot": 1, "kind": "human", "faction": 1, "team": 1, "ai": "reforged" },
+                { "spot": 2, "kind": "ai", "faction": 3, "team": 2, "ai": "reforged" },
+                { "spot": 3, "kind": "open", "faction": 2, "team": 0, "ai": "reforged" },
+                { "spot": 4, "kind": "ai", "faction": 2, "team": 2, "ai": "rush" }
+            ]
+        })
+    }
+
+    #[test]
+    fn manifests_load() {
+        let all = engine_manifests(&project());
+        let ids: Vec<String> = all.iter().map(|(_, m)| m.as_ref().map(|m| str_of(m, "id").to_string()).unwrap_or_else(|e| e.clone())).collect();
+        assert!(ids.contains(&"fa-remaster-fork".to_string()) && ids.contains(&"fa-remaster-fork-test".to_string()) && ids.contains(&"retail".to_string()), "{:?}", ids);
+        assert!(!ids.iter().any(|i| i.starts_with("rts-core")), "RTS Core runs on FAF's scripts: archived since 2026-12-01: {:?}", ids);
+        // (no content of FAF's in the launcher: the user, 2026-12-01)
+        let content: Vec<String> = load_dir(&project().join("launcher").join("content")).into_iter()
+            .filter_map(|(_, c)| c.ok()).map(|c| str_of(&c, "id").to_string()).collect();
+        assert!(!content.iter().any(|c| c.contains("faf")), "{:?}", content);
+    }
+
+    #[test]
+    fn fork_plan() {
+        let m = find_engine(&project(), "fa-remaster-fork").unwrap();
+        let p = plan(&base(), &m, "skirmish", &setup()).unwrap();
+        let root = project().display().to_string();
+        // (2026-11-29: the player's playable build, releases/play, which changes only when the player says so)
+        assert_eq!(p.program, PathBuf::from(format!(r"{}\releases\play\build-ui\moho64ui.exe", root)));
+        assert_eq!(p.args, vec![
+            "--init".to_string(), format!(r"{}\releases\play\init_play.lua", root),
+            "--session".into(), format!(r"{}\play\sessions\session_20261128-120000.lua", root),
+            "--log".into(), r"C:\Users\x\AppData\Local\FA Remastered\logs\supcom-fork_20261128-120000.log".into(),
+            "--window".into(), "--size".into(), "1600x900".into(),
+        ]);
+        assert_eq!(p.writes.len(), 1);
+        assert!(p.writes[0].1.contains(&format!("GameDir = [[{}]]", fake_game().display())) && !p.writes[0].1.contains("FafDir"), "{}", p.writes[0].1);
+        assert!(p.notes.is_empty(), "the fork takes the whole table: {:?}", p.notes);
+        let mut full = setup();
+        full["fullscreen"] = json!(true);
+        assert_eq!(plan(&base(), &m, "skirmish", &full).unwrap().args.last().unwrap(), "--fullscreen");
+        assert!(plan(&base(), &m, "menu", &json!({})).unwrap().args.iter().all(|a| a != "--session"));
+    }
+
+    // (2026-11-29) The test build: releases/test, with its own profile (settings, replays, saves and logs in
+    // releases/test-profile), never the player's own
+    #[test]
+    fn fork_test_plan() {
+        let m = find_engine(&project(), "fa-remaster-fork-test").unwrap();
+        let p = plan(&base(), &m, "skirmish", &setup()).unwrap();
+        let root = project().display().to_string();
+        assert_eq!(p.program, PathBuf::from(format!(r"{}\releases\test\build-ui\moho64ui.exe", root)));
+        assert_eq!(p.args, vec![
+            "--init".to_string(), format!(r"{}\releases\test\init_play.lua", root),
+            "--session".into(), format!(r"{}\play\sessions\session_20261128-120000.lua", root),
+            "--prefs".into(), format!(r"{}\releases\test-profile\Game.prefs", root),
+            "--log".into(), format!(r"{}\releases\test-profile\logs\supcom-fork-test_20261128-120000.log", root),
+            "--window".into(), "--size".into(), "1600x900".into(),
+        ]);
+        assert!(!m.get("default").and_then(Value::as_bool).unwrap_or(true), "the playable build stays the default");
+    }
+
+    // (2026-11-29) Spectating: no slot the player's. The fork starts him as an observer (its session's Observers, made
+    // by the page); an engine whose manifest doesn't say "spectate" refuses, with what to do.
+    #[test]
+    fn spectate_plan() {
+        let mut watch = setup();
+        watch["slots"][0]["kind"] = json!("ai");
+        for id in ["fa-remaster-fork", "fa-remaster-fork-test"] {
+            let m = find_engine(&project(), id).unwrap();
+            let p = plan(&base(), &m, "skirmish", &watch).unwrap();
+            assert!(p.args.iter().any(|a| a == "--session"), "{}: {:?}", id, p.args);
+        }
+        let (root, _) = temp_project("spectate", "{}");
+        let b = Base { root: root.clone(), ..base() };
+        let rts = find_engine(&root, "rts-core-engine").unwrap();
+        let e = match plan(&b, &rts, "skirmish", &watch) { Err(e) => e, Ok(_) => panic!("RTS Core took a spectator") };
+        assert!(e.contains("can't start you as a spectator") && e.contains("pick yourself"), "{}", e);
+        assert!(plan(&b, &rts, "skirmish", &setup()).is_ok(), "with a slot of his it plays as before");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rts_core_plan() {
+        let (root, _) = temp_project("rts-plan", "{}");
+        let b = Base { root: root.clone(), ..base() };
+        let m = find_engine(&root, "rts-core-engine").unwrap();
+        let p = plan(&b, &m, "skirmish", &setup()).unwrap();
+        let fa = format!(r"{}\engines\faf-lua\3841\app\fa-3841", project().display());
+        let game = fake_game().display().to_string();
+        assert_eq!(p.args, vec![
+            "--session", "--game-dir", game.as_str(), "--fa", fa.as_str(), "--map", "/maps/SCMP_009/SCMP_009_scenario.lua",
+            "--armies", "3", "--player", "1", "--seed", "7", "--teams", "2", "--victory", "demoralization", "--fog", "explored",
+            "--ai", "2=adaptive", "--ai", "3=rush",
+            "--log", &format!(r"{}\launcher\logs\rts-core_20261128-120000.log", root.display()), "--window-size", "1600x900",
+        ].into_iter().map(String::from).collect::<Vec<_>>());
+        assert!(p.session_file.is_none() && p.writes.is_empty());
+        let notes = p.notes.join(" | ");
+        assert!(notes.contains("spots 1 to 3"), "the open slot: {}", notes);
+        assert!(notes.contains("has no Reforged AI, so Adaptive plays"), "the AI: {}", notes);
+        assert!(notes.contains("picks the factions and colours"), "{}", notes);
+        assert!(notes.contains("can't make these teams"), "1 v 2 2 at spots 1, 2, 3 is not odd against even: {}", notes);
+        let mut ffa = setup();
+        for s in ffa["slots"].as_array_mut().unwrap() {
+            s["team"] = json!(0);
+        }
+        let f = plan(&b, &m, "skirmish", &ffa).unwrap();
+        assert!(f.args.windows(2).any(|w| w == ["--teams", "0"]) && !f.notes.join(" ").contains("teams"));
+        assert!(plan(&b, &m, "menu", &setup()).is_err(), "no menu launch in its manifest");
+        assert!(p.env.is_empty(), "its own Vulkan backend, unless its manifest sets WGPU_BACKEND");
+        // (a manifest's env, as RTS Core's would read to use Direct3D 12 after a Vulkan crash: 2026-11-28)
+        let mut dx = m.clone();
+        dx["launch"]["skirmish"]["env"] = json!({ "WGPU_BACKEND": "dx12", "SC64_LOG": "{project}/x.log" });
+        let d = plan(&b, &dx, "skirmish", &setup()).unwrap();
+        assert_eq!(d.env, vec![("SC64_LOG".to_string(), format!(r"{}\x.log", root.display())),
+                               ("WGPU_BACKEND".to_string(), "dx12".to_string())], "(by name: serde_json keeps a table sorted)");
+        dx["launch"]["skirmish"]["env"] = json!({ "A=B": "x" });
+        assert!(plan(&b, &dx, "skirmish", &setup()).is_err(), "a bad name");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retail_plan() {
+        let m = find_engine(&project(), "retail").unwrap();
+        let p = plan(&base(), &m, "menu", &json!({ "size": "2560x1440" })).unwrap();
+        assert_eq!(p.program, PathBuf::from(r"D:\Steam\steam.exe"));
+        // (windowed, as step 1's runs started it: its own full-screen setting was 1024x768 at 60 Hz, a black screen on
+        // the user's 2560x1440 540 Hz screen, 2026-11-28)
+        assert_eq!(p.args, vec!["-applaunch", "9420", "/windowed", "2560", "1440"]);
+        let full = plan(&base(), &m, "menu", &json!({ "fullscreen": true })).unwrap();
+        assert_eq!(full.args, vec!["-applaunch", "9420"], "full screen: the game's own setting");
+        assert!(plan(&base(), &m, "skirmish", &setup()).is_err());
+        let mut no_steam = base();
+        no_steam.steam_exe = None;
+        assert!(plan(&no_steam, &m, "menu", &json!({})).is_err(), "no Steam: nothing to start it with");
+    }
+}

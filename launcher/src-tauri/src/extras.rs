@@ -1,0 +1,548 @@
+// Launcher 0.12.0 (2026-12-01, the user: "Rehost a game from a replay. Ratings. Player profiles and match history.
+// Replay search and live replays. A map vault, with community maps only and only where the authors allow it. A mod
+// manager. Discord status. A connection test before hosting."): the commands the page uses for them, over our
+// server's API (server/src/more.rs) and the player's own folders.
+//   players, a player's page, the match history      online_players, online_player, online_games, online_me
+//   the vault searched; live games, one followed     online_replay_search, online_live, online_live_watch/_stop/_state
+//   reports and the admins' tools                    online_report, online_admin
+//   the notice before maintenance, the server's state online_notice, online_status
+//   the connection test                              net_test
+//   the map vault                                    vault_maps, vault_map_get, vault_map_preview, vault_map_share
+//   mods installed from a .zip or a folder, removed  mod_install, mod_remove
+//   a replay's setup, for Rehost                     replay_setup
+use crate::online::{api, ok, online_engine, root_of, signed_call, token};
+use crate::{documents_dir, fill, find_game, hidden, make_catalog, player_maps, sha256_hex, str_of, vault_dir, App, Base};
+use serde_json::{json, Value};
+use std::fs;
+use std::net::ToSocketAddrs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub(crate) fn q(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) }).collect()
+}
+
+// --- players, ratings, the match history ---
+
+#[tauri::command]
+pub async fn online_me(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "GET", "/api/v1/me", None)))
+}
+
+#[tauri::command]
+pub async fn online_players(app: tauri::State<'_, App>, search: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "GET", &format!("/api/v1/players?q={}&limit=100", q(search.trim())), None)))
+}
+
+#[tauri::command]
+pub async fn online_player(app: tauri::State<'_, App>, name: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "GET", &format!("/api/v1/players/{}", q(name.trim())), None)))
+}
+
+#[tauri::command]
+pub async fn online_games(app: tauri::State<'_, App>, player: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "GET", &format!("/api/v1/games?player={}&limit=50", q(player.trim())), None)))
+}
+
+/// The vault searched: { q, player, map, days, min_minutes } (any of them)
+#[tauri::command]
+pub async fn online_replay_search(app: tauri::State<'_, App>, filter: Value) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    let mut path = "/api/v1/replays?limit=200".to_string();
+    for k in ["q", "player", "map", "days", "min_minutes"] {
+        let v = match &filter[k] {
+            Value::String(s) => s.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        if !v.is_empty() && v != "0" {
+            path.push_str(&format!("&{}={}", k, q(&v)));
+        }
+    }
+    Ok(ok(signed_call(&root, "GET", &path, None)))
+}
+
+#[tauri::command]
+pub async fn online_report(app: tauri::State<'_, App>, name: String, reason: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "POST", "/api/v1/reports", Some(&json!({ "name": name, "reason": reason })))))
+}
+
+/// The admins' tools: mute, ban, unban, notice (a POST of `body`), reports (the list), report-done and map (with
+/// body.id). The server refuses anyone who isn't an admin.
+#[tauri::command]
+pub async fn online_admin(app: tauri::State<'_, App>, action: String, body: Value) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    let id = body["id"].as_i64().unwrap_or(0);
+    let r = match action.as_str() {
+        "mute" | "ban" | "unban" | "notice" => signed_call(&root, "POST", &format!("/api/v1/admin/{}", action), Some(&body)),
+        "reports" => signed_call(&root, "GET", &format!("/api/v1/admin/reports{}", if body["all"] == true { "?all=1" } else { "" }), None),
+        "report-done" => signed_call(&root, "POST", &format!("/api/v1/admin/reports/{}/done", id), None),
+        "map" => signed_call(&root, "POST", &format!("/api/v1/admin/maps/{}", id), Some(&body)),
+        "reset" => signed_call(&root, "POST", "/api/v1/admin/reset", Some(&body)),
+        _ => Err("That isn't one of the admins' tools.".into()),
+    };
+    Ok(ok(r))
+}
+
+/// The notice before maintenance and the server's version (no sign-in): every minute, for the banner
+#[tauri::command]
+pub async fn online_notice(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/info", None, None))))
+}
+
+#[tauri::command]
+pub async fn online_status(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/status", None, None))))
+}
+
+// --- live replays: the games under way, one followed into a growing replay the game plays as it grows ---
+
+#[derive(Default)]
+struct Following {
+    game: String,
+    stop: Option<Arc<AtomicBool>>,
+    bytes: u64,
+    ended: bool,
+    error: String,
+}
+
+static FOLLOWING: Mutex<Option<Following>> = Mutex::new(None);
+
+#[tauri::command]
+pub async fn online_live(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "GET", "/api/v1/live", None)))
+}
+
+/// Game `game`'s live replay fetched as far as watchers may have it, into live-<game>.SCFAReplay in the online
+/// engine's replays folder, and followed from then on (one at a time). The page then opens it with the game's
+/// --replay-live, which plays it as it grows.
+#[tauri::command]
+pub async fn online_live_watch(app: tauri::State<'_, App>, game: String, engine: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        let m = online_engine(&root, &engine)?;
+        let dir = PathBuf::from(fill(str_of(m.get("replays").ok_or("That engine keeps no replays.")?, "dir"), &Base::light(&root).vars())?);
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
+        let safe: String = game.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
+        let file = dir.join(format!("live-{}.SCFAReplay", safe));
+        let (api, token) = (api(&root)?, token(&root)?);
+        // (the start of it now: the game needs the whole header to open it)
+        let (bytes, _) = api.get_bytes(&format!("/api/v1/live/{}?from=0", q(&game)), Some(&token), &[])?;
+        if sc64_replay::header(&bytes).is_err() {
+            return Err("That game can't be watched yet: it shows a few minutes after it starts. Try again in a minute.".into());
+        }
+        fs::write(&file, &bytes).map_err(|e| format!("{}: {}", file.display(), e))?;
+        // (the one followed before, let go)
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut f = FOLLOWING.lock().unwrap();
+            if let Some(old) = f.as_ref().and_then(|x| x.stop.clone()) {
+                old.store(true, Ordering::Relaxed);
+            }
+            *f = Some(Following { game: game.clone(), stop: Some(stop.clone()), bytes: bytes.len() as u64, ..Default::default() });
+        }
+        let (g, f2) = (game.clone(), file.clone());
+        std::thread::Builder::new()
+            .name("sc64-live-follow".into())
+            .spawn(move || {
+                let r = sc64_online::extra::follow_live(&api, &token, &g, &f2, &stop, |n, ended| {
+                    if let Some(x) = FOLLOWING.lock().unwrap().as_mut().filter(|x| x.game == g) {
+                        x.bytes = n;
+                        x.ended = ended;
+                    }
+                });
+                if let Err(e) = r {
+                    if let Some(x) = FOLLOWING.lock().unwrap().as_mut().filter(|x| x.game == g) {
+                        x.error = e;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "file": file.display().to_string(), "engine": str_of(&m, "id") }))
+    })()))
+}
+
+#[tauri::command]
+pub fn online_live_state() -> Value {
+    match FOLLOWING.lock().unwrap().as_ref() {
+        Some(f) => json!({ "ok": true, "game": f.game, "bytes": f.bytes, "ended": f.ended, "error": f.error, "following": f.stop.as_ref().map_or(false, |s| !s.load(Ordering::Relaxed)) && !f.ended }),
+        None => json!({ "ok": true, "game": null }),
+    }
+}
+
+#[tauri::command]
+pub fn online_live_stop() -> Value {
+    if let Some(s) = FOLLOWING.lock().unwrap().as_ref().and_then(|f| f.stop.clone()) {
+        s.store(true, Ordering::Relaxed);
+    }
+    json!({ "ok": true })
+}
+
+// --- the connection test, before hosting ---
+
+/// The server's API answered three times (its time), the relay pinged twenty times (round trips and losses), a UDP
+/// port of this PC's own: a verdict (good, fair, poor) with what to do about it.
+#[tauri::command]
+pub async fn net_test(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        let api = api(&root)?;
+        let mut api_ms = Vec::new();
+        let mut info = Value::Null;
+        for _ in 0..3 {
+            let t = Instant::now();
+            info = api.call("GET", "/api/v1/info", None, None).map_err(|e| format!("The game's server didn't answer: {}", e))?;
+            api_ms.push((t.elapsed().as_secs_f64() * 1000.0).round());
+        }
+        let relay_port = info["relay_port"].as_u64().ok_or("The server names no relay port.")? as u16;
+        let relay = (api.host().as_str(), relay_port).to_socket_addrs().map_err(|e| format!("The relay's address: {}", e))?.find(|a| a.is_ipv4()).ok_or("The relay has no IPv4 address.")?;
+        let sent = 20;
+        let mut rtts = sc64_online::extra::relay_ping(relay, sent, Duration::from_millis(50))?;
+        rtts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let back = rtts.len();
+        let loss = (sent - back) as f64 * 100.0 / sent as f64;
+        let median = rtts.get(back / 2).copied().unwrap_or(0.0).round();
+        let worst = rtts.last().copied().unwrap_or(0.0).round();
+        let jitter = if back > 1 { (rtts[back * 9 / 10] - rtts[back / 10]).round() } else { 0.0 };
+        let local_udp = std::net::UdpSocket::bind("0.0.0.0:0").is_ok();
+        let mut advice = Vec::new();
+        let verdict = if back == 0 {
+            advice.push("The relay didn't answer: a firewall may block UDP to the game's server (port 16501). Allow the launcher through Windows Firewall, or try another network.".to_string());
+            "poor"
+        } else if median <= 120.0 && loss <= 5.0 && jitter <= 60.0 {
+            "good"
+        } else if median <= 250.0 && loss <= 10.0 {
+            if median > 120.0 {
+                advice.push(format!("Your trips to the server take {} ms: games will play, with a little delay to orders.", median));
+            }
+            if loss > 5.0 {
+                advice.push(format!("{}% of the test's packets were lost: a cable instead of Wi-Fi helps, as does closing downloads and streams.", loss.round()));
+            }
+            "fair"
+        } else {
+            advice.push(format!("Trips to the server take {} ms with {}% lost: everyone in your games would wait for your orders. Use a cable instead of Wi-Fi, close downloads and streams, or try another network.", median, loss.round()));
+            "poor"
+        };
+        if !local_udp {
+            advice.push("This PC gave the launcher no UDP port: a security program may block it.".into());
+        }
+        if jitter > 60.0 {
+            advice.push(format!("The trips' times vary by {} ms: another program may be using the connection.", jitter));
+        }
+        Ok(json!({
+            "verdict": verdict, "api_ms": api_ms, "relay": { "sent": sent, "back": back, "loss": loss, "median": median, "worst": worst, "jitter": jitter },
+            "local_udp": local_udp, "server": info["version"], "advice": advice,
+        }))
+    })()))
+}
+
+// --- the map vault ---
+
+#[tauri::command]
+pub async fn vault_maps(app: tauri::State<'_, App>, search: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "GET", &format!("/api/v1/maps?q={}", q(search.trim())), None)))
+}
+
+// tar.exe (Windows' own bsdtar) reads and writes zips: the names in one, each checked to stay inside `top`
+pub(crate) fn zip_names(zip: &Path) -> Result<Vec<String>, String> {
+    let mut c = Command::new("tar.exe");
+    c.arg("-tf").arg(zip);
+    let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
+    if !o.status.success() {
+        return Err("That zip can't be read.".into());
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().replace('\\', "/")).filter(|l| !l.is_empty()).collect())
+}
+
+pub(crate) fn safe_entry(name: &str) -> bool {
+    !name.starts_with('/') && !name.contains(':') && !name.split('/').any(|p| p == "..")
+}
+
+pub(crate) fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
+    fs::create_dir_all(into).map_err(|e| format!("{}: {}", into.display(), e))?;
+    let mut c = Command::new("tar.exe");
+    c.arg("-xf").arg(zip).arg("-C").arg(into);
+    let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
+    if !o.status.success() {
+        return Err(format!("The zip couldn't be unpacked: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(())
+}
+
+/// A map of the vault into the player's maps folder (checked by its SHA-256, every file inside its own folder), then
+/// the map list made again.
+#[tauri::command]
+pub async fn vault_map_get(app: tauri::State<'_, App>, id: i64) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        let list = signed_call(&root, "GET", "/api/v1/maps?q=", None)?;
+        let m = list["maps"].as_array().and_then(|l| l.iter().find(|m| m["id"].as_i64() == Some(id)).cloned()).ok_or("That map isn't in the vault.")?;
+        let folder = str_of(&m, "folder").to_string();
+        let maps = player_maps().ok_or("Your Documents folder wasn't found.")?;
+        if maps.join(&folder).exists() {
+            return Err(format!("You have a map in the folder {} already.", folder));
+        }
+        let tmp = root.join("launcher").join("cache").join("vault").join(format!("{}.zip", id));
+        let sha = api(&root)?.download(&format!("/api/v1/maps/{}/file", id), Some(&token(&root)?), &tmp, &mut |_, _| {})?;
+        let fail_with = |e: String| {
+            let _ = fs::remove_file(&tmp);
+            e
+        };
+        if sc64_online::api::hex(&sha) != str_of(&m, "sha256") {
+            return Err(fail_with("The map fetched isn't the vault's (its SHA-256 differs).".into()));
+        }
+        let names = zip_names(&tmp).map_err(fail_with)?;
+        let prefix = format!("{}/", folder.to_ascii_lowercase());
+        if names.iter().any(|n| !safe_entry(n) || !n.to_ascii_lowercase().starts_with(&prefix)) {
+            return Err(fail_with("The map's zip holds files outside its folder: not unpacked.".into()));
+        }
+        unzip(&tmp, &maps).map_err(fail_with)?;
+        let _ = fs::remove_file(&tmp);
+        let said = make_catalog(&root).unwrap_or_else(|e| e);
+        Ok(json!({ "folder": folder, "catalog": said }))
+    })()))
+}
+
+/// A vault map's preview, kept in launcher/cache/vault: its address for the page (the sc64cache scheme), or none.
+#[tauri::command]
+pub async fn vault_map_preview(app: tauri::State<'_, App>, id: i64) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    let file = root.join("launcher").join("cache").join("vault").join(format!("{}.png", id));
+    if !file.is_file() {
+        let got = (|| -> Result<(), String> {
+            let (bytes, _) = api(&root)?.get_bytes(&format!("/api/v1/maps/{}/preview", id), Some(&token(&root)?), &[])?;
+            if !bytes.starts_with(b"\x89PNG") {
+                return Err("not a PNG".into());
+            }
+            fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::write(&file, bytes).map_err(|e| e.to_string())
+        })();
+        if got.is_err() {
+            return Ok(json!({ "ok": true, "url": null }));
+        }
+    }
+    Ok(json!({ "ok": true, "url": format!("http://{}.localhost/vault/{}.png", crate::CACHE_SCHEME, id) }))
+}
+
+// The map catalog's entry for a folder (launcher/cache/maps-data.js)
+fn catalog_entry(root: &Path, folder: &str) -> Option<Value> {
+    let text = fs::read_to_string(root.join("launcher").join("cache").join("maps-data.js")).ok()?;
+    let start = text.find('=').and_then(|e| text[e..].find('[').map(|b| e + b))?;
+    let list: Vec<Value> = serde_json::from_str(&text[start..=text.rfind(']')?]).ok()?;
+    list.into_iter().find(|m| str_of(m, "folder").eq_ignore_ascii_case(folder) && str_of(m, "source") == "yours")
+}
+
+fn scmaps(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().map_or(false, |x| x.eq_ignore_ascii_case("scmap")) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// One of the player's own maps (in their maps folder) put in the vault, with who made it and whether its author
+/// allows sharing it (`permission` "author": the player made it; "allowed": its author allows it, `note` says where).
+/// Never one of the original game's: refused by its folder's name, and by any .scmap that is byte for byte one of
+/// the install's. It waits for an admin before others see it.
+#[tauri::command]
+pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author: String, permission: String, note: String, description: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        if folder.is_empty() || folder.contains(['/', '\\', ':']) || folder.contains("..") {
+            return Err("That isn't a map folder's name.".into());
+        }
+        let maps = player_maps().ok_or("Your Documents folder wasn't found.")?;
+        let dir = maps.join(&folder);
+        if !dir.is_dir() {
+            return Err("Only maps in your own maps folder can be shared.".into());
+        }
+        // (not one of the original game's: by name, then by the map file's bytes)
+        if let Some(game) = find_game(Some(&root)).map(|(d, _)| d.join("maps")) {
+            if game.join(&folder).exists() {
+                return Err("That's one of the original game's maps: every player has those, and they aren't ours to pass on.".into());
+            }
+            let originals = scmaps(&game);
+            for mine in scmaps(&dir) {
+                let size = fs::metadata(&mine).map(|m| m.len()).unwrap_or(0);
+                let hash = sha256_hex(&mine);
+                if originals.iter().any(|o| fs::metadata(o).map(|m| m.len()).unwrap_or(1) == size && sha256_hex(o) == hash) {
+                    return Err("That map's .scmap is one of the original game's own: it can't go in the vault.".into());
+                }
+            }
+        }
+        let entry = catalog_entry(&root, &folder).unwrap_or(Value::Null);
+        let tmp = root.join("launcher").join("cache").join("vault").join("upload.zip");
+        fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&tmp);
+        let mut c = Command::new("tar.exe");
+        c.arg("-a").arg("-c").arg("-f").arg(&tmp).arg("-C").arg(&maps).arg(&folder);
+        let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
+        if !o.status.success() {
+            return Err(format!("The map couldn't be zipped: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        let bytes = fs::read(&tmp).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&tmp);
+        let size = entry["size"].as_array().map(|s| format!("{}x{}", s[0].as_u64().unwrap_or(0) / 51, s[1].as_u64().unwrap_or(0) / 51)).unwrap_or_default();
+        let name = entry["name"].as_str().unwrap_or(&folder).to_string();
+        let path = format!("/api/v1/maps?folder={}&name={}&author={}&players={}&size={}&permission={}&note={}&description={}", q(&folder), q(&name), q(author.trim()),
+                           entry["players"].as_u64().unwrap_or(0), q(&size), q(&permission), q(note.trim()), q(description.trim()));
+        let (api, token) = (api(&root)?, token(&root)?);
+        let v = api.post_bytes(&path, &token, &bytes)?;
+        let id = v["id"].as_i64().ok_or("The server didn't say the map's number.")?;
+        // (its preview, as the map list made it)
+        if let Some(p) = entry["preview"].as_str() {
+            if let Ok(png) = fs::read(root.join("launcher").join("cache").join(p)) {
+                let _ = api.post_bytes(&format!("/api/v1/maps/{}/preview", id), &token, &png);
+            }
+        }
+        Ok(json!({ "id": id, "status": v["status"], "bytes": bytes.len() }))
+    })()))
+}
+
+// --- mods: installed from a .zip or a folder, removed (kept aside) ---
+
+fn player_mods_dir() -> Result<PathBuf, String> {
+    Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("mods"))
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {}", to.display(), e))?;
+    for e in fs::read_dir(from).map_err(|e| format!("{}: {}", from.display(), e))?.flatten() {
+        let (p, q) = (e.path(), to.join(e.file_name()));
+        if p.is_dir() {
+            copy_dir(&p, &q)?;
+        } else {
+            fs::copy(&p, &q).map_err(|e| format!("{}: {}", p.display(), e))?;
+        }
+    }
+    Ok(())
+}
+
+/// A mod put in the player's mods folder: a folder with a mod_info.lua, or a .zip of one (its mod_info.lua at its top,
+/// or in the one folder it holds). Nothing already there is written over.
+#[tauri::command]
+pub async fn mod_install(path: String) -> Result<Value, String> {
+    Ok(ok((|| {
+        let src = PathBuf::from(path.trim().trim_matches('"'));
+        let mods = player_mods_dir()?;
+        fs::create_dir_all(&mods).map_err(|e| format!("{}: {}", mods.display(), e))?;
+        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let name = if src.is_dir() {
+            if !src.join("mod_info.lua").is_file() {
+                return Err("That folder has no mod_info.lua: it isn't a mod.".into());
+            }
+            let to = mods.join(src.file_name().ok_or("That folder has no name.")?);
+            if to.exists() {
+                return Err(format!("Your mods folder has {} already.", to.file_name().unwrap().to_string_lossy()));
+            }
+            copy_dir(&src, &to)?;
+            to.file_name().unwrap().to_string_lossy().to_string()
+        } else if src.extension().map_or(false, |e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("scd")) && src.is_file() {
+            let names = zip_names(&src)?;
+            if names.iter().any(|n| !safe_entry(n)) {
+                return Err("That zip holds a path that leaves its folder: not unpacked.".into());
+            }
+            let infos: Vec<&String> = names.iter().filter(|n| n.to_ascii_lowercase().ends_with("mod_info.lua")).collect();
+            if infos.iter().any(|n| n.eq_ignore_ascii_case("mod_info.lua")) {
+                // (the mod's files at the zip's top: unpacked into a folder named after the zip)
+                let to = mods.join(&stem);
+                if to.exists() {
+                    return Err(format!("Your mods folder has {} already.", stem));
+                }
+                unzip(&src, &to)?;
+                stem
+            } else {
+                let tops: std::collections::BTreeSet<String> = infos.iter().filter(|n| n.split('/').count() == 2).map(|n| n.split('/').next().unwrap().to_string()).collect();
+                let top = match tops.len() {
+                    1 => tops.into_iter().next().unwrap(),
+                    0 => return Err("That zip has no mod_info.lua: it isn't a mod.".into()),
+                    _ => return Err("That zip holds several mods: unpack it into your mods folder yourself (Mods, Open folder).".into()),
+                };
+                if names.iter().any(|n| !n.starts_with(&format!("{}/", top)) && n != &top) {
+                    return Err("That zip holds more than its mod's folder: unpack it yourself.".into());
+                }
+                if mods.join(&top).exists() {
+                    return Err(format!("Your mods folder has {} already.", top));
+                }
+                unzip(&src, &mods)?;
+                top
+            }
+        } else {
+            return Err("Drop a mod's folder or its .zip.".into());
+        };
+        Ok(json!({ "folder": name }))
+    })()))
+}
+
+/// A mod in the player's mods folder taken out of it (moved to mods-removed beside it, so nothing is lost), and off.
+#[tauri::command]
+pub async fn mod_remove(app: tauri::State<'_, App>, uid: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        let mods = player_mods_dir()?;
+        let found = crate::player_mods(&crate::mods_base(&root)).into_iter().find(|m| str_of(m, "uid") == uid).ok_or("That mod isn't installed.")?;
+        let folder = PathBuf::from(str_of(&found, "folder"));
+        if !folder.is_dir() || folder.parent().map(|p| !p.eq(&mods)).unwrap_or(true) {
+            return Err("Only mods in your own mods folder can be removed here.".into());
+        }
+        let aside = mods.parent().unwrap().join("mods-removed");
+        fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
+        let to = aside.join(format!("{}-{}", folder.file_name().unwrap().to_string_lossy(), crate::stamp()));
+        fs::rename(&folder, &to).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
+        // (and off: out of the launcher's list of the player's sim mods)
+        let mut s = crate::read_settings(&root);
+        if let Some(list) = s.get_mut("mods").and_then(Value::as_array_mut) {
+            list.retain(|u| u.as_str() != Some(uid.as_str()));
+            let _ = fs::write(crate::settings_file(&root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default());
+        }
+        Ok(json!({ "moved_to": to.display().to_string() }))
+    })()))
+}
+
+// --- Rehost: a replay's setup ---
+
+/// What a replay was: its map, the lobby's options, its mods, each army (name, faction, team, start, colour, AI or
+/// player). The page sets a battle up from it (Skirmish, or an online lobby).
+#[tauri::command]
+pub async fn replay_setup(file: String) -> Result<Value, String> {
+    Ok(ok((|| {
+        let p = PathBuf::from(&file);
+        if !p.extension().map_or(false, |e| e.eq_ignore_ascii_case("SCFAReplay")) {
+            return Err("That isn't a replay file.".into());
+        }
+        let bytes = fs::read(&p).map_err(|e| format!("{}: {}", p.display(), e))?;
+        sc64_replay::summary(&bytes)
+    })()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_that_leave_their_folder() {
+        assert!(safe_entry("Map/Map.scmap") && safe_entry("Map/sub/x.lua"));
+        assert!(!safe_entry("../evil") && !safe_entry("Map/../../x") && !safe_entry("/abs") && !safe_entry("C:/x"));
+        assert_eq!(q("a b/c"), "a%20b%2Fc");
+    }
+}

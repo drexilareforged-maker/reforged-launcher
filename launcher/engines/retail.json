@@ -1,0 +1,21 @@
+{
+  "manifest_version": 1,
+  "id": "retail",
+  "name": "Original engine (2007)",
+  "version": "",
+  "version_from_exe": true,
+  "bits": 32,
+  "license": "proprietary: your own copy",
+  "note": "The reference. Real time up to about 10,000 units on this PC.",
+  "exe": "{game_dir}/bin/SupremeCommander.exe",
+  "process": "SupremeCommander.exe",
+  "needs": { "content": ["fa-game-data"] },
+  "launch": {
+    "menu": {
+      "via": "{steam_exe}",
+      "args": ["-applaunch", "9420", { "if": "windowed", "then": ["/windowed", "{width}", "{height}"] }],
+      "notes": ["Steam starts the original game. Steam may run it as administrator, so the launcher can't watch it or stop it.",
+                "In full screen it uses its own display setting (in the game: Options, Video). A black screen there means a mode your screen can't show: choose Window in the launcher's Settings."]
+    }
+  }
+}

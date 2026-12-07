@@ -1,0 +1,12 @@
+target/
+**/target/
+**/target-test/
+**/gen/
+__pycache__/
+*.pyc
+launcher/account.json
+launcher/settings.json
+launcher/signing.json
+launcher/cache/
+launcher/logs/
+launcher/data/

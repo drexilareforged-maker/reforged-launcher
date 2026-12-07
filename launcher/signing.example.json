@@ -1,0 +1,6 @@
+{
+  "_": "Copy this file to signing.json with your Azure Artifact Signing account's details (Azure portal: the account's Overview page, and its Certificate profiles). No password or secret goes here. tools/sign_windows.ps1 reads it.",
+  "endpoint": "https://eus.codesigning.azure.net",
+  "account": "your-artifact-signing-account-name",
+  "profile": "your-certificate-profile-name"
+}

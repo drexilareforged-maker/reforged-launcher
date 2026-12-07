@@ -1,0 +1,63 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Supreme Commander Reforged",
+  "version": "0.16.0",
+  "identifier": "net.supcom64.launcher",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Reforged",
+        "url": "index.html",
+        "width": 1320,
+        "height": 840,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "center": true,
+        "decorations": false,
+        "backgroundColor": "#05040b"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: http://sc64cache.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Supreme Commander Reforged (unofficial fan project)",
+    "shortDescription": "Reforged: an unofficial fan extension of Supreme Commander: Forged Alliance",
+    "longDescription": "Starts Supreme Commander: Forged Alliance from your own copy on a modern 64-bit, multi-core engine, with online lobbies and a replay vault. An unofficial fan project, free, and not affiliated with the game's owners. Ships no game files.",
+    "copyright": "An unofficial fan project. Third parties' credits and terms: licenses/NOTICE.txt",
+    "resources": {
+      "../../play/init_play.lua": "play/init_play.lua",
+      "../engines/fa-remaster-fork.json": "launcher/engines/fa-remaster-fork.json",
+      "../content/*.json": "launcher/content/",
+      "../online.json": "launcher/online.json",
+      "../licenses/NOTICE.txt": "licenses/NOTICE.txt",
+      "../licenses/THIRD-PARTY-NOTICES.txt": "licenses/THIRD-PARTY-NOTICES.txt",
+      "../licenses/FA-Remaster-LICENSE.txt": "licenses/FA-Remaster-LICENSE.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
+  }
+}

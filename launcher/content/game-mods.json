@@ -1,0 +1,11 @@
+{
+  "manifest_version": 1,
+  "id": "game-mods",
+  "name": "The original game's mods",
+  "kind": "mods-archive",
+  "version": "",
+  "archive": "{game_dir}/gamedata/mods.scd",
+  "inside": "mods",
+  "location": "/mods",
+  "note": "Resource Rich, Nothing But Time, Retirement, Chess (and the campaigns' Campaign Branch, not selectable), inside the player's own gamedata/mods.scd. Read in place with Windows' tar.exe, never copied out. The engines mount mods.scd at /, so each is /mods/<folder>."
+}

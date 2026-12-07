@@ -1,0 +1,30 @@
+Reforged: what this install holds, and whose it is
+==================================================
+
+An unofficial fan project, an extension of Supreme Commander: Forged Alliance. Not affiliated with or endorsed by Square
+Enix, Gas Powered Games, or the makers of the software it builds on. "Supreme Commander" and "Forged Alliance" are
+trademarks of their owners. It runs Supreme Commander: Forged Alliance from the player's own copy, which it only reads.
+
+In this install
+---------------
+- The launcher (sc64-launcher.exe): ours. It is built with Tauri (MIT or Apache 2.0) and 264 open-source Rust crates,
+  each under its own licence: all of them, with their licence and notice texts, in licenses/THIRD-PARTY-NOTICES.txt.
+  The installer is made with NSIS (zlib/libpng licence).
+- The game build it downloads from our server on first start (releases/play: build-ui/moho64ui.exe, ui/data, data,
+  mods): our fork of FA Remastered (invictus-1 and contributors, MIT: licenses/FA-Remaster-LICENSE.txt), with our own
+  AI (the Reforged AI) and our own scripts on top of the game's. The engine compiles in Lua 5.0 (Tecgraf, PUC-Rio;
+  MIT-style), mimalloc 2.1.7 (Microsoft, Daan Leijen; MIT), zlib 1.3.1 (Jean-loup Gailly and Mark Adler; zlib),
+  AMD FidelityFX Super Resolution 1 and 3 (AMD; MIT), the Vulkan headers (Khronos Group; Apache 2.0 or MIT),
+  pl_mpeg (Dominic Szablewski; MIT) and stb_image and stb_truetype (Sean Barrett; MIT or public domain). The game
+  build carries every one of those notices in its own licenses folder (releases/play/licenses, README.txt first).
+- The shader compiler (releases/play/build-ui/dxcompiler.dll): Microsoft's DirectX Shader Compiler 1.9.2609, the
+  official release, which the launcher fetches from github.com/microsoft/DirectXShaderCompiler, checks by its SHA-256
+  and puts beside the game. Under its own terms (the University of Illinois/NCSA Open Source Licence and Microsoft's):
+  their texts are in the game build's licenses folder (DirectXShaderCompiler-LICENSE-*.txt).
+- The engine and content manifests (launcher/engines, launcher/content) and play/init_play.lua: ours.
+
+Not in this install
+-------------------
+- Supreme Commander: Forged Alliance itself, its data and its scripts: the player's own copy, read in place, never
+  copied or changed.
+- Microsoft Edge WebView2: installed by Windows or the installer from Microsoft, under Microsoft's terms.

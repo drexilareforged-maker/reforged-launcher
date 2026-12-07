@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reforged</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Supreme Commander Reforged launcher (2026-11-30: our own game-launcher look). The window has no Windows frame:
+       the title bar below is its own, dragged by its empty parts, with its own minimise, maximise and close. -->
+  <div class="app">
+    <header class="titlebar" id="titlebar">
+      <div class="logo" title="Reforged: an unofficial fan extension of Supreme Commander: Forged Alliance">
+        <svg class="logo-mark" viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M20 3 36 12v16L20 37 4 28V12z" fill="rgba(255,197,51,.08)" stroke="#ffc533" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M12 24l8-10 8 10M15 28l5-6 5 6" fill="none" stroke="#3f8cff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        <div class="logo-text"><span class="logo-main glitch" data-text="REFORGED">REFORGED</span></div>
+      </div>
+      <nav class="tabs" aria-label="Main">
+        <button class="nav" data-view="home">Home</button>
+        <button class="nav" data-view="play">Skirmish</button>
+        <button class="nav" data-view="multiplayer">Multiplayer</button>
+        <button class="nav" data-view="chat">Chat<span class="nav-badge" id="chatBadge" hidden></span></button>
+        <button class="nav" data-view="players">Players</button>
+        <button class="nav" data-view="replays">Replays</button>
+        <button class="nav" data-view="maps">Maps</button>
+        <button class="nav" data-view="about">About</button>
+        <button class="nav" data-view="patch">Patch Notes</button>
+        <button class="nav" data-view="credits">Credits</button>
+      </nav>
+      <div class="drag-space"></div>
+      <div class="tb-right">
+        <span class="tag gold" id="chipPreview" hidden title="Opened in a browser: nothing starts">Preview</span>
+        <button class="user-chip" id="userChip" data-go="multiplayer" title="Your online account"></button>
+        <button class="nav icon-btn" data-view="settings" title="Settings">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+        <div class="winctl" id="winctl" hidden>
+          <button data-win="min" title="Minimise"><svg viewBox="0 0 12 12"><path d="M1.5 6h9"/></svg></button>
+          <button data-win="max" title="Maximise"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg></button>
+          <button data-win="close" class="close" title="Close"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg></button>
+        </div>
+      </div>
+    </header>
+
+    <main id="view" class="view" aria-live="polite"></main>
+
+    <footer class="dock" id="dock"></footer>
+  </div>
+
+  <dialog id="launchDialog">
+    <form method="dialog" class="dlg">
+      <h2>Ready to launch</h2>
+      <p class="muted" id="launchNote"></p>
+      <label class="lbl">Command</label>
+      <pre class="code" id="launchCommand"></pre>
+      <label class="lbl">Session file</label>
+      <pre class="code tall" id="launchSession"></pre>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="copySession">Copy session</button>
+        <button class="btn primary">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- (the mods for a battle: picked from the Skirmish page and, by the host, from an online lobby; 2026-11-30, the
+       user: "mods should be a window ... something to pick in a multiplayer lobby and in a skirmish lobby") -->
+  <dialog id="modsDialog">
+    <form method="dialog" class="dlg">
+      <h2>Mods</h2>
+      <p class="muted" id="modsNote"></p>
+      <div id="modsList" class="mods-list"></div>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" data-folder="mods">Open mods folder</button>
+        <button type="button" class="btn ghost" id="modsRescan">Look for new mods</button>
+        <button class="btn primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="logDialog">
+    <form method="dialog" class="dlg">
+      <h2 id="logTitle">Log</h2>
+      <p class="muted" id="logNote"></p>
+      <pre class="code tall" id="logText"></pre>
+      <div class="dlg-actions">
+        <button class="btn primary">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="boot.js"></script>
+  <script src="data.js"></script>
+  <script src="lobby-defaults.js"></script>
+  <script src="api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

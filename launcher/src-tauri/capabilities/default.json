@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The launcher's one window: Tauri's core events and window calls, and (2026-11-30, the window has no Windows frame) its own title bar's: drag, minimise, maximise, close. Its own commands (install, engines, maps, replays, launch) are the app's and need no plugin permission.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-request-user-attention",
+    "notification:default"
+  ]
+}

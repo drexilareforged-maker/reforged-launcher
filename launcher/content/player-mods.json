@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "id": "player-mods",
+  "name": "Your mods folder",
+  "kind": "mods",
+  "version": "",
+  "path": "{documents}/My Games/Gas Powered Games/Supreme Commander Forged Alliance/mods",
+  "location": "/mods",
+  "note": "Where hand-installed mods go. play/init_play.lua mounts it at /mods for the game. Sim mods are turned on in the launcher; UI mods in the game's own Mods menu."
+}

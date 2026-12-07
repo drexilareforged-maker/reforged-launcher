@@ -1,0 +1,99 @@
+{
+  "manifest_version": 1,
+  "id": "fa-remaster-fork",
+  "name": "Reforged",
+  "version": "ui-42",
+  "bits": 64,
+  "license": "MIT",
+  "default": true,
+  "note": "Our fork of FA-Remaster (MIT): the build you play. On a developer's PC it changes only when the user says so (tools/release.ps1 -Promote). Its own settings, replays and saves.",
+  "exe": "{project}/releases/play/build-ui/moho64ui.exe",
+  "build_from_hash": true,
+  "game_args": true,
+  "process": "moho64ui.exe",
+  "needs": { "content": ["fa-game-data", "dxc"] },
+  "replays": { "dir": "{localappdata}/FA Remastered/replays", "ext": "SCFAReplay" },
+  "saves": { "dir": "{localappdata}/FA Remastered/savegames", "ext": "SCFASaveGame" },
+  "logs": { "ended_well": "moho64ui: closed in order", "crash": ["error: crash: "] },
+  "write": [
+    {
+      "path": "{project}/play/paths.lua",
+      "text": "-- Written by the SupCom 64 launcher. Do not edit by hand.\nGameDir = [[{game_dir}]]\n"
+    }
+  ],
+  "launch": {
+    "skirmish": {
+      "takes": "gameconfig",
+      "players": { "factions": true, "colors": true, "teams": true, "open_slots": true, "ai": "any", "mods": true, "spectate": true },
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--session", "{session}",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "replay": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--replay", "{replay}",
+        { "if": "live", "then": ["--replay-live"] },
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "menu": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "online": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "campaign": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--log", "{log}",
+        {"if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"]},
+        "--", "/campaign", "{campaign}"
+      ]
+    },
+    "continue": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--load", "{save}",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "lan": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--open", "lan",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    },
+    "join": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--join", "{address}",
+        "--log", "{log}",
+        { "if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"] }
+      ]
+    }
+  }
+}
