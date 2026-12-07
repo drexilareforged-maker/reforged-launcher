@@ -127,7 +127,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine, fixed: the user,
   // 2026-11-30, "lock the option to change the engine".
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-42", build: "da70395c", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-43", build: "c1a52c08", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 

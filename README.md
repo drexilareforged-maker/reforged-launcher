@@ -4,8 +4,9 @@ The Reforged launcher (Tauri 2: a Rust core, `launcher/src-tauri`, and a web pag
 Forged Alliance, installs and updates the Reforged game build from the Reforged server (each update signed by the
 project's update key, whose public half is in `launcher/online.json`; the launcher installs only what it signed), and
 holds the skirmish setup, the online lobbies, the 1v1 queue, friends and chat, replays, maps and mods. The game itself
-is in the Reforged fork of FA Remastered; the server is its own repository. `launcher/online` is a command-line client
-of the server, used by the tests.
+is in [Supreme-Commander-Reforged](https://github.com/drexilareforged-maker/Supreme-Commander-Reforged), the Reforged fork of FA Remastered; the server
+is [reforged-server](https://github.com/drexilareforged-maker/reforged-server). `launcher/online` is a command-line client of the server, used by the tests.
+Downloads: [reforgedalliance.com](https://reforgedalliance.com).
 
 ## Building (Windows)
 
