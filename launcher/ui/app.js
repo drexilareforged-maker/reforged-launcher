@@ -665,7 +665,10 @@
       return { led: "update", title: "One more download", sub: `${esc(missing.map((c) => c.name).join(" and "))} · ${esc(mb(bytes))}, once`, button: { label: "Continue", content: "all" } };
     }
     if (S.install && !S.install.ok) return { led: "warn", title: "Game not found", sub: "Supreme Commander: Forged Alliance wasn't found on this PC. Set its folder in Settings.", button: { label: "Settings", go: "settings" } };
-    if (S.engines.length && !installed(e)) return { led: "warn", title: "Game not installed", sub: "This copy has no game build yet.", button: { label: "Play", disabled: true } };
+    // (0.16.1) the reason when there is one (a file missing from the game's folder, say), not only "not installed"
+    if (S.engines.length && !installed(e)) return e.error
+      ? { led: "warn", title: "The game can't start yet", sub: esc(e.error), button: { label: "Settings", go: "settings" } }
+      : { led: "warn", title: "Game not installed", sub: "This copy has no game build yet.", button: { label: "Play", disabled: true } };
     if (S.view === "play") {
       return { led: "ok", title: "Ready", sub: `${armies} armies · ${nAi} AI${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
         button: { label: launchKind(e) === "menu" ? "Open" : "Launch", id: "launch", disabled: !launchKind(e) || (launchKind(e) === "skirmish" && armies < 2) } };

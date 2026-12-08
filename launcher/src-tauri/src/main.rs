@@ -673,6 +673,21 @@ impl Base {
 }
 
 // The engine's own values: its exe, its content
+// A content file, there: a name with one `*` (gamedata/loc_*.scd: any language's) needs one file that matches, in
+// any case, as Windows names them (a Russian copy has loc_RU.scd, not loc_US.scd)
+fn file_there(dir: &Path, f: &str) -> bool {
+    let Some((head, tail)) = f.split_once('*') else { return dir.join(f).is_file() };
+    let (folder, prefix) = match head.rfind('/') {
+        Some(i) => (dir.join(&head[..i]), head[i + 1..].to_ascii_lowercase()),
+        None => (dir.to_path_buf(), head.to_ascii_lowercase()),
+    };
+    let suffix = tail.to_ascii_lowercase();
+    fs::read_dir(&folder).map(|rd| rd.flatten().any(|e| {
+        let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+        n.len() >= prefix.len() + suffix.len() && n.starts_with(&prefix) && n.ends_with(&suffix) && e.path().is_file()
+    })).unwrap_or(false)
+}
+
 fn engine_vars(base: &Base, m: &Value) -> Result<Vars, String> {
     let mut v = base.vars();
     let name = str_of(m, "name");
@@ -689,7 +704,7 @@ fn engine_vars(base: &Base, m: &Value) -> Result<Vars, String> {
             }
             // the content's own files and folders, all there (G1: the install checked before a launch, only read)
             let list = |k: &str| content.get(k).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
-            let mut missing: Vec<String> = list("files").into_iter().filter(|f| !Path::new(&dir).join(f).is_file()).collect();
+            let mut missing: Vec<String> = list("files").into_iter().filter(|f| !file_there(Path::new(&dir), f)).collect();
             missing.extend(list("folders").into_iter().filter(|f| !Path::new(&dir).join(f).is_dir()).map(|f| f + "/"));
             if !missing.is_empty() {
                 return Err(format!("{} needs {}, and {} {} missing from {}: {}. {}", name, str_of(&content, "name"), missing.len(),
@@ -2226,7 +2241,7 @@ mod tests {
     fn make_game(dir: &Path, skip: &[&str]) {
         let c: Value = serde_json::from_str(&fs::read_to_string(project().join("launcher").join("content").join("fa-game-data.json")).unwrap()).unwrap();
         for f in c["files"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|f| !skip.contains(f)) {
-            let p = dir.join(f);
+            let p = dir.join(f.replace('*', "US"));
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, b"").unwrap();
         }
@@ -2539,6 +2554,22 @@ mod tests {
         b.game_dir = None;
         assert!(plan(&b, &m, "skirmish", &setup()).err().unwrap().contains("Settings page"));
         let _ = fs::remove_dir_all(&broken);
+    }
+
+    // Any language's loc_*.scd will do (a Russian copy has loc_RU.scd); none at all is missing
+    #[test]
+    fn install_any_language() {
+        let m = find_engine(&project(), "fa-remaster-fork").unwrap();
+        let game = std::env::temp_dir().join(format!("sc64-ru-game-{}", std::process::id()));
+        make_game(&game, &["gamedata/loc_*.scd"]);
+        fs::write(game.join("gamedata").join("loc_RU.scd"), b"").unwrap();
+        let mut b = base();
+        b.game_dir = Some(game.clone());
+        assert!(engine_vars(&b, &m).is_ok(), "{:?}", engine_vars(&b, &m).err());
+        fs::remove_file(game.join("gamedata").join("loc_RU.scd")).unwrap();
+        let e = engine_vars(&b, &m).err().unwrap();
+        assert!(e.contains("1 is missing") && e.contains("gamedata/loc_*.scd"), "{}", e);
+        let _ = fs::remove_dir_all(&game);
     }
 
     #[test]

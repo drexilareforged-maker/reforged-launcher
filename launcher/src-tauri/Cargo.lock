@@ -3020,7 +3020,7 @@ dependencies = [
 
 [[package]]
 name = "sc64-launcher"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "miniz_oxide 0.8.9",
  "regex",

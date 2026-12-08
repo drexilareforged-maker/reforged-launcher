@@ -958,7 +958,11 @@ pub async fn update_check(app: tauri::State<'_, App>) -> Result<Value, String> {
         }
         let (m, c) = manifest(&root)?;
         let mut out = json!({ "configured": true, "dev": dev_checkout(&root), "launcher": null, "game": null });
-        for (kind, have) in [("launcher", env!("CARGO_PKG_VERSION").to_string()), ("game", game_version(&root))] {
+        // (0.16.1) a game build without its exe (taken by an antivirus, or unpacked part way) isn't installed: offered
+        // again, or the dock said "Game not installed" with nothing to press
+        let exe = root.join("releases").join("play").join("build-ui").join("moho64ui.exe");
+        let game_have = if exe.is_file() { game_version(&root) } else { String::new() };
+        for (kind, have) in [("launcher", env!("CARGO_PKG_VERSION").to_string()), ("game", game_have)] {
             match update::entry(&m, kind, &c.update_key) {
                 Ok(Some(e)) if e.version != have => out[kind] = json!({ "have": have, "version": e.version, "bytes": e.bytes, "notes": e.notes }),
                 Ok(_) => {}

@@ -10,7 +10,7 @@ b3b2302a0149432ee86e62a8495e6301f6217b9896f3b37a0fa9b60a0aa04339         505  la
 fb3d4f7c27ebac6ed5f84a62dfae8e4e5cf83592d4a1860f1b9bea23295eeeab         553  launcher/ui/boot.js
 def673b5da8645e319f92ea02bcdb93ef6bce642595868c8fad49a3bdcd821a5         580  launcher/online.json
 b9f8bb4c7ed3302f48d9ce35e68b64bc94f10a2f658009118b970c5478f2ee37         709  launcher/src-tauri/capabilities/default.json
-bff1e4acaa2ce5bcd0877ed78a4982e77f025dca9e5b288ee44ef8778da19638         787  launcher/content/fa-game-data.json
+7672524e6777cb14afd54c50510845587db4c6e04f268221cd89b0ab18136673         786  launcher/content/fa-game-data.json
 ee4bb6718c7ca80e0d07a16c6ad929b563064df3caa245393d2794f36758cd2a         887  launcher/engines/retail.json
 3316d43258f472e2baf43e2d4a7238c846c66d0a45ff15979e0df9b7704667ca         988  launcher/ui/lobby-defaults.js
 d25feecb10076fb45766c0067be0a886227a3276284d4402d3a2cdc5e1952ff3        1073  launcher/online/Cargo.toml
@@ -18,12 +18,12 @@ d25feecb10076fb45766c0067be0a886227a3276284d4402d3a2cdc5e1952ff3        1073  la
 931de6b273b1172623b714ffa0dd80a3201e8f17d82f3915955bfe372312393d        1086  LICENSE
 29b22f0d1f77ddac815df6c20ff83af456ffd303a86536d7a71d8919761510db        1161  launcher/content/dxc.json
 87e02f478ad1d4b12765fb5ff53affde0fe91d517278da2919a8b647dbdd687a        1423  play/init_play.lua
-5ca51707e833dd4e19717d72a8e138fc0d6d50c0fcc5f5ff42211103b4df47bf        1449  launcher/src-tauri/Cargo.toml
+2ac42f8265a21b275a39f54c70c83bbb5ffeec41daf4a6f0f0697fd4a4ea046c        1449  launcher/src-tauri/Cargo.toml
 51f3a1dc7c826ca225d8a23fd68affc618f792bf32292623fd7168ca20c31628        1663  launcher/src-tauri/icons/128x128.png
 1a30687594d89efc35144de9afb1907e24120c826ba2fed7a21cf3f47da3c760        1963  launcher/src-tauri/windows/hooks.nsh
 c574ac4d24eec3ecdef66c4457a2cce729f2f41291b133a594eeb438a4bcbd33        1988  launcher/src-tauri/src/chat.rs
 fe5d99923c5627c2ea4f149be2f02f0cf759b572e7cbc3cc9faefcf1a54b8c1a        2105  README.md
-fa2bdd31075653058f8c447a736b8d8791934690ab233db83565ea3ae70a6a66        2203  launcher/src-tauri/tauri.conf.json
+69b7c2d16d4538ce47bec034655ddaf652b81326b48683547efb34eb1e0ce4a5        2203  launcher/src-tauri/tauri.conf.json
 abcc7264e75004da2c0421cbffed34946afb085eb07c6264eb8000cf5489a422        2409  launcher/licenses/NOTICE.txt
 5b8292b07c9cd89f6a2d2c4e59762f3d4b6ade18badc0641772823bf59a32484        2642  shared/sc64-replay/Cargo.lock
 bb495ac8691459c8f72e032eedfe4f174820d52f18d342d5d58d0aa52e03b46a        3357  launcher/src-tauri/icons/128x128@2x.png
@@ -53,8 +53,8 @@ bd757a841484564621c21c6fa42ecfab39b00c27caf8a772b89042960f4ac55b       27838  la
 d10d67b6212ef929ff234dc52b42259414840e1524dec8cdb752fc4c0209e27a       30351  launcher/ui/data.js
 fb686c67f92925ffe6d39f9d410d2e1c08fd9065d7db131374d9043a3d953d1c       46497  launcher/online/src/session.rs
 2db3d3483c7b51c8d1105ad643bcc41e5b46b6e4721f2b7e418a448bf78b88ca       50851  launcher/ui/styles.css
-61bc5ef31cf268e32a6c682a44c6eea7963f122e9fdcaf6431ea898b57859a5e       52351  launcher/src-tauri/src/online.rs
-f831322501a92530045f911bf31d6415919c6254a501744cb593df7d8217ec5e      125546  launcher/src-tauri/Cargo.lock
-09e4b1939e613c040f1a1b116a27af9ebf34365fabf5839d15295f2933e119d3      141683  launcher/src-tauri/src/main.rs
-cb283daba97c288d9bef89adae2d04c46f714d41168850168bd1d265632ec6a3      211612  launcher/ui/app.js
+9467b3957a7277970e08aecb21bd6abed7720d805f153e0ee3c5af1e017e55c3       52720  launcher/src-tauri/src/online.rs
+61d7d85f7ab82348c2db442d7d266b11c459b325cdc42a01e4add28e25597641      125546  launcher/src-tauri/Cargo.lock
+c3c0924a2d6aeb07946022d0a718752a8e30f1798e0d6898fc86512cc19c10f3      143396  launcher/src-tauri/src/main.rs
+266f8ec2737c866bb134b964c6453a666928687886556fe99d3608e9cdae152b      211872  launcher/ui/app.js
 21f8c074fcb2fbfee17af116b4f36ec16b7ba0dc93ea9089582f0bf9c0de4fde      618766  launcher/licenses/THIRD-PARTY-NOTICES.txt
