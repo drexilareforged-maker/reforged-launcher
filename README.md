@@ -1,10 +1,13 @@
-# Supreme Commander Reforged: the launcher
+# Reforged Alliance: the launcher
+
+(Launcher 0.16.0 still shows the earlier name, "Supreme Commander Reforged", on its installer and window; the next
+release takes the new one.)
 
 The Reforged launcher (Tauri 2: a Rust core, `launcher/src-tauri`, and a web page, `launcher/ui`): it finds your copy of
 Forged Alliance, installs and updates the Reforged game build from the Reforged server (each update signed by the
 project's update key, whose public half is in `launcher/online.json`; the launcher installs only what it signed), and
 holds the skirmish setup, the online lobbies, the 1v1 queue, friends and chat, replays, maps and mods. The game itself
-is in [Supreme-Commander-Reforged](https://github.com/drexilareforged-maker/Supreme-Commander-Reforged), the Reforged fork of FA Remastered; the server
+is in [Reforged-Alliance](https://github.com/drexilareforged-maker/Reforged-Alliance), the Reforged fork of FA Remastered; the server
 is [reforged-server](https://github.com/drexilareforged-maker/reforged-server). `launcher/online` is a command-line client of the server, used by the tests.
 Downloads: [reforgedalliance.com](https://reforgedalliance.com).
 
