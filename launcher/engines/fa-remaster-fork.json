@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "fa-remaster-fork",
   "name": "Reforged",
-  "version": "ui-43",
+  "version": "ui-48",
   "bits": 64,
   "license": "MIT",
   "default": true,

@@ -30,5 +30,7 @@ release.
 ## Licences
 
 MIT (see LICENSE). The libraries it is built from keep their own licences: `launcher/licenses/THIRD-PARTY-NOTICES.txt`.
+The Fatboy hologram on the home page (`launcher/ui/media/fatboy-holo.webm`) shows mochegonni's model of the Fatboy:
+their work, used and published with their permission and not covered by the MIT licence. Thank you, mochegonni!
 Supreme Commander and Forged Alliance are trademarks of their owners; this project is not affiliated with or endorsed
 by them.

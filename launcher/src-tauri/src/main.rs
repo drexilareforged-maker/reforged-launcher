@@ -19,6 +19,7 @@ mod chat;
 mod discord;
 mod extras;
 mod extras2;
+mod factions;
 mod lan;
 mod mapshare;
 mod online;
@@ -1040,6 +1041,9 @@ fn install(app: tauri::State<'_, App>) -> Value {
         "ok": dir.is_some(),
         "setDir": set.unwrap_or_default(),
         "project": root.map(|r| r.display().to_string()).unwrap_or_default(),
+        // (Launcher-Test.bat, the developer's: the page plays the test game build, releases/test, when its manifest is
+        // there; players have neither)
+        "testBuild": std::env::var_os("SC64_TEST_BUILD").is_some(),
     })
 }
 
@@ -1411,6 +1415,24 @@ fn make_catalog(root: &Path) -> Result<String, String> {
     let player = documents_dir().map(|d| vault_dir(&d).join("maps"));
     let (n, yours, previews) = catalog::build(&game.join("maps"), player.as_deref(), &root.join("launcher").join("cache"))?;
     Ok(format!("{} maps ({} of yours), {} with previews", n, yours, previews))
+}
+
+// The factions' logos for the faction buttons (factions.rs: from the player's own game into launcher/cache, once), as
+// the page's addresses over sc64cache; none when the game isn't found (the page keeps the letters)
+#[tauri::command]
+async fn faction_logos(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(json!({})) };
+    let cache = root.join("launcher").join("cache");
+    if let Some((game, _)) = find_game(Some(&root)) {
+        let _ = factions::make(&game, &cache);
+    }
+    let mut out = serde_json::Map::new();
+    for k in factions::FACTIONS {
+        if cache.join("factions").join(format!("{}.png", k)).is_file() {
+            out.insert(k.to_string(), json!(format!("http://{}.localhost/factions/{}.png", CACHE_SCHEME, k)));
+        }
+    }
+    Ok(Value::Object(out))
 }
 
 #[tauri::command]
@@ -2109,6 +2131,9 @@ fn serve_cache(root: Option<&Path>, path: &str) -> tauri::http::Response<Cow<'st
         Ok(data) => tauri::http::Response::builder()
             .header("Content-Type", kind)
             .header("Cache-Control", "max-age=600")
+            // (0.16.3: the faction buttons use the logos as CSS masks, which are fetched with CORS: the page's origin
+            // is not this scheme's)
+            .header("Access-Control-Allow-Origin", "*")
             .body(Cow::Owned(data))
             .expect("a plain response"),
         Err(_) => missing(),
@@ -2124,7 +2149,7 @@ fn main() {
         .manage(online::Online::default())
         .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
         .invoke_handler(tauri::generate_handler![install, set_game_dir, engines, maps, replays, launch, launch_preview, logs, read_log,
-                                                 mods, set_mod, set_muted, open_folder, open_link, refresh_maps, engine_install, engine_remove, content, content_install,
+                                                 mods, set_mod, set_muted, open_folder, open_link, refresh_maps, faction_logos, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
                                                  online::online_info, online::online_signup, online::online_signin, online::online_signout,
                                                  online::online_lobbies, online::online_replays, online::online_replay_get,

@@ -35,8 +35,9 @@ window.Api = (() => {
     },
     async onlineInfo() { return { ok: true, configured: false, user: null, lobby: null, lines: [], running: false, dev: true }; },
     async updateCheck() { return { ok: true, configured: false }; },
+    async factionLogos() { return Object.fromEntries(["uef", "aeon", "cybran", "seraphim"].map((k) => [k, "../cache/factions/" + k + ".png"])); },
     async launch(config) {
-      return { ok: true, preview: true, session: Session.toLua(config), command: Session.command(config) };
+      return { ok: true, preview: true, session: Session.forLaunch(config), command: Session.command(config) };
     },
   };
 
@@ -62,6 +63,7 @@ window.Api = (() => {
     openFolder: (which) => invoke("open_folder", { which }),  // (the player's maps or mods folder, in Explorer; 2026-11-30)
     openLink: (which) => invoke("open_link", { which }),  // (Ko-fi, Patreon, Discord, YouTube in the browser: online.json's links; 2026-12-06)
     refreshMaps: () => invoke("refresh_maps"),
+    factionLogos: () => invoke("faction_logos"),  // (0.16.3: the factions' logos from the player's own game, src/factions.rs)
     engineInstall: (id) => invoke("engine_install", { id }),
     content: () => invoke("content"),
     contentInstall: (id) => invoke("content_install", { id }),
@@ -74,7 +76,11 @@ window.Api = (() => {
     engineRemove: (id) => invoke("engine_remove", { id }),
     replays: () => invoke("replays").then(dated),
     saves: () => invoke("saves").then(dated),
-    launch: (config) => invoke("launch", { config: withNames(config), session: Session.toLua(config) }),
+    // (2026-12-08, Robogear and the user: "nothing happens when I click" the Campaign buttons: the session file is a
+    // battle's, made from its players; a launch without players (the campaign, a replay, a saved game) has none and
+    // the app writes none for it, so it is sent empty. Until 0.16.2 its making threw on the missing players and
+    // nothing started.)
+    launch: (config) => invoke("launch", { config: withNames(config), session: Session.forLaunch(config) }),
     launchPreview: (config) => invoke("launch_preview", { config: withNames(config) }),
     setGameDir: (dir) => invoke("set_game_dir", { dir }),
     // (a log's start: the launch's stamp in its name, YYYYMMDD-HHMMSS; its file's time is when it was last written)
@@ -157,7 +163,7 @@ window.Api = (() => {
       fetch("/api/launch", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-SC64": "1" },
-        body: JSON.stringify({ config, session: Session.toLua(config) }),
+        body: JSON.stringify({ config, session: Session.forLaunch(config) }),
       }).then((r) => r.json()),
   });
 
@@ -182,7 +188,9 @@ window.Session = (() => {
       .filter((s) => s.kind !== "open")
       .map((s, i) => {
         // (an AI this launcher doesn't list, as an online lobby made by an older launcher may hold: the Reforged AI)
-        const ai = s.kind === "ai" ? (D.ais.find((a) => a.key === s.ai) || D.ais.find((a) => a.key === "reforged")) : null;
+        let ai = s.kind === "ai" ? (D.ais.find((a) => a.key === s.ai) || D.ais.find((a) => a.key === "medium")) : null;
+        // (0.16.5: an AI that is out, as the Reforged AI for now, data.js: the game's own AI in its place, by key and name)
+        if (ai && ai.out) ai = D.ais.find((a) => a.key === ai.now) || D.ais.find((a) => a.key === "medium");
         if (ai && ai.mod) mods.add(ai.mod);
         const faction = s.faction === 0 ? factionIds[Math.floor(Math.random() * 4)] : s.faction;
         // (an online lobby's: each player by their account's id and name, the AIs the host's, as a game lobby owns
@@ -291,5 +299,8 @@ window.Session = (() => {
     return `moho64ui.exe --init play\\init_play.lua --session <this file> ${mode}`;
   }
 
-  return { build, toLua, command, fromLobby };
+  // The session a launch sends: a battle's (it has players), else none.
+  const forLaunch = (config) => (Array.isArray(config.slots) ? toLua(config) : "");
+
+  return { build, toLua, forLaunch, command, fromLobby };
 })();

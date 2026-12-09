@@ -2,7 +2,7 @@
 # Build: cargo build --release   (from this folder; the UI is embedded, so the exe runs on its own)
 [package]
 name = "sc64-launcher"
-version = "0.16.1"
+version = "0.16.5"
 description = "Supreme Commander Reforged launcher"
 edition = "2021"
 publish = false

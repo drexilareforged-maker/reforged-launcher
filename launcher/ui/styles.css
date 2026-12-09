@@ -269,7 +269,7 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
   clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 26px 100%, 0 calc(100% - 26px));
 }
 .hero::after { /* the horizon's grid, under the copy */
-  content: ""; position: absolute; left: -10%; right: -10%; bottom: -40%; height: 70%; pointer-events: none;
+  content: ""; position: absolute; z-index: -1; left: -10%; right: -10%; bottom: -40%; height: 70%; pointer-events: none;
   background-image:
     linear-gradient(rgba(255, 197, 51, 0.28) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 197, 51, 0.28) 1px, transparent 1px);
@@ -292,38 +292,39 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .hero p { color: var(--text-2); font-size: 15.5px; margin: 16px 0 24px; max-width: 520px; line-height: 1.55; }
 .hero-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 
-/* the featured map, as a hologram on the war table */
-.holo { position: relative; z-index: 1; display: grid; justify-items: center; gap: 10px; }
-.holo-stage { width: 100%; height: 270px; display: grid; place-items: center; perspective: 900px; }
-.holo-map {
-  width: 230px; height: 230px; position: relative; overflow: hidden;
-  transform: rotateX(58deg) rotateZ(-38deg);
-  box-shadow: 0 0 0 1px rgba(63, 140, 255, 0.7), 0 0 60px rgba(63, 140, 255, 0.35);
-  animation: holo-turn 40s linear infinite;
+/* the Fatboy, as a hologram on a projector's pad (2026-12-08, in the featured map's place; app.js holoUnit). The pad's
+   rings lie where circles of 12, 17 and 21 game-model units round the turn's pivot (21: the corners' reach) fall in
+   the Blender render, as parts of the video's box (scratch project.py), so the model stands on them as it turns. */
+/* (.holo is no stacking context of its own, so the video is laid on as light over the hero's own background; the
+   horizon's grid is put under everything instead: z-index -1) */
+.holo { position: relative; display: grid; justify-items: center; gap: 8px; }
+.uh-stage { position: relative; width: min(100%, 440px); aspect-ratio: 552 / 312; margin: 6px 0 14px; }
+.uh-stage > * { position: absolute; display: block; pointer-events: none; }
+/* (the user, 2026-12-08: the hologram covers what is behind it as it turns: a solid picture with its own transparency
+   (VP9 with alpha), its scanlines in the picture, drawn as it is; the flicker dims it, never shows through) */
+.uh-video {
+  inset: 0; width: 100%; height: 100%; z-index: 3;
+  animation: uh-flicker 7s steps(1) infinite;
 }
-@keyframes holo-turn { to { transform: rotateX(58deg) rotateZ(322deg); } }
-.holo-img { position: absolute; inset: 0; z-index: 0; background-size: cover; background-position: center; filter: grayscale(1) contrast(1.3) brightness(0.95); }
-.holo-map::before { /* the hologram's colour, over the grey map */
-  content: ""; position: absolute; inset: 0; z-index: 1; mix-blend-mode: color;
-  background: linear-gradient(135deg, rgb(63, 140, 255), rgb(255, 197, 51));
+@keyframes uh-flicker { 0%, 100% { filter: none; } 41% { filter: brightness(0.8); } 42% { filter: none; } 77% { filter: brightness(0.9); } 78% { filter: none; } }
+.uh-pad, .uh-ring.r21 { left: -0.34%; top: 11.89%; width: 100.69%; height: 95.9%; border-radius: 50%; }
+.uh-pad { z-index: 1; background: radial-gradient(closest-side, rgba(63, 140, 255, 0.30), rgba(63, 140, 255, 0.10) 62%, rgba(63, 140, 255, 0.04) 96%, transparent); }
+.uh-ring { z-index: 2; border-radius: 50%; border: 1px solid rgba(63, 140, 255, 0.8); box-shadow: 0 0 16px rgba(63, 140, 255, 0.45), inset 0 0 18px rgba(63, 140, 255, 0.28); }
+.uh-ring.r12 { left: 22.16%; top: 24.13%; width: 55.69%; height: 51.35%; border-color: rgba(63, 140, 255, 0.38); box-shadow: none; }
+.uh-ticks { z-index: 2; left: 9.93%; top: 17.02%; width: 80.14%; height: 75.06%; }
+.uh-ticks b { /* a circle of ticks, squashed to the ring's ellipse; the pad stands still, only the hologram turns (the user, 2026-12-08) */
+  position: absolute; left: 0; top: 50%; width: 100%; aspect-ratio: 1; margin-top: -50%; border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255, 197, 51, 0.85) 0 1.2deg, transparent 1.2deg 7.5deg);
+  -webkit-mask-image: radial-gradient(closest-side, transparent 93%, #000 94%, #000 99%, transparent 100%);
+  mask-image: radial-gradient(closest-side, transparent 93%, #000 94%, #000 99%, transparent 100%);
+  transform: scaleY(0.5294);
 }
-.holo-map::after { /* its grid */
-  content: ""; position: absolute; inset: 0; z-index: 2;
-  background-image: linear-gradient(rgba(63, 140, 255, 0.35) 1px, transparent 1px), linear-gradient(90deg, rgba(63, 140, 255, 0.35) 1px, transparent 1px);
-  background-size: 23px 23px;
+.uh-beam { /* the projector's light, up from the pad */
+  z-index: 1; left: 6%; width: 88%; top: -10%; height: 66%;
+  background: linear-gradient(0deg, rgba(63, 140, 255, 0.20), rgba(63, 140, 255, 0.06) 60%, transparent);
+  -webkit-mask-image: radial-gradient(50% 100% at 50% 100%, #000 45%, transparent 100%);
+  mask-image: radial-gradient(50% 100% at 50% 100%, #000 45%, transparent 100%);
 }
-.holo-scan {
-  position: absolute; left: 0; right: 0; height: 30%; top: -30%; z-index: 2; pointer-events: none;
-  background: linear-gradient(180deg, transparent, rgba(63, 140, 255, 0.45), transparent);
-  animation: holo-scan 3.2s ease-in-out infinite;
-}
-@keyframes holo-scan { 0% { top: -30%; } 100% { top: 100%; } }
-.blip {
-  position: absolute; z-index: 3; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%;
-  background: var(--mag); box-shadow: 0 0 10px 2px var(--mag);
-}
-.blip::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 1px solid var(--mag); animation: blip 2s ease-out infinite; }
-@keyframes blip { from { transform: scale(0.4); opacity: 1; } to { transform: scale(2.2); opacity: 0; } }
 .holo-label { text-align: center; font-size: 12.5px; color: var(--text-2); }
 .holo-label b { display: block; font-family: var(--font-head); font-size: 16px; letter-spacing: 0.08em; color: var(--text); margin: 2px 0; }
 
@@ -453,13 +454,51 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .slots td { padding: 6px 6px; border-top: 1px solid var(--line); vertical-align: middle; font-size: 13.5px; }
 .slots td.spot { width: 34px; color: var(--text-3); font-family: var(--mono); }
 .slots select { width: 100%; }
+/* The faction buttons (launcher 0.16.3, 2026-12-08): each faction's logo as a small hologram, the featured map's look
+   (blue light, scanlines, a scan running through it, a projector's glow under it), lit in the faction's colour (--fc,
+   D.factions) when picked. Without the logos, the letters. */
 .factions { display: inline-flex; gap: 4px; }
 .fac {
-  width: 30px; height: 30px; border: 1px solid var(--line-2); background: rgba(4, 7, 13, 0.6); cursor: pointer;
+  --holo-hi: #a9c7e4; --holo-lo: #3f6f9c; --glow: rgba(90, 150, 210, 0.5);
+  position: relative; width: 34px; height: 34px; padding: 0; cursor: pointer; overflow: hidden;
+  border: 1px solid var(--line-2);
+  background: radial-gradient(ellipse 75% 50% at 50% 100%, rgba(63, 140, 255, 0.2), transparent 72%), rgba(4, 7, 13, 0.65);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
   font-family: var(--font-head); font-size: 11.5px; font-weight: 700; color: var(--text-3);
+  transition: border-color 0.15s, background 0.15s;
 }
-.fac:hover { color: var(--text); border-color: var(--text-3); }
-.fac.on { color: #04070d; border-color: transparent; }
+.fac::after { /* the projector's light the hologram stands on */
+  content: ""; position: absolute; left: 22%; right: 22%; bottom: 2px; height: 1px;
+  background: var(--holo-lo); box-shadow: 0 0 6px 1px var(--glow); opacity: 0.55;
+}
+.fac-holo { position: absolute; inset: 5px 5px 6px; filter: drop-shadow(0 0 2px var(--glow)); opacity: 0.5; transition: opacity 0.15s, transform 0.15s; }
+.fac-logo {
+  position: absolute; inset: 0;
+  -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat;
+  background:
+    linear-gradient(180deg, transparent 0 35%, rgba(255, 255, 255, 0.75) 50%, transparent 65% 100%) 0 -100% / 100% 60% no-repeat,
+    repeating-linear-gradient(180deg, rgba(4, 7, 13, 0) 0 1px, rgba(4, 7, 13, 0.4) 1px 2px),
+    linear-gradient(180deg, var(--holo-hi), var(--holo-lo));
+}
+.fac-letter { position: relative; }
+.fac:hover:not(:disabled) { border-color: var(--text-3); color: var(--text); }
+.fac:hover:not(:disabled) .fac-holo { opacity: 0.95; }
+.fac:hover:not(:disabled) .fac-logo { animation: fac-sweep 1.4s linear infinite; }
+.fac.on {
+  --holo-hi: color-mix(in srgb, var(--fc) 40%, #fff); --holo-lo: color-mix(in srgb, var(--fc) 85%, #fff); --glow: var(--fc);
+  border-color: var(--fc); color: var(--fc);
+  background: radial-gradient(ellipse 85% 65% at 50% 100%, color-mix(in srgb, var(--fc) 55%, transparent), transparent 75%),
+    linear-gradient(180deg, color-mix(in srgb, var(--fc) 14%, transparent), transparent), rgba(4, 7, 13, 0.75);
+  box-shadow: inset 0 0 12px color-mix(in srgb, var(--fc) 40%, transparent);
+}
+.fac.on::after { opacity: 1; }
+.fac.on .fac-holo { opacity: 1; inset: 4px 4px 5px; filter: drop-shadow(0 0 3.5px var(--glow)); animation: fac-flicker 5s steps(1) infinite; }
+.fac.on .fac-logo { animation: fac-sweep 2.6s linear infinite; }
+.fac:disabled { cursor: default; }
+.fac:disabled:not(.on) .fac-holo { opacity: 0.35; }
+@keyframes fac-sweep { to { background-position: 0 200%, 0 0, 0 0; } }
+@keyframes fac-flicker { 0%, 100% { opacity: 1; } 93% { opacity: 0.7; } 94% { opacity: 1; } 96% { opacity: 0.82; } 97% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .fac-logo, .fac-holo { animation: none !important; } }
 .swatch { width: 30px; height: 30px; border: 1px solid rgba(255, 255, 255, 0.25); cursor: pointer; }
 .color-pop { position: fixed; z-index: 1000; display: grid; grid-template-columns: repeat(10, 22px); gap: 4px; padding: 8px; background: var(--bg-2); border: 1px solid var(--line-2); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); }
 .color-pop button { width: 22px; height: 22px; border: 1px solid rgba(255, 255, 255, 0.2); cursor: pointer; }

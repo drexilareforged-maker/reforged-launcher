@@ -65,7 +65,7 @@
 
   const S = {
     view: "home",
-    install: null, engines: [], maps: [], mods: [], replays: [], saves: [], logs: [], content: [],
+    install: null, engines: [], maps: [], mods: [], replays: [], saves: [], logs: [], content: [], logos: {},
     playerName: store.get("playerName", "Commander"),
     lan: null, net: null, joinAddr: store.get("joinAddr", ""),
     engine: ENGINE,
@@ -80,7 +80,6 @@
     fullscreen: store.get("fullscreen", false),
     size: store.get("size", "1920x1080"),
     filter: { q: "", players: 0 },
-    featured: null,
     mpMore: false,  // (the Multiplayer page's "Direct connect and troubleshooting", kept open across redraws)
     // (launcher 0.12.0: players and ratings; the connection test; live games; the vault's search; the map vault; local
     // mutes; Discord; the notice before maintenance)
@@ -97,6 +96,17 @@
   const preview = (m) => (m && m.preview ? (/^[a-z][a-z0-9+.-]*:/i.test(m.preview) ? m.preview : "../cache/" + m.preview) : "");
   const mapOf = (folder) => S.maps.find((m) => m.folder === folder);
   const toast = (msg, ms = 2600) => { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms); };
+  // (2026-12-08: a button's work that fails says so. The Campaign buttons' launch threw in the page, unseen, and the
+  // player saw nothing happen: an error the page does not catch is now a line on the screen, and in the console.)
+  // (the same error again within half a minute, as from a page's repeated checks, is not shown again)
+  let lastWrong = { why: "", at: 0 };
+  window.addEventListener("unhandledrejection", (e) => {
+    const why = (e.reason && e.reason.message) || String(e.reason || "unknown error");
+    console.error("launcher:", e.reason);
+    if (why === lastWrong.why && Date.now() - lastWrong.at < 30000) return;
+    lastWrong = { why, at: Date.now() };
+    toast("Something went wrong: " + why, 6000);
+  });
   // (the engine, and how it starts a battle: straight in, or only its own menus when its manifest has no skirmish launch)
   const engineOf = () => S.engines.find((e) => e.id === S.engine) || {};
   const launchKind = (e) => (!e.launches || e.launches.includes("skirmish") ? "skirmish" : e.launches.includes("menu") ? "menu" : "");
@@ -108,17 +118,21 @@
   const ready = (e) => !!e && installed(e) && !missingFor(e).length;
   // (the game build this copy has: its releases/play/VERSION.json, as the server's update check reads it; the engine
   // manifest's version is the one the installer shipped with, so an updated copy's would be out of date)
-  const gameBuild = () => (S.online && S.online.game) || (installed(engineOf()) ? engineOf().version || "" : "");
+  const testing = () => S.engine !== ENGINE;  // (Launcher-Test.bat: the test game build; see start)
+  const gameBuild = () => (testing() ? engineOf().version : "") || (S.online && S.online.game) || (installed(engineOf()) ? engineOf().version || "" : "");
   // (the AIs this game build has: one marked `since: n` needs build ui-n or later; the launcher can be newer than the game)
   const buildNo = () => { const m = /ui-(\d+)/.exec(gameBuild() || ""); return m ? +m[1] : 0; };
   // (2026-12-06, Reforged or Vanilla: the option ReforgedMode of the page or the lobby, `mode`. In Vanilla no Reforged AI, no
   // option marked `reforged`, no value marked "reforged"; vanillaAI is the game's own AI of about a Reforged one's strength)
   const isVanilla = (mode) => mode === "vanilla";
   const vanillaAI = { reforged_novice: "easy", reforged_apprentice: "medium", reforged: "medium", reforged_advanced: "adaptive", reforged_extreme: "adaptive" };
-  const defaultAI = (mode) => (isVanilla(mode) ? "medium" : "reforged");
-  const aiList = (mode) => D.ais.filter((x) => (!x.since || buildNo() >= x.since) && !(isVanilla(mode) && x.group === "Reforged"));
+  // (0.16.5: the Reforged AI is out for now, data.js `out`: the game's Normal AI is the default, and a seat that names an
+  // AI that is out shows and plays the game's own one in its place, `now`)
+  const defaultAI = (mode) => "medium";
+  const aiList = (mode) => D.ais.filter((x) => !x.out && (!x.since || buildNo() >= x.since) && !(isVanilla(mode) && x.group === "Reforged"));
+  const nowAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.out && a.now ? a.now : key; };
   // (0.13.0: the game options this game build has, and of each the values it has: `since: n` / a value's third item)
-  const optList = (mode) => D.options.filter((o) => (!o.since || buildNo() >= o.since) && !(isVanilla(mode) && o.reforged));
+  const optList = (mode) => D.options.filter((o) => !o.out && (!o.since || buildNo() >= o.since) && !(isVanilla(mode) && o.reforged));
   const optValues = (o, mode) => o.values.filter((v) => (!v[2] || buildNo() >= v[2]) && !(isVanilla(mode) && v[3] === "reforged"));
   const ours = (list) => (list || []).filter((r) => !r.engine || r.engine === S.engine);  // (this engine's replays, saves, logs)
   const modsOn = () => S.mods.filter((m) => !m.builtin && m.enabled && !m.ui_only);  // (the player's sim mods turned on)
@@ -129,7 +143,7 @@
 
   // ---- slots ----
   function defaultSlot(spot) {
-    return { spot, kind: spot === 1 ? "human" : spot === 2 ? "ai" : "open", ai: "reforged", faction: spot === 1 ? 1 : 3, team: 0, color: DEFAULT_COLORS[(spot - 1) % DEFAULT_COLORS.length] };
+    return { spot, kind: spot === 1 ? "human" : spot === 2 ? "ai" : "open", ai: defaultAI(), faction: spot === 1 ? 1 : 3, team: 0, color: DEFAULT_COLORS[(spot - 1) % DEFAULT_COLORS.length] };
   }
   function fitSlots() {
     const m = mapOf(S.map);
@@ -137,7 +151,7 @@
     const old = Array.isArray(S.slots) ? S.slots : [];
     S.slots = Array.from({ length: n }, (_, i) => Object.assign(defaultSlot(i + 1), old[i] || {}, { spot: i + 1 }));
     // (an AI this launcher no longer offers, as the Reforged AI kept in a player's saved setup: the default AI instead)
-    S.slots.forEach((s) => { if (!aiList(S.options.ReforgedMode).some((x) => x.key === s.ai)) s.ai = vanillaAI[s.ai] && isVanilla(S.options.ReforgedMode) ? vanillaAI[s.ai] : defaultAI(S.options.ReforgedMode); });
+    S.slots.forEach((s) => { if (!aiList(S.options.ReforgedMode).some((x) => x.key === s.ai)) s.ai = nowAI(s.ai) !== s.ai ? nowAI(s.ai) : vanillaAI[s.ai] && isVanilla(S.options.ReforgedMode) ? vanillaAI[s.ai] : defaultAI(S.options.ReforgedMode); });
     // (a colour past the list, as a setup saved by a launcher with more colours may hold: the first free one)
     S.slots.forEach((s) => {
       if (!(s.color >= 1 && s.color <= D.colors.length)) {
@@ -146,7 +160,7 @@
     });
     // Spectating: no slot is the player's (each one they had goes to an AI). Playing: one is, the first if none is
     // (a smaller map may have cut theirs).
-    if (S.spectate) S.slots.forEach((s) => { if (s.kind === "human") Object.assign(s, { kind: "ai", ai: s.ai || "reforged" }); });
+    if (S.spectate) S.slots.forEach((s) => { if (s.kind === "human") Object.assign(s, { kind: "ai", ai: s.ai || defaultAI() }); });
     else if (!S.slots.some((s) => s.kind === "human")) S.slots[0].kind = "human";
   }
   // Spectate on: the player's slot goes to the AI (its army stays in the game). Off: they take the first slot that
@@ -168,7 +182,6 @@
   // ---- views ----
   const views = {
     home() {
-      const f = S.featured;
       // (the last game crashed: said first, with its log a click away; G1)
       const last = ours(S.logs)[0];
       const crashed = last && last.status === "crashed" ? `<div class="panel crash-note"><div class="panel-body row" style="justify-content:space-between; gap:12px; padding-top:14px">
@@ -193,11 +206,9 @@
             <button class="btn big" data-go="multiplayer">Play online</button>
           </div>
         </div>
-        ${f ? `<div class="holo">
-          <div class="holo-stage"><div class="holo-map"><div class="holo-img" style="background-image:url('${esc(preview(f))}')"></div>${holoBlips(f)}<div class="holo-scan"></div></div></div>
-          <div class="holo-label"><span class="faint">Featured map</span><b>${esc(f.name)}</b>${f.km} km · ${f.players} players</div>
-          <button class="btn ghost" data-map="${esc(f.folder)}">Play this map</button>
-        </div>` : ""}
+        <div class="holo"><div class="uh-slot"></div>
+          <div class="holo-label"><span class="faint">UEF experimental</span><b>Fatboy</b>Mobile factory and battle platform</div>
+        </div>
       </section>
       <div class="stats">
         <div class="panel stat"><div class="k">Units in one battle</div><div class="v c">50,000</div><div class="s">At normal game speed, on our test PC</div></div>
@@ -342,7 +353,7 @@
       const saves = ours(S.saves), replays = ours(S.replays);
       // (an online game's save: Resume online, in a lobby of its own; task F)
       const signedIn = S.online && S.online.user;
-      const saveAction = (r) => r.online ? (signedIn ? `<button class="btn primary" data-resume="${esc(r.file)}" title="Host a lobby of it: its players take their seats back, an AI plays the rest">Resume online</button>` : `<span class="faint">Sign in to resume it</span>`)
+      const saveAction = (r) => r.online ? (signedIn ? `<button class="btn primary" data-resume="${esc(r.file)}" title="Host a lobby of it: its players take their seats back">Resume online</button>` : `<span class="faint">Sign in to resume it</span>`)
         : can("continue") ? `<button class="btn primary" data-continue="${esc(r.file)}">Continue</button>` : "";
       const savesHtml = saves.length ? `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Saved games</span><span class="tag">${saves.length}</span></div>
           <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th>Profile</th><th>Saved</th><th>Size</th><th></th></tr></thead><tbody>
@@ -456,13 +467,30 @@
   };
 
   // ---- pieces ----
-  // The featured map's start positions as blips on the hologram (the map catalog's start markers, as spotMarkers)
-  function holoBlips(m) {
-    if (!m.spots || !m.size) return "";
-    const [w, h] = m.size;
-    const L = Math.max(w, h);
-    return m.spots.slice(0, 16).map((p, k) => p.x === undefined ? "" :
-      `<i class="blip" style="left:${((((L - w) / 2 + p.x) / L) * 100).toFixed(2)}%; top:${((((L - h) / 2 + p.z) / L) * 100).toFixed(2)}%; animation-delay:${(k * 0.27).toFixed(2)}s"></i>`).join("");
+  // The Fatboy as a hologram on the home page, in the featured map's place (the user, 2026-12-08: "take the blender
+  // shot of it, turn it holographic and have it replace the map design in the launcher. We can have it rotating like
+  // the map"): a community model of the UEF's experimental, rendered turning once in Blender and made into blue light on
+  // black (media/fatboy-holo.webm, 15 s a turn, 0.8 MB; the page lays it on as light), over a projector pad drawn here.
+  // One stage for the whole session, put back in its slot each time the page is drawn, so the turn never restarts (a
+  // video taken out of the page and put back in the same task plays on).
+  let unitHolo = null;
+  function holoUnit() {
+    if (!unitHolo) {
+      unitHolo = document.createElement("div");
+      unitHolo.className = "uh-stage";
+      unitHolo.setAttribute("aria-hidden", "true");
+      unitHolo.innerHTML = `<i class="uh-beam"></i><i class="uh-pad"></i><i class="uh-ring r12"></i><i class="uh-ring r21"></i><i class="uh-ticks"><b></b></i>
+        <video class="uh-video" src="media/fatboy-holo.webm" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback tabindex="-1"></video>`;
+    }
+    return unitHolo;
+  }
+  // (it turns only on the home page, in a window looked at, and not for players who asked for less motion)
+  function holoPlay() {
+    const v = unitHolo && unitHolo.querySelector("video");
+    if (!v) return;
+    const still = !document.contains(v) || document.body.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (still) v.pause();
+    else v.play().catch(() => { /* (not loaded yet: its first picture stays) */ });
   }
   // The game's recent logs (G1: the last after a crash): newest first, each with how it ended
   const LOG_STATUS = { closed: ["Closed normally", "accent"], crashed: ["Crashed", "warn"], running: ["Running", "accent"], ended: ["Ended without closing", "soon"] };
@@ -563,6 +591,36 @@
     document.querySelectorAll("table.slots tr[data-row]").forEach((r) => r.classList.toggle("sel", +r.dataset.row === sel));
     document.querySelectorAll(".spot-mark").forEach((b) => b.classList.toggle("sel", +b.dataset.spot === sel));
   }
+  // The faction buttons, a skirmish slot's and an online lobby's (launcher 0.16.3, 2026-12-08; a player's suggestion:
+  // "represent the factions using logos instead of letters", the user: "a holographic looking design ... kinda like that
+  // map on the main screen"): each faction's logo as a small hologram, lit in the faction's colour when picked. The
+  // logos are the player's own game's (S.logos, loadLogos); Random's is ours. The letters until the logos load.
+  const RANDOM_LOGO = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60">'
+    + '<polygon points="30,5 52,17.5 52,42.5 30,55 8,42.5 8,17.5" fill="none" stroke="#fff" stroke-width="4.5"/>'
+    + '<path d="M22.5 24a7.5 7.5 0 1 1 11 6.6c-2.4 1.3-3.5 2.6-3.5 5.4v1.5" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>'
+    + '<circle cx="30" cy="44.5" r="3.3" fill="#fff"/></svg>');
+  function facButtons(current, attrs) {
+    const any = Object.keys(S.logos).length > 0;
+    return D.factions.map((f) => {
+      const logo = any ? (f.key === "random" ? RANDOM_LOGO : S.logos[f.key]) : "";
+      const face = logo ? `<span class="fac-holo"><i class="fac-logo" style="--logo:url('${logo}')"></i></span>` : `<span class="fac-letter">${f.name[0]}</span>`;
+      return `<button class="fac ${current === f.id ? "on" : ""}" ${attrs(f)} title="${f.name}" style="--fc:${f.color}">${face}</button>`;
+    }).join("");
+  }
+  // (each logo kept once it has loaded; the page drawn again if it shows faction buttons)
+  async function loadLogos() {
+    const got = Api.factionLogos ? await Api.factionLogos().catch(() => ({})) : {};
+    let again = null;
+    for (const [key, url] of Object.entries(got || {})) {
+      const img = new Image();
+      img.onload = () => {
+        S.logos[key] = url;
+        clearTimeout(again);
+        again = setTimeout(() => { if (S.view === "play" || S.view === "multiplayer") render(); }, 60);
+      };
+      img.src = url;
+    }
+  }
   function slotRow(s, i) {
     const aiGroups = [...new Set(aiList(S.options.ReforgedMode).map((a) => a.group))];
     const who = `<select data-slot="${i}" data-field="who">
@@ -570,7 +628,7 @@
       ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(S.options.ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${s.kind === "ai" && s.ai === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
       <option value="open" ${s.kind === "open" ? "selected" : ""}>Open</option></select>`;
     const off = s.kind === "open" ? "style=\"opacity:.35; pointer-events:none\"" : "";
-    const facs = `<div class="factions" ${off}>${D.factions.map((f) => `<button class="fac ${s.faction === f.id ? "on" : ""}" data-slot="${i}" data-faction="${f.id}" title="${f.name}" style="${s.faction === f.id ? `background:${f.color}` : ""}">${f.name[0]}</button>`).join("")}</div>`;
+    const facs = `<div class="factions" ${off}>${facButtons(s.faction, (f) => `data-slot="${i}" data-faction="${f.id}"`)}</div>`;
     const team = `<select data-slot="${i}" data-field="team" ${off}>${["FFA", "1", "2", "3", "4"].map((t, k) => `<option value="${k}" ${s.team === k ? "selected" : ""}>${k ? "Team " + t : t}</option>`).join("")}</select>`;
     const sw = `<button class="swatch" data-slot="${i}" data-swatch="1" style="background:${D.colors[s.color - 1]}" ${off} title="Colour"></button>`;
     return `<tr data-row="${i}" class="${i === selected() ? "sel" : ""}"><td class="spot">${s.spot}</td><td>${who}</td><td>${facs}</td><td style="width:110px">${team}</td><td style="width:50px; position:relative">${sw}</td></tr>`;
@@ -609,12 +667,12 @@
     fitSlots();
     const n = S.slots.length;
     if (name === "duel") {
-      S.slots.forEach((s, i) => Object.assign(s, i === 0 ? { kind: "human", team: 0 } : i === 1 ? { kind: "ai", ai: "reforged", team: 0 } : { kind: "open" }));
+      S.slots.forEach((s, i) => Object.assign(s, i === 0 ? { kind: "human", team: 0 } : i === 1 ? { kind: "ai", ai: defaultAI(), team: 0 } : { kind: "open" }));
       S.options.UnitCap = "1000";
     } else if (name === "ffa") {
-      S.slots.forEach((s, i) => Object.assign(s, i === 0 ? { kind: "human", team: 0 } : { kind: "ai", ai: i % 2 ? "reforged" : "reforged_advanced", team: 0 }));
+      S.slots.forEach((s, i) => Object.assign(s, i === 0 ? { kind: "human", team: 0 } : { kind: "ai", ai: i % 2 ? defaultAI() : "adaptive", team: 0 }));
     } else if (name === "big") {
-      S.slots.forEach((s, i) => Object.assign(s, i === 0 ? { kind: "human" } : { kind: "ai", ai: "reforged" }, { team: i < Math.ceil(n / 2) ? 1 : 2 }));
+      S.slots.forEach((s, i) => Object.assign(s, i === 0 ? { kind: "human" } : { kind: "ai", ai: defaultAI() }, { team: i < Math.ceil(n / 2) ? 1 : 2 }));
       S.options.UnitCap = "8000";
       S.options.RemasterSimOrder = "parallel";
     }
@@ -685,7 +743,7 @@
     $("#dock").innerHTML = `<div class="dock-status ${d.banner ? "update-banner" : ""}"><i class="led ${d.led}"></i>
         <div class="dock-text"><div class="dock-title">${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}</div></div>
       <div class="dock-links">${(D.links || []).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
-      <div class="dock-meta">${o.launcher ? `LAUNCHER ${esc(o.launcher)}<br>` : ""}${gameBuild() ? `BUILD ${esc(gameBuild())}` : ""}</div>
+      <div class="dock-meta">${o.launcher ? `LAUNCHER ${esc(o.launcher)}<br>` : ""}${gameBuild() ? (testing() ? `<span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span>` : `BUILD ${esc(gameBuild())}`) : ""}</div>
       <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}" ${attrs}>${esc(b.label)}</button></div>`;
   }
   // The title bar's account button: signed in (an initial and the name) or Sign in; none without a server
@@ -737,6 +795,9 @@
     const a = document.activeElement;
     const typing = a && a.id && view.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) ? [a.id, a.selectionStart, a.selectionEnd] : null;
     view.innerHTML = (S.notice ? `<div class="notice-bar"><b>Server notice</b> ${esc(S.notice.line || S.notice.text || "")}</div>` : "") + views[S.view]();
+    const holoSlot = view.querySelector(".uh-slot");
+    if (holoSlot) holoSlot.replaceWith(holoUnit());
+    holoPlay();
     if (typing) { const n = document.getElementById(typing[0]); if (n) { n.focus(); try { n.setSelectionRange(typing[1], typing[2]); } catch { /* not a text field */ } } }
     view.scrollTop = same ? top : 0;
     if (same) restoreScrolls(view, inner);
@@ -1029,7 +1090,7 @@
   // The window at rest while nobody looks at it (minimised, or another window in front, as the game is): its
   // animations stopped. Open and idle they took one or two of the processor's 16 threads and 14% of the card on this
   // PC's 540 Hz screen, which a 50,000-unit battle then lacked (step 4, 2026-11-30).
-  const calm = () => document.body.classList.toggle("calm", document.hidden || !document.hasFocus());
+  const calm = () => { document.body.classList.toggle("calm", document.hidden || !document.hasFocus()); holoPlay(); };
   window.addEventListener("blur", calm);
   window.addEventListener("focus", calm);
   document.addEventListener("visibilitychange", calm);
@@ -1099,7 +1160,7 @@
     return `<div><div class="lbl">Resume a saved online game</div>
       <table class="slots"><tbody>${list.map((r) => `<tr><td><b>${esc(r.name)}</b><br><span class="faint" style="font-size:12px">${esc(seatNames(r.online))} · on ${esc((mapOf(r.online.map) || {}).name || r.online.map || "")} · ${esc(r.date || "")}</span></td>
         <td style="text-align:right"><button class="btn primary" data-resume="${esc(r.file)}">Resume online</button></td></tr>`).join("")}</tbody></table>
-      <div class="faint" style="font-size:12.5px; margin-top:6px">Its players take their seats back in the lobby. An AI plays any seat nobody takes.</div></div>`;
+      <div class="faint" style="font-size:12.5px; margin-top:6px">Its players take their seats back in the lobby.</div></div>`;
   }
   const lobbyHost = () => inLobby() && S.online.lobby.host_id === S.online.me;
   const lobbyMember = (id) => ((S.online.lobby || {}).members || []).find((m) => m.id === id);
@@ -1134,7 +1195,7 @@
     return `${pageHead(l.locked ? "Locked lobby" : "Open lobby", l.name || "Online game", `Host <b>${esc(hostName)}</b> · ${l.locked ? "only players with the code can join" : "in the lobby list, and the code works too"}${l.version ? ` · game ${esc(l.version)}` : ""}`, right)}
       ${resume ? `<div class="panel" style="margin-bottom:16px"><div class="panel-body" style="padding-top:14px"><b>Resuming a saved game: ${esc(resume.name || "")}</b>
         <span class="muted">${resume.saved ? ` · saved ${esc(new Date(resume.saved * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}` : ""}${resume.saved_by ? ` by ${esc(resume.saved_by)}` : ""}.
-        Each player takes their seat back; anyone may take an empty one; an AI plays any seat nobody takes. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div></div>` : ""}
+        Each player takes their seat back; anyone may take an empty one. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div></div>` : ""}
       ${o.notice ?`<div class="panel crash-note"><div class="panel-body" style="padding-top:14px"><b>The last start was called off.</b> <span class="muted">${esc(o.notice)}</span></div></div>` : ""}
       ${starting ? `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
         <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}
@@ -1186,22 +1247,22 @@
     const army = x.kind === "player" || x.kind === "ai";
     const sitter = (lobbyMember(x.user) || {}).name;
     const who = resume && x.kind === "player"
-      ? (x.seat_name || "Player") + (x.user ? (x.user !== x.seat_of ? ` · played by ${sitter || "?"}` : "") + (own ? " (you)" : "") : " · empty: the AI plays it")
-      : x.kind === "player" ? (sitter || "Player") + (own ? " (you)" : "") : x.kind === "ai" ? aiName(x.ai) : x.kind === "closed" ? "Closed" : "Open";
+      ? (x.seat_name || "Player") + (x.user ? (x.user !== x.seat_of ? ` · played by ${sitter || "?"}` : "") + (own ? " (you)" : "") : " · empty")
+      : x.kind === "player" ? (sitter || "Player") + (own ? " (you)" : "") : x.kind === "ai" ? aiName(nowAI(x.ai)) : x.kind === "closed" ? "Closed" : "Open";
     const aiGroups = [...new Set(aiList((S.online.lobby.setup.options || {}).ReforgedMode).map((a) => a.group))];
     const free = resume ? x.kind === "player" && !x.user : x.kind === "open";
     const sit = free && !starting ? ` <button class="btn ghost tiny" data-ltake="${x.spot}">Sit here</button>` : "";
     if (resume) host = false;  // (nothing of a resumed game's armies is the host's to change)
     const player = host && !starting ? `<select data-lslot="${i}" data-lfield="who">
         ${x.kind === "player" ? `<option value="keep" selected>${esc(who)}</option>` : ""}
-        ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList((S.online.lobby.setup.options || {}).ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${x.kind === "ai" && x.ai === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
+        ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList((S.online.lobby.setup.options || {}).ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${x.kind === "ai" && nowAI(x.ai) === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
         <option value="open" ${x.kind === "open" ? "selected" : ""}>${x.kind === "player" ? "Open (they watch)" : "Open"}</option>
         <option value="closed" ${x.kind === "closed" ? "selected" : ""}>Closed</option></select>${sit}`
       : `<span class="${army ? "" : "faint"}">${esc(who)}</span>${sit}`;
     const canFaction = !starting && !resume && (own || (host && x.kind === "ai"));
     const canTeam = !starting && !resume && (own || (host && army));
     const off = army ? "" : "style=\"opacity:.35; pointer-events:none\"";
-    const facs = `<div class="factions" ${off}>${D.factions.map((f) => `<button class="fac ${x.faction === f.id ? "on" : ""}" ${canFaction ? `data-lslot="${i}" data-lfaction="${f.id}"` : "disabled"} title="${f.name}" style="${x.faction === f.id ? `background:${f.color}` : ""}">${f.name[0]}</button>`).join("")}</div>`;
+    const facs = `<div class="factions" ${off}>${facButtons(x.faction, (f) => (canFaction ? `data-lslot="${i}" data-lfaction="${f.id}"` : "disabled"))}</div>`;
     const team = `<select data-lslot="${i}" data-lfield="team" ${off} ${canTeam ? "" : "disabled"}>${["FFA", "1", "2", "3", "4"].map((t, k) => `<option value="${k}" ${x.team === k ? "selected" : ""}>${k ? "Team " + t : t}</option>`).join("")}</select>`;
     const sw = army ? `<button class="swatch" ${canFaction ? `data-lslot="${i}" data-lswatch="1"` : "disabled"} style="background:${D.colors[(x.color || 1) - 1]}" title="Colour"></button>` : "";
     const state = x.kind === "player" && !x.user ? `<span class="tag soon">AI</span>`
@@ -1219,7 +1280,7 @@
       const left = (((L - w) / 2 + p.x) / L) * 100, top = (((L - h) / 2 + p.z) / L) * 100;
       const army = x.kind === "player" || x.kind === "ai";
       const you = x.kind === "player" && x.user === S.online.me;
-      const who = x.kind === "player" ? ((lobbyMember(x.user) || {}).name || "Player") : x.kind === "ai" ? aiName(x.ai) : x.kind === "closed" ? "Closed" : "Open";
+      const who = x.kind === "player" ? ((lobbyMember(x.user) || {}).name || "Player") : x.kind === "ai" ? aiName(nowAI(x.ai)) : x.kind === "closed" ? "Closed" : "Open";
       const team = army && x.team > 0 ? String(x.team) : "";
       const style = `left:${left.toFixed(2)}%; top:${top.toFixed(2)}%;${army ? ` background:${D.colors[(x.color || 1) - 1]}` : ""}`;
       const cls = ["spot-mark", army ? "" : "open", you ? "you sel" : ""].join(" ");
@@ -2723,14 +2784,17 @@
     [S.install, S.engines, S.maps, S.mods, S.replays, S.logs, S.content] = await Promise.all([Api.install(), Api.engines(), Api.maps(), Api.mods(), Api.replays(),
       Api.logs ? Api.logs() : [], Api.content ? Api.content() : []]);
     if (Api.onlineInfo) S.online = await Api.onlineInfo();
+    // (Launcher-Test.bat, for the developer, 2026-12-08: battles and the campaign start the test game build, with its own
+    // settings, replays and saves (releases/test-profile), when the test engine's manifest is here; players have none)
+    const testEngine = S.engines.find((e) => e.id === ENGINE + "-test" && installed(e));
+    if (S.install && S.install.testBuild && testEngine) S.engine = testEngine.id;
     S.maps.sort((a, b) => a.name.localeCompare(b.name));
     if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
-    const big = S.maps.filter((m) => m.preview && m.km >= 20);
-    S.featured = big[Math.floor(Math.random() * big.length)] || S.maps[0] || null;
     fitSlots();
     const fromHash = location.hash.slice(1);
     if (views[fromHash]) S.view = fromHash;  // (#play etc.: a view straight away)
     go(S.view);
+    loadLogos();
     // (an update on our server: asked at the start, then every half hour)
     checkUpdate();
     setInterval(checkUpdate, 30 * 60 * 1000);
