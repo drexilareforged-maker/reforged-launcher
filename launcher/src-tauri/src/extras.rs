@@ -1,6 +1,6 @@
-// Launcher 0.12.0 (2026-12-01, the user: "Rehost a game from a replay. Ratings. Player profiles and match history.
-// Replay search and live replays. A map vault, with community maps only and only where the authors allow it. A mod
-// manager. Discord status. A connection test before hosting."): the commands the page uses for them, over our
+// Launcher 0.12.0 (requested: rehosting a game from its replay, ratings, player profiles and match history,
+// replay search and live replays, a map vault of community maps whose authors allow it, a mod manager, a
+// Discord status and a connection test before hosting): the commands the page uses for them, over our
 // server's API (server/src/more.rs) and the player's own folders.
 //   players, a player's page, the match history      online_players, online_player, online_games, online_me
 //   the vault searched; live games, one followed     online_replay_search, online_live, online_live_watch/_stop/_state

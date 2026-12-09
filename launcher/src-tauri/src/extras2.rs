@@ -1,4 +1,4 @@
-// Launcher 0.13.0 (2026-12-01 night, the user: "do ... the launcher and online stuff we haven't done yet"):
+// Launcher 0.13.0 (requested: the launcher and online features of the list not built yet):
 //   a password changed, or set anew with an admin's reset code      online_password, online_password_reset
 //   a crashed game's log sent to the developers (the player's own    crash_preview, crash_send
 //   names taken out, and shown before it goes)

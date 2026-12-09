@@ -1,6 +1,6 @@
 // Supreme Commander Reforged launcher: views and state. Plain script, no build step (it runs in Tauri's webview and
-// in a browser). Written 2026-11-27; the game-launcher look of 2026-11-30 (the user: "look like an actual games
-// launcher"): a title bar of its own, the pages, and a dock with the one big button (Play, Launch, or Continue for an
+// in a browser). Written 2026-11-27; the game-launcher look of 2026-11-30 (requested: the look of a real game's
+// launcher): a title bar of its own, the pages, and a dock with the one big button (Play, Launch, or Continue for an
 // update or a download).
 (() => {
   const D = window.LAUNCHER_DATA;
@@ -10,8 +10,8 @@
     get: (k, d) => { try { const v = localStorage.getItem("sc64." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set: (k, v) => { try { localStorage.setItem("sc64." + k, JSON.stringify(v)); } catch { /* private mode */ } },
   };
-  // ---- the project's pages (2026-12-06, the user: "Add all of these in as buttons in the launcher and also put them in
-  // the about page asking for tips ... a little drop down in the launcher for a reminder to support"): D.links, opened
+  // ---- the project's pages (requested: these pages as buttons in the launcher and on the About page with
+  // a request for tips, and a small reminder in the launcher to support the project): D.links, opened
   // by the Rust side from launcher/online.json's own list (open_link), so a page can only name one of them ----
   const LINK_ICONS = {
     kofi: `<svg viewBox="0 0 24 24"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 4.5v2M12 4.5v2"/></svg>`,
@@ -22,10 +22,11 @@
   async function openLink(key) {
     if (!Api.openLink) return;
     const r = await Api.openLink(key).catch((e) => ({ ok: false, error: String(e) }));
-    if (r && r.ok === false) toast(r.error || "That page could not be opened.", 4000);
+    if (r && r.ok === false) toast(plainError(r.error, "That page could not be opened."), 4000);
   }
-  // The support reminder: a small drop-down under the title bar, 20 s after the launcher opens, at most once every three
-  // days. Its arrow hides it until next time; "Don't show again" for good (both kept in this PC's launcher storage).
+  // The support reminder: 20 s after the launcher opens, at most once every three days. Since 0.17.0-test.3 a row of
+  // its own under the title bar that pushes the page down, so it covers nothing. Its X hides it until next time;
+  // "Don't show again" for good (both kept in this PC's launcher storage).
   const REMIND_EVERY = 3 * 24 * 3600 * 1000;
   function supportReminder() {
     if (store.get("supportNever", false) || Date.now() - store.get("supportShownAt", 0) < REMIND_EVERY) return;
@@ -36,13 +37,12 @@
     el.className = "support-drop";
     el.setAttribute("role", "status");
     el.innerHTML = `<div class="support-drop-body"><span class="support-drop-icon">${LINK_ICONS.patreon}</span>
-        <div class="support-drop-text"><b>Enjoying Reforged?</b><span>It's free. A tip keeps the online server running.</span></div>
+        <span class="support-drop-text">Reforged is free. Tips pay for the online server.</span>
         <button type="button" class="btn mag tiny" data-link="kofi" data-support="hide">Tip on Ko-fi</button>
         <button type="button" class="btn tiny" data-link="patreon" data-support="hide">Patreon</button>
         <button type="button" class="support-drop-never" data-support="never">Don't show again</button>
-        <button type="button" class="support-drop-close" data-support="hide" title="Hide" aria-label="Hide"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button></div>`;
+        <button type="button" class="support-drop-close" data-support="hide" title="Hide" aria-label="Hide"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></button></div>`;
     document.querySelector(".app").appendChild(el);
-    void el.offsetWidth;  // (laid out hidden first, so the drop-down slides in)
     el.classList.add("show");
   }
   function supportHide(never) {
@@ -50,16 +50,15 @@
       store.set("supportNever", true);
       toast("It won't show again. The links stay at the bottom of every page and on the About page.", 4500);
     }
+    // (0.17.0-test.3: a row of the window's own, so it goes at once and the page moves back up)
     const el = document.getElementById("supportDrop");
-    if (!el) return;
-    el.classList.remove("show");
-    setTimeout(() => el.remove(), 400);
+    if (el) el.remove();
   }
   // (new armies' colours, the original game's ten first, LAUNCHER_DATA.colors: blue, red, green, gold, violet, sea green,
   // ...; then the free ones, ours among them)
   const DEFAULT_COLORS = [3, 1, 2, 4, 10, 9, 5, 8, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
   const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Maps", settings: "Settings", about: "About", patch: "Patch notes", credits: "Credits" };
-  // The one engine games start on (the user, 2026-11-30: "lock the option to change the engine"): our own build.
+  // The one engine games start on (requested: the engine fixed, with no choice offered): our own build.
   // There is no picker; other manifests (a developer's PC has some) are never offered.
   const ENGINE = "fa-remaster-fork";
 
@@ -72,7 +71,7 @@
     map: store.get("map", "SCMP_009"),
     options: Object.assign(Object.fromEntries(D.options.map((o) => [o.key, o.def])), store.get("options", {})),
     slots: store.get("slots", null),
-    // (spectating: no slot is the player's, who watches every army as an observer; the user, 2026-11-29)
+    // (spectating: no slot is the player's, who watches every army as an observer; by request)
     spectate: store.get("spectate", false),
     // (online play, step 6: the server's view of this copy; its open lobbies; the vault; an update there is)
     online: null, onlineLobbies: null, vault: null, update: null, updating: "", contentBusy: "",
@@ -90,6 +89,11 @@
     mutedNames: store.get("mutedNames", []), hideModded: store.get("hideModded", false), discord: null, notice: null,
     // (launcher 0.13.0)
     friends: null, friendDraft: "", queue: null, presets: store.get("presets", []), presetDraft: "", crash: null, forgot: false, chatSeen: 0,
+    // (launcher 0.17: the Multiplayer page's tab, search, filters, sort and grid or list, kept on this PC; the game picked
+    // and what the server says of it (mpViews, server 0.7.1); the host's form open; the list browsed from a lobby; the
+    // lobby list's last error, when the server can't be reached; the 1v1 queue's size)
+    mp: Object.assign({ tab: "custom", q: "", sort: "players", layout: "grid", hideFull: false, hideOther: false, hidePlaying: false, friendsOnly: false }, store.get("mp", {})),
+    mpSel: null, mpViews: {}, mpViewOld: false, mpHost: false, mpBrowse: false, lobbiesError: "", queueInfo: null,
   };
 
   // (a catalog's own path under launcher/cache; the desktop app gives a whole address, its sc64cache scheme)
@@ -105,7 +109,7 @@
     console.error("launcher:", e.reason);
     if (why === lastWrong.why && Date.now() - lastWrong.at < 30000) return;
     lastWrong = { why, at: Date.now() };
-    toast("Something went wrong: " + why, 6000);
+    toast("Something went wrong. Try again, and if it keeps happening, send the launcher's log with a bug report.", 6000);
   });
   // (the engine, and how it starts a battle: straight in, or only its own menus when its manifest has no skirmish launch)
   const engineOf = () => S.engines.find((e) => e.id === S.engine) || {};
@@ -139,11 +143,67 @@
   const mb = (bytes) => (bytes ? `${Math.round(bytes / 1048576)} MB` : "a download");
   const mbOf = (bytes) => (bytes >= 1048576 ? `${Math.round(bytes / 1048576)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
   const fileSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
-  const pageHead = (kicker, title, text, right = "") => `<div class="page-head"><div><div class="kicker">${esc(kicker)}</div><h1>${esc(title)}</h1>${text ? `<p>${text}</p>` : ""}</div>${right}</div>`;
+  // A page's head (0.17.0-test.2: the Multiplayer page's on every page): its name, or its tabs, on the left, marked as
+  // the Multiplayer page's tab is, a count or a mark beside it (`after`), its actions on the right, a line under it; one
+  // short line under that only where the page needs one (`note`, HTML). The side bar and the title bar say where it is,
+  // so there is no eyebrow over it.
+  const pageHead = (title, note = "", right = "", after = "") => `<div class="ph"><div class="ph-title"><h1>${esc(title)}</h1>${after}</div>${right ? `<div class="ph-right">${right}</div>` : ""}</div>${note ? `<p class="ph-note">${note}</p>` : ""}`;
+  const phCount = (n) => (n == null ? "" : `<span class="mp-count">${n}</span>`);
+  const noMapHtml = () => listState("empty", "No map matches", "Try another name, or All.", `<button type="button" class="btn tiny" data-mapclear="1">Clear the search</button>`);
+  // A list's state when it has nothing to show (0.17.0-test.2: every list): looking, nothing yet and what to do next, or
+  // the server out of reach (`kind`: loading, empty, unreachable; data-liststate, for the app test)
+  const listState = (kind, title, text = "", action = "") => kind === "loading"
+    ? `<div class="list-state" data-liststate="loading" role="status"><span class="mp-spin" aria-hidden="true"></span>${esc(title)}</div>`
+    : `<div class="list-state ${kind === "unreachable" ? "warn" : ""}" data-liststate="${kind}"${kind === "unreachable" ? ` role="alert"` : ""}><b>${esc(title)}</b>${text ? `<span>${text}</span>` : ""}${action}</div>`;
+  const UNREACHABLE = "The game server can't be reached";
+  // (an answer's error as a player reads it: a server out of reach said so, the server's own words kept, a program's not)
+  const isNetError = (why) => /can't be reached|cannot be reached|error sending request|connection refused|connection reset|timed out|timeout|dns|tcp connect|os error|failed to fetch|network|unreachable|no answer|could not connect/i.test(String(why || ""));
+  const plainError = (why, fallback = "That didn't work.") => {
+    const s = String(why || "");
+    if (!s) return fallback;
+    if (isNetError(s)) return UNREACHABLE + ". Try again in a moment.";
+    if (/^[\w:]+Error\b|panicked|invalid type|expected .* at line|\bat line \d+ column\b|unknown variant|missing field|\bHTTP\b|status code|answered \d{3}|^\d{3}\b|[{}[\]]/i.test(s)) return fallback;
+    return s;
+  };
+  // (a list that could not be had: the server out of reach, or its own words; Try again calls for it once more)
+  const failState = (why, what, retry) => listState("unreachable", isNetError(why) || !why ? UNREACHABLE : "That list could not be loaded",
+    isNetError(why) || !why ? `${what} show here once it answers.` : esc(plainError(why, "Try again in a moment.")),
+    retry ? `<button type="button" class="btn tiny" data-retry="${retry}">Try again</button>` : "");
 
   // ---- slots ----
   function defaultSlot(spot) {
     return { spot, kind: spot === 1 ? "human" : spot === 2 ? "ai" : "open", ai: defaultAI(), faction: spot === 1 ? 1 : 3, team: 0, color: DEFAULT_COLORS[(spot - 1) % DEFAULT_COLORS.length] };
+  }
+  // ---- one colour, one army (launcher 0.17; requested: no two armies may share a colour, a taken
+  // one is locked out) ----
+  // An army is a start with a player or an AI in it (the Skirmish page's "human" and "ai", a lobby's "player" and "ai"); an
+  // open or closed start has none. The server (0.7.1, src/setup.rs unique_colors) keeps the same rule for online lobbies.
+  const isArmy = (s) => !!s && (s.kind === "human" || s.kind === "ai" || s.kind === "player");
+  // (the first colour in the game's own order no other army holds: a newcomer's, so the armies already there keep theirs)
+  function freeColor(slots, except) {
+    const used = slots.filter((o) => o !== except && isArmy(o)).map((o) => o.color);
+    return DEFAULT_COLORS.find((c) => !used.includes(c)) || 1;
+  }
+  // Repairs a setup that arrives with two armies of one colour (a setup saved before 0.17, a preset, a replay's, a map
+  // with more starts): the armies in start order, the first of a colour keeps it, a later one takes the first colour that
+  // no army holds yet, nor holds later. Returns the starts it changed.
+  function uniqueColors(slots) {
+    const used = [], changed = [];
+    slots.forEach((s, i) => {
+      if (!isArmy(s)) return;
+      if (s.color >= 1 && s.color <= D.colors.length && !used.includes(s.color)) { used.push(s.color); return; }
+      const later = slots.slice(i + 1).filter(isArmy).map((o) => o.color);
+      s.color = DEFAULT_COLORS.find((c) => !used.includes(c) && !later.includes(c)) || DEFAULT_COLORS.find((c) => !used.includes(c)) || 1;
+      used.push(s.color);
+      changed.push(s.spot || i + 1);
+    });
+    return changed;
+  }
+  // (who holds each colour now: the colour picker shows them taken)
+  function colorOwners(slots, except, nameOf) {
+    const owners = {};
+    slots.forEach((s, k) => { if (k !== except && isArmy(s) && s.color) owners[s.color] = nameOf(s, k); });
+    return owners;
   }
   function fitSlots() {
     const m = mapOf(S.map);
@@ -152,16 +212,21 @@
     S.slots = Array.from({ length: n }, (_, i) => Object.assign(defaultSlot(i + 1), old[i] || {}, { spot: i + 1 }));
     // (an AI this launcher no longer offers, as the Reforged AI kept in a player's saved setup: the default AI instead)
     S.slots.forEach((s) => { if (!aiList(S.options.ReforgedMode).some((x) => x.key === s.ai)) s.ai = nowAI(s.ai) !== s.ai ? nowAI(s.ai) : vanillaAI[s.ai] && isVanilla(S.options.ReforgedMode) ? vanillaAI[s.ai] : defaultAI(S.options.ReforgedMode); });
-    // (a colour past the list, as a setup saved by a launcher with more colours may hold: the first free one)
-    S.slots.forEach((s) => {
-      if (!(s.color >= 1 && s.color <= D.colors.length)) {
-        s.color = DEFAULT_COLORS.find((c) => !S.slots.some((o) => o !== s && o.color === c)) || 1;
-      }
-    });
+    // (a colour past the list, or another army's: before 0.17 only the first was mended, so a saved setup, a preset or a
+    // map with more starts could give two armies one colour)
+    uniqueColors(S.slots);
     // Spectating: no slot is the player's (each one they had goes to an AI). Playing: one is, the first if none is
     // (a smaller map may have cut theirs).
     if (S.spectate) S.slots.forEach((s) => { if (s.kind === "human") Object.assign(s, { kind: "ai", ai: s.ai || defaultAI() }); });
-    else if (!S.slots.some((s) => s.kind === "human")) S.slots[0].kind = "human";
+    else if (!S.slots.some((s) => s.kind === "human")) {
+      const was = isArmy(S.slots[0]);
+      S.slots[0].kind = "human";
+      if (!was && S.slots.some((o) => o !== S.slots[0] && isArmy(o) && o.color === S.slots[0].color)) S.slots[0].color = freeColor(S.slots, S.slots[0]);
+    }
+  }
+  // (a start that has just become an army, from open: a colour no other army holds, the others keeping theirs)
+  function joinColor(s) {
+    if (S.slots.some((o) => o !== s && isArmy(o) && o.color === s.color)) s.color = freeColor(S.slots, s);
   }
   // Spectate on: the player's slot goes to the AI (its army stays in the game). Off: they take the first slot that
   // is not open, else the first.
@@ -187,44 +252,58 @@
       const crashed = last && last.status === "crashed" ? `<div class="panel crash-note"><div class="panel-body row" style="justify-content:space-between; gap:12px; padding-top:14px">
           <span><b>Your last game crashed.</b> <span class="muted">Started ${esc(last.started)}</span></span>
           <span class="row" style="gap:8px"><button class="btn" data-log="${esc(last.file)}">View its log</button>${Api.crashSend && S.online && S.online.user ? `<button class="btn primary" data-crash="${esc(last.file)}">Send it to the developers</button>` : ""}</span></div></div>` : "";
+      // (launcher 0.17; requested: no promotional claims, such as the 50,000 units at normal speed, anywhere
+      // in the launcher; it reads as the launcher of a real game, all of its text included: the game's name, the
+      // ways to play, the state of this copy and the server, the news; no claims)
       const o = S.online;
-      const onlineCard = !o || !o.configured ? "" : `<div class="panel"><div class="panel-head"><span class="panel-title">Online</span>
-          <span class="tag ${o.user ? "accent" : ""}">${o.user ? "Signed in" : "Signed out"}</span></div>
-        <div class="panel-body"><p class="muted" style="margin:0 0 14px; font-size:13.5px; line-height:1.5">${o.user
-          ? `Welcome back, <b style="color:var(--text)">${esc(o.user)}</b>. Host a lobby, or join one from the list or with a friend's code.`
-          : "Sign in, or make an account. Then host lobbies, join friends' games, and watch every online game in the replay vault."}</p>
-          <button class="btn ${o.user ? "primary" : "mag"}" data-go="multiplayer">${o.user ? "Find a game" : "Sign in"}</button></div></div>`;
+      const e = engineOf();
+      const u = S.update && S.update.configured && !S.update.dev ? S.update : null;
+      const st = S.status && S.status.ok ? S.status : null;
+      const gameState = !installed(e) ? ["Not installed", "See the bar below", "soon"] : u && u.game ? ["Update ready", `${esc(u.game.version)} to download`, "gold"]
+        : [esc(gameBuild() || "Installed"), testing() ? "Test build" : "Up to date", testing() ? "gold" : "accent"];
+      const serverState = !o || !o.configured ? ["Offline only", "This copy has no server", ""]
+        : !o.user ? ["Signed out", "Sign in on Multiplayer", ""]
+        : S.lobbiesError ? ["Unreachable", "Skirmish and LAN still work", "warn"]
+        : [st ? `${st.online} online` : "Connected", st ? `${st.lobbies} open game${st.lobbies === 1 ? "" : "s"} · ${st.games_running} battle${st.games_running === 1 ? "" : "s"} under way` : `Signed in as ${esc(o.user)}`, "accent"];
+      const lastState = !last ? ["None yet", "Your last game shows here", ""] : [esc(last.started || last.date || ""), (LOG_STATUS[last.status] || [last.status])[0], last.status === "crashed" ? "warn" : ""];
+      const tile = (k, [v, s, tone]) => `<div class="panel home-tile"><div class="k">${k}</div><div class="v ${tone}">${v}</div><div class="s">${s}</div></div>`;
+      const friendsOn = (S.friends || []).filter((f) => f.online);
+      const onlineCard = !o || !o.configured ? "" : `<div class="panel"><div class="panel-head"><span class="panel-title">Friends</span>
+          ${o.user && S.friends ? `<span class="faint" style="font-size:12px">${friendsOn.length} online</span>` : `<span class="tag">Signed out</span>`}</div>
+        <div class="panel-body">${!o.user ? `<p class="muted" style="margin:0 0 14px; font-size:13.5px">Sign in to play online and see your friends.</p><button class="btn mag" data-go="multiplayer">Sign in</button>`
+          : !S.friends ? (S.friendsError ? listState("unreachable", UNREACHABLE, "Your friends show here once it answers.") : listState("loading", "Looking for your friends…"))
+          : !friendsOn.length ? `<p class="faint" style="margin:0 0 12px; font-size:13px">${S.friends.length ? "None of your friends is online." : "No friends yet. Add one on the Players page."}</p><button class="btn" data-go="multiplayer">Find a game</button>`
+          : friendsOn.slice(0, 6).map((f) => `<div class="mod-row"><div>${pdot(true)} ${nameLink(f.name)}<div class="faint" style="font-size:12px">${f.lobby ? (f.lobby.in_game ? "In a battle" : `In ${esc(f.lobby.name || "a lobby")}`) : "Online"}</div></div>
+              ${f.lobby && !f.lobby.in_game && !f.lobby.locked && !f.lobby.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${f.lobby.id}">Join</button>` : ""}</div>`).join("")}</div></div>`;
+      const news = (D.updates || []).slice(0, 3).map((n) => `<div class="news-item"><div class="news-date">${esc(n.date)}</div><div><h3>${esc(n.title)}</h3><ul class="news-list">${n.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`).join("");
       return `${crashed}${crashHtml()}
-      <section class="hero">
+      <section class="hero home-hero">
         <div class="hero-copy">
-          <div class="kicker">${esc(D.appTagline)}</div>
-          <h1><span class="glitch" data-text="Command 50,000">Command <em>50,000</em></span><br>units</h1>
-          <div class="h1-sub">In real time</div>
-          <p>Supreme Commander: Forged Alliance on a modern multi-core engine. Your own copy of the game, at a scale it could never run before.</p>
+          <div class="kicker">Supreme Commander: Forged Alliance</div>
+          <h1><span class="glitch" data-text="Reforged">Reforged</span></h1>
+          <div class="hero-small" id="homeSmall">Unofficial fan extension · Not affiliated with or endorsed by the owners of Supreme Commander</div>
+          <p>Plays your own copy of Forged Alliance. Skirmish, campaign, online and LAN games, replays and saved games.</p>
           <div class="hero-actions">
-            <button class="btn primary big" data-go="play">Play skirmish</button>
-            <button class="btn big" data-go="multiplayer">Play online</button>
+            <button class="btn primary big" data-go="play">Skirmish</button>
+            <button class="btn big" data-go="multiplayer">Multiplayer</button>
+            ${canDo("campaign") && buildNo() >= 43 ? `<button class="btn ghost big" data-campaign="continue" title="The operation after the last one you finished">Campaign</button>` : ""}
           </div>
         </div>
         <div class="holo"><div class="uh-slot"></div>
-          <div class="holo-label"><span class="faint">UEF experimental</span><b>Fatboy</b>Mobile factory and battle platform</div>
+          <div class="holo-label"><span class="faint">UEF experimental</span><b>Fatboy</b>Model by mochegonni</div>
         </div>
       </section>
-      <div class="stats">
-        <div class="panel stat"><div class="k">Units in one battle</div><div class="v c">50,000</div><div class="s">At normal game speed, on our test PC</div></div>
-        <div class="panel stat"><div class="k">Simulation</div><div class="v m">Multi-core</div><div class="s">Every core, the same game every time</div></div>
-        <div class="panel stat"><div class="k">Online</div><div class="v">Lobbies</div><div class="s">Open, or locked with a code · a replay vault</div></div>
-        <div class="panel stat"><div class="k">Maps ready</div><div class="v c">${S.maps.length}</div><div class="s">From your own game and maps folder</div></div>
+      <div class="home-tiles">
+        ${tile("Game", gameState)}${tile("Online", serverState)}${tile("Maps", [String(S.maps.length), "In your game and maps folder", ""])}${tile("Last game", lastState)}
       </div>
       <div class="home-grid">
-        <div class="panel"><div class="panel-head"><span class="panel-title">Patch notes</span>${gameBuild() ? `<span class="tag mag">Build ${esc(gameBuild())}</span>` : ""}</div>
-          <div class="panel-body"><p class="muted" style="margin:0 0 6px; font-size:13.5px">What is different from the original Supreme Commander: Forged Alliance.</p>
-            ${D.changes.map((c) => `<div class="news-item"><div class="news-date">${esc(c.area)}</div><div><p>${c.items.slice(0, 3).map((x) => esc(x[0])).join(" · ")}${c.items.length > 3 ? " · and more" : ""}</p></div></div>`).join("")}
-            <div class="row" style="margin-top:12px; gap:10px"><button class="btn" data-go="patch">All patch notes</button><button class="btn ghost" data-go="credits">Credits</button></div></div></div>
+        <div class="panel"><div class="panel-head"><span class="panel-title">News</span>${gameBuild() ? `<span class="tag mag">${testing() ? "Test build" : "Build"} ${esc(gameBuild())}</span>` : ""}</div>
+          <div class="panel-body">${news || `<p class="faint">No news.</p>`}
+            <div class="row" style="margin-top:12px; gap:10px"><button class="btn" data-go="patch">Patch notes</button><button class="btn ghost" data-go="credits">Credits</button></div></div></div>
         <div class="side-stack">
           ${onlineCard}
           <div class="panel"><div class="panel-head"><span class="panel-title">Quick battle</span></div>
-            <div class="panel-body"><p class="muted" style="margin:0 0 14px; font-size:13.5px; line-height:1.5">Jump straight in: a 1v1 against the AI, a free-for-all, or a huge team battle with every start filled.</p>
+            <div class="panel-body"><p class="muted" style="margin:0 0 14px; font-size:13.5px; line-height:1.5">A skirmish set up for you on the map you last picked. Change anything on the Skirmish page before you launch.</p>
               <div class="presets"><button class="btn" data-preset="duel" data-go="play">1v1 vs AI</button><button class="btn" data-preset="ffa" data-go="play">Free for all</button><button class="btn" data-preset="big" data-go="play">Big battle</button></div></div></div>
         </div>
       </div>`;
@@ -235,7 +314,8 @@
       const m = mapOf(S.map);
       const maps = filteredMaps();
       const groups = [...new Set(D.options.map((o) => o.group))];
-      return `
+      return `${pageHead("Skirmish", "", `<span class="faint ph-meta">${S.fullscreen ? "Full screen" : "Window " + esc(S.size)} · <button type="button" class="link" data-go="settings">Change in Settings</button></span>
+        <button class="btn" id="openMods" title="The mods in this battle">Mods${modsOn().length ? ` · ${modsOn().length} on` : ""}</button>`)}
       ${campaignPanel()}
       <div class="play">
         <div class="panel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></div>
@@ -244,7 +324,7 @@
               <input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
               <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
             </div>
-            <div class="map-grid">${maps.map((x) => mapCard(x)).join("") || `<div class="faint">No map matches.</div>`}</div>
+            <div class="map-grid">${maps.map((x) => mapCard(x)).join("") || noMapHtml()}</div>
           </div></div>
         <div style="display:grid; gap:16px">
           <div class="panel"><div class="setup-top">
@@ -263,8 +343,7 @@
             <div class="panel-body"><table class="slots"><thead><tr><th>Start</th><th>Player</th><th>Faction</th><th>Team</th><th>Colour</th></tr></thead>
               <tbody>${S.slots.map(slotRow).join("")}</tbody></table>
               ${S.spectate ? `<div class="spectate-note"><b>You're spectating.</b> You'll see the whole map. In the game, click a player's name in the score list (top right) to see only what they see; click <i>Observer</i> to see everything again. To play, pick yourself in a slot, or press Spectating ✓.</div>` : ""}</div></div>
-          <div class="panel"><div class="panel-head"><span class="panel-title">Game options</span><span class="row" style="gap:10px"><span class="faint" style="font-size:12px">${S.fullscreen ? "Full screen" : "Window " + esc(S.size)} · change in Settings</span>
-            <button class="btn ghost" id="openMods" title="The mods in this battle">Mods${modsOn().length ? ` · ${modsOn().length} on` : ""}</button></span></div>
+          <div class="panel"><div class="panel-head"><span class="panel-title">Game options</span></div>
             <div class="panel-body"><div class="opts">${groups.map((g) => `<div class="opt-group">${esc(g)}</div>` + optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online).map(optField).join("")).join("")}</div>
               ${restrictHtml(S.options.RestrictedCategories, true)}</div></div>
         </div>
@@ -274,53 +353,22 @@
     multiplayer() {
       // (2026-11-29: the game's own LAN screen and lobby, opened by --open lan and --join; 2026-11-30: online play
       // through our server first, LAN below it, direct connection folded away; in an online lobby, the lobby itself,
-      // laid out as the Skirmish page: the user, "It should be just like skirmish")
-      if (inLobby()) return lobbyView();
-      const e = lanEngine();
-      const ok = ready(e);
-      const why = !e ? "This copy can't play LAN games." : !installed(e) ? "The game isn't installed yet: press Continue below."
-        : missingFor(e).length ? "One more download first: press Continue below." : "";
-      const port = (S.lan && S.lan.port) || 16010;
-      const addr = S.lan && S.lan.address;
-      return `${pageHead("Online · LAN", "Multiplayer", "Play with friends who have this launcher. Host a lobby that's open to everyone signed in, or locked with a code you hand out. Every player's game checks the others as it plays.")}
-      <div class="panel"><div class="panel-head"><span class="panel-title">Online</span>
-        <span class="faint" style="font-size:12.5px" id="onlineWho"></span></div>
-        <div class="panel-body" id="onlinePanel">${onlineHtml()}</div></div>
-      <div class="panel" style="margin-top:16px"><div class="panel-head"><span class="panel-title">Local network</span>
-        <span class="faint" style="font-size:12px">Games on your network are looked for every few seconds</span></div>
-        <div class="panel-body">
-          <div class="cards" style="margin-bottom:16px">
-            <div class="card" style="padding:0"><span class="tag accent">Host or find</span><h3>The LAN screen</h3>
-              <p>Opens the game's LAN screen. Press Create to host: friends on your network see your game in the list.</p>
-              <div style="margin-top:12px"><button class="btn primary" id="lanOpen" ${ok ? "" : "disabled"}>Open the LAN screen</button></div></div>
-            <div class="card" style="padding:0"><span class="tag accent">Join</span><h3>By address</h3>
-              <p>Your friend's address and port. The game opens with them filled in: press Connect.</p>
-              <div class="row" style="margin-top:12px"><input type="text" id="joinAddr" placeholder="192.168.1.20:${port}" value="${esc(S.joinAddr || "")}" spellcheck="false">
-                <button class="btn" id="lanJoin" ${ok ? "" : "disabled"}>Join</button></div></div>
-          </div>
-          ${why ? `<div class="faint" style="margin-bottom:10px">${esc(why)}</div>` : ""}
-          <div class="lbl">Games on your network</div>
-          <div id="lanGames">${lanGamesHtml(ok)}</div></div></div>
-      <details class="more" id="mpMore" ${S.mpMore ? "open" : ""}><summary>Direct connect and troubleshooting</summary>
-        <div class="cards" style="margin-top:12px">
-          <div class="panel card"><span class="tag accent">Internet</span><h3>Host without the server</h3>${internetCard(port)}</div>
-          <div class="panel card"><span class="tag">This PC</span><h3>Your network</h3>
-            <p>${addr ? `Your address on this network: <b>${esc(addr)}</b>. A friend on it joins your game at <b>${esc(addr)}:${port}</b>. For friends who join by address, untick Auto Port in the LAN screen so your game uses port ${port}.` : "Your address on this network wasn't found. Windows' <b>ipconfig</b> shows it, as IPv4 Address."}</p>
-            <p class="faint" style="margin-top:8px">${firewallNote(S.lan && S.lan.network)} Every player needs the same version of this launcher and their own copy of Forged Alliance: the lobby checks, and says what differs.</p></div>
-          <div class="panel card"><span class="tag">Maps</span><h3>Share your maps</h3>
-            <p>While on, players on this network can fetch the maps in your own maps folder from this launcher (port 16012). The game's own maps are never passed on: every player has them.</p>
-            <div style="margin-top:12px"><button class="btn ${S.sharing ? "primary" : ""}" id="mapShare">${S.sharing ? "Sharing your maps: on" : "Share your maps: off"}</button></div></div>
-        </div></details>`;
+      // laid out as the Skirmish page, as requested)
+      // (launcher 0.17; requested: multiplayer games shown as the community client shows them: tabs with
+      // counts, Host game, search, filters, sort, the games as cards or a list, a pane with the picked game's details; our
+      // own layout and words. In a lobby, the lobby, unless the player chose to browse the list from it.)
+      if (inLobby() && !S.mpBrowse) return lobbyView();
+      return mpPageHtml();
     },
 
     // (launcher 0.12.0: the rated players and a player's page with their last games)
     // (launcher 0.15.0: the chat; its parts drawn on their own by drawChat)
     chat() {
       const o = S.online;
-      if (!Api.chatCall) return pageHead("Online", "Chat", "") + `<div class="panel empty"><h2>Chat is in the desktop launcher</h2><p class="muted">This page was opened in a browser.</p></div>`;
-      if (!o || !o.configured) return pageHead("Online", "Chat", "") + `<div class="panel empty"><h2>Online play isn't set up</h2><p class="muted">This copy has no server's address.</p></div>`;
-      if (!o.user) return pageHead("Online", "Chat", "") + `<div class="panel empty"><h2>Sign in first</h2><p class="muted">The Reforged chat, private chats and your friends are for players signed in.</p><div style="margin-top:16px"><button class="btn primary" data-go="multiplayer">Sign in</button></div></div>`;
-      return `${pageHead("Online", "Chat", "The Reforged chat is everyone's. Start a private chat with any player, friend or not, and bring more players into it. Words that aren't allowed show as stars.")}
+      if (!Api.chatCall) return pageHead("Chat") + `<div class="panel empty"><h2>Chat is in the desktop launcher</h2><p class="muted">This page was opened in a browser.</p></div>`;
+      if (!o || !o.configured) return pageHead("Chat") + `<div class="panel empty"><h2>Online play isn't set up</h2><p class="muted">This copy has no server's address.</p></div>`;
+      if (!o.user) return pageHead("Chat") + `<div class="panel empty"><h2>Sign in first</h2><p class="muted">The Reforged chat, private chats and your friends are for players signed in.</p><div style="margin-top:16px"><button class="btn primary" data-go="multiplayer">Sign in</button></div></div>`;
+      return `${pageHead("Chat", "Everyone signed in is in the Reforged chat. Start a private chat with any player, and bring more players into it.")}
         <div class="chat-page">
           <div class="panel chat-rooms"><div class="panel-head"><span class="panel-title">Chats</span><button type="button" class="btn tiny" id="chatNewToggle">${S.chat.newOpen ? "Close" : "New chat"}</button></div><div class="panel-body" id="chatRooms">${chatRoomsHtml()}</div></div>
           <div class="panel chat-main"><div class="chat-head" id="chatHead">${chatHeadHtml()}</div><div class="chat-lines" id="chatLines">${chatLogHtml()}</div>
@@ -330,16 +378,17 @@
     },
     players() {
       const o = S.online;
-      if (!o || !o.configured) return pageHead("Online", "Players", "") + `<div class="panel empty"><h2>Online play isn't set up</h2><p class="muted">This copy has no server's address.</p></div>`;
-      if (!o.user) return pageHead("Online", "Players", "") + `<div class="panel empty"><h2>Sign in first</h2><p class="muted">Ratings, players' pages and their games are for players signed in.</p><div style="margin-top:16px"><button class="btn primary" data-go="multiplayer">Sign in</button></div></div>`;
+      if (!o || !o.configured) return pageHead("Players") + `<div class="panel empty"><h2>Online play isn't set up</h2><p class="muted">This copy has no server's address.</p></div>`;
+      if (!o.user) return pageHead("Players") + `<div class="panel empty"><h2>Sign in first</h2><p class="muted">Ratings, players' pages and their games are for players signed in.</p><div style="margin-top:16px"><button class="btn primary" data-go="multiplayer">Sign in</button></div></div>`;
       const list = S.players;
-      const board = !list ? `<div class="faint">Looking…</div>` : !list.length ? `<div class="faint">${S.playerSearch ? "No player's name starts with that." : "Nobody is rated yet. A rated game: two sides of players, no AI, no sim mods, three minutes at least."}</div>`
-        : `<table class="slots"><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>Games</th><th>Wins</th></tr></thead><tbody>${list.map((p, i) => `<tr><td class="spot">${S.playerSearch ? "" : i + 1}</td><td>${nameLink(p.name)}</td><td><b>${p.rated ? p.rating : "—"}</b></td><td>${p.games}</td><td>${p.wins}</td></tr>`).join("")}</tbody></table>`;
-      return `${pageHead("Online", "Players", "Ratings move with every rated game: two sides of players, no AI, no sim mods, three minutes at least, and both sides' games agreeing on who won. A new player shows 0 and climbs as their games make the server surer of them.")}
+      const board = !list ? (S.playersError ? listState("unreachable", UNREACHABLE, "The ratings show here once it answers.") : listState("loading", "Looking for players…"))
+        : !list.length ? (S.playerSearch ? listState("empty", "No player found", "No player's name starts with that.") : listState("empty", "Nobody is rated yet", "Play a rated game to be the first: two sides of players, no AI, no sim mods."))
+        : `<table class="slots"><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>Games</th><th>Wins</th></tr></thead><tbody>${list.map((p, i) => `<tr><td class="spot">${S.playerSearch ? "" : i + 1}</td><td class="cut">${nameLink(p.name)}</td><td><b>${p.rated ? p.rating : "—"}</b></td><td>${p.games}</td><td>${p.wins}</td></tr>`).join("")}</tbody></table>`;
+      return `${pageHead("Players", "A rated game: two sides of players, no AI, no sim mods, three minutes or longer. A new player starts unrated.")}
         <div class="play">
           <div style="display:grid; gap:16px; align-content:start">${friendsHtml()}
-          <div class="panel"><div class="panel-head"><span class="panel-title">${S.playerSearch ? "Found" : "The best rated"}</span>${S.me && S.me.rated ? `<span class="faint" style="font-size:12px">You: ${S.me.rating}</span>` : ""}</div>
-            <div class="panel-body"><div class="filters"><input type="search" id="plSearch" placeholder="Find a player" value="${esc(S.playerSearch)}"></div>${board}</div></div>
+          <div class="panel"><div class="panel-head"><span class="panel-title">${S.playerSearch ? "Found" : "Leaderboard"}</span>${S.me && S.me.rated ? `<span class="faint" style="font-size:12px">You: ${S.me.rating}</span>` : ""}</div>
+            <div class="panel-body" id="plBoard"><div class="filters"><input type="search" id="plSearch" placeholder="Find a player" value="${esc(S.playerSearch)}"></div>${board}</div></div>
           </div>
           <div style="display:grid; gap:16px; align-content:start">${profileHtml()}${adminHtml()}</div>
         </div>`;
@@ -347,7 +396,7 @@
 
     replays() {
       // (the app's list: newest first; 2026-11-28. Saved games, 2026-11-29: Continue is the engine's own "continue"
-      // launch. Only this engine's: the user, 2026-11-30, one engine)
+      // launch. Only this engine's: one engine, by request)
       const e = engineOf();
       const can = (kind) => installed(e) && (e.launches || []).includes(kind);
       const saves = ours(S.saves), replays = ours(S.replays);
@@ -362,7 +411,7 @@
             <td style="text-align:right">${saveAction(r)}</td></tr>`).join("")}
           </tbody></table>
           <p class="faint" style="font-size:12.5px; margin-top:12px">Save a game from its menu (Save Game). Continue plays it back to where you saved, as fast as it goes, then it's yours again. An online game's save resumes online: its players take their seats back, and an AI plays any seat nobody takes.</p></div></div>` : "";
-      const head = pageHead("Watch · Continue", "Replays", "Every game is recorded. Online games go to the vault on the server, for everyone who played.");
+      const head = pageHead("Replays", "Every game is recorded. Online games also go to the vault, for everyone who played.", "", phCount(replays.length));
       if (replays.length) {
         return head + vaultHtml() + savesHtml + `<div class="panel"><div class="panel-head"><span class="panel-title">Your replays</span><span class="tag">${replays.length}</span></div>
           <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th>Profile</th><th>Recorded</th><th>Size</th><th></th></tr></thead><tbody>
@@ -378,33 +427,33 @@
         <div style="margin-top:16px"><button class="btn primary" data-go="play">Play a skirmish</button></div></div>`;
     },
 
-    // (the user, 2026-12-01: a patch page, "the changes from the original game and the incorporation of the engine",
+    // (requested: a patch notes page with the changes from the original game and the engine,
     // by area; D.changes)
     patch() {
-      return `${pageHead(D.version, "Patch notes", "Reforged is not released to the public yet, so these notes list everything that is different from the original Supreme Commander: Forged Alliance, by area. Whose work each part is: see Credits.")}
+      return `${pageHead("Patch notes", "What is different from the original Supreme Commander: Forged Alliance, by area. Who made each part: see Credits.", `<span class="tag">${esc(S.online && S.online.launcher ? "Launcher " + S.online.launcher : D.version)}</span>${gameBuild() ? `<span class="tag accent">Game ${esc(gameBuild())}</span>` : ""}`)}
         <div class="patch-grid">${D.changes.map((c) => `<div class="panel"><div class="panel-head"><span class="panel-title">${esc(c.area)}</span><span class="tag">${esc(c.who)}</span></div>
           <div class="panel-body"><ul class="change-list">${c.items.map(([h, b]) => `<li><b>${esc(h)}</b><span>${esc(b)}</span></li>`).join("")}</ul></div></div>`).join("")}</div>`;
     },
 
-    // (the user, 2026-12-01: "an about section"; D.about, in the creator's own voice)
+    // (requested: an About page; D.about, in the creator's own voice)
     about() {
       const a = D.about, s = a.support;
       // (2026-12-06: the tip ask and the project's pages under it; Ko-fi first, the one-click tip)
       const support = s ? `<div class="panel about support-panel"><div class="panel-head"><span class="panel-title">${esc(s.title)}</span></div>
           <div class="panel-body">${s.paragraphs.map((x) => `<p>${esc(x)}</p>`).join("")}
             <div class="support-links">${(D.links || []).map((l) => `<button type="button" class="btn ${l.key === "kofi" ? "mag" : l.key === "patreon" ? "primary" : "ghost"}" data-link="${esc(l.key)}">${LINK_ICONS[l.key] || ""}<span>${esc(l.label)}</span></button>`).join("")}</div></div></div>` : "";
-      return `${pageHead("Reforged", a.title, "")}
+      return `${pageHead(a.title)}
         <div class="panel about"><div class="panel-body">${a.paragraphs.map((x) => `<p>${esc(x)}</p>`).join("")}
           <p class="about-sign">\u2014 ${esc(a.signature)}</p></div></div>${support}`;
     },
 
-    // (the user, 2026-12-01: "make a credits section"; D.credits)
+    // (requested: a Credits page; D.credits)
     credits() {
       const t = D.tribute;
       const tribute = t ? `<div class="panel tribute"><div class="panel-head"><span class="panel-title">${esc(t.title)}</span></div>
           <div class="panel-body"><p class="tribute-lead">${esc(t.lead)}</p>${t.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}
             <p class="tribute-thanks">${esc(t.thanks)}</p>${t.link ? `<button type="button" class="btn primary" data-link="${esc(t.link.key)}">${esc(t.link.label)}</button>` : ""}</div></div>` : "";
-      return `${pageHead("Reforged", "Credits", "Who made what Reforged is built from, and under which licence. The licence texts are in the licenses folder of your install.")}
+      return `${pageHead("Credits", "Who made what Reforged is built from, and under which licence. The licence texts are in the licenses folder of your install.")}
         ${tribute}<div class="credits">${D.credits.map((c) => `<div class="panel"><div class="panel-head"><span class="panel-title">${esc(c.title)}</span></div>
           <div class="panel-body"><dl class="credit-list">${c.lines.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div></div>`).join("")}</div>`;
     },
@@ -412,24 +461,27 @@
     maps() {
       const o = S.online;
       const vaultOk = !!(Api.vaultMaps && o && o.configured && o.user);
-      const tabs = vaultOk ? `<div class="seg"><button type="button" data-maptab="yours" class="${S.mapTab !== "vault" ? "on" : ""}">Your maps</button><button type="button" data-maptab="vault" class="${S.mapTab === "vault" ? "on" : ""}">Map vault</button></div>` : "";
-      if (S.mapTab === "vault" && vaultOk) return mapVaultView(tabs);
+      const vault = S.mapTab === "vault" && vaultOk;
+      const right = vault ? "" : `${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
+      // (0.17.0-test.2: Your maps and the Map vault as the head's tabs, the Multiplayer page's; without the vault, the page's name)
+      const vn = S.vaultMaps ? S.vaultMaps.filter((v) => v.status === "approved").length : null;
+      const tabs = vaultOk ? `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Maps">${[["yours", "Your maps", S.maps.length], ["vault", "Map vault", vn]].map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${(k === "vault") === vault ? "on" : ""}" data-maptab="${k}" aria-selected="${(k === "vault") === vault}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>` : "";
+      if (vault) return mapVaultView(tabs);
       const maps = filteredMaps();
-      const right = `<div class="row">${tabs}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}</div>`;
-      return `${pageHead("Your library", "Maps", `${S.maps.length} maps from your own game and your maps folder. Put downloaded maps in your maps folder, then press Look for new maps. Click a map to set up a battle on it.`, right)}
+      return `${tabs || pageHead("Maps", "", right, phCount(S.maps.length))}<p class="ph-note">From your own game and your maps folder. Put a downloaded map in your maps folder, then press Look for new maps. Click a map to set up a battle on it.</p>
         ${shareFormHtml()}${S.share ? "" : ownMapsHtml()}
         <div class="filters">
           <input type="search" id="mapSearch" placeholder="Search ${S.maps.length} maps" value="${esc(S.filter.q)}">
           <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") + " players" : "All"}</button>`).join("")}</div>
         </div>
-        <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${maps.map((x) => mapCard(x)).join("")}</div>`;
+        <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${maps.map((x) => mapCard(x)).join("") || (S.maps.length ? noMapHtml() : listState("empty", "No maps found", "Check the game folder in Settings, then press Look for new maps."))}</div>`;
     },
 
     settings() {
       const i = S.install || {};
       const e = engineOf();
       const o = S.online || {};
-      return `${pageHead("Launcher", "Settings", "")}<div class="settings">
+      return `${pageHead("Settings")}<div class="settings">
         ${Api.onlinePassword && o.user ? `<div class="panel"><div class="panel-head"><span class="panel-title">Your account</span><span class="faint" style="font-size:12px">${esc(o.user)}</span></div><div class="panel-body">
           <label class="lbl">Change your password</label><div class="fields" style="display:grid; gap:8px; max-width:320px"><input type="password" id="pwOld" placeholder="Your password now" autocomplete="current-password">
           <input type="password" id="pwNew" placeholder="A new one (8 or more)" autocomplete="new-password"><input type="password" id="pwNew2" placeholder="The new one again" autocomplete="new-password"></div>
@@ -442,9 +494,9 @@
           <select id="sizeSel" ${S.fullscreen ? "disabled" : ""}>${["1600x900", "1920x1080", "2304x1253", "2560x1440", "3440x1440", "3840x2160"].map((s) => `<option ${s === S.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">Graphics options (upscaling, frame rate, the remastered looks) are in the game's own Options menu.</p></div></div>
         <div class="panel wide"><div class="panel-head"><span class="panel-title">Your game</span><span class="tag ${i.ok ? "accent" : "soon"}">${i.ok ? "Found" : "Not found"}</span></div><div class="panel-body">
-          <dl class="kv"><dt>Game folder</dt><dd>${esc(i.gameDir || "not found")}</dd>${i.gameVersion ? `<dt>Game version</dt><dd>${esc(i.gameVersion)}</dd>` : ""}
+          <dl class="kv"><dt>Game folder</dt><dd>${esc(i.gameDir || "Not found")}</dd>${i.gameVersion ? `<dt>Game version</dt><dd>${esc(i.gameVersion)}</dd>` : ""}
           ${Api.setGameDir ? `<dt>Your own folder</dt><dd><div class="row" style="gap:8px; flex-wrap:wrap">
-            <input type="text" id="gameDir" value="${esc(i.setDir || "")}" placeholder="Leave empty: found by itself" style="flex:1; min-width:220px">
+            <input type="text" id="gameDir" value="${esc(i.setDir || "")}" placeholder="Leave empty: found by itself" style="flex:1; min-width:min(220px, 100%)">
             <button class="btn" id="useGameDir">Use</button>${i.setDir ? `<button class="btn ghost" id="autoGameDir">Find it again</button>` : ""}</div></dd>` : ""}</dl>
           <p class="faint" style="font-size:12.5px; margin-top:12px">You need your own copy of Supreme Commander: Forged Alliance. The launcher only reads its folder: it never changes or copies the game's files.</p></div></div>
         ${S.content.length ? `<div class="panel"><div class="panel-head"><span class="panel-title">Downloads</span></div><div class="panel-body">
@@ -453,23 +505,23 @@
           <p class="faint" style="font-size:12.5px; margin-top:10px">Each player's launcher downloads these itself, from their makers, and checks each one before it's used.</p></div></div>` : ""}
         ${Api.discordState ? `<div class="panel"><div class="panel-head"><span class="panel-title">Discord</span></div><div class="panel-body">
           ${S.discord && S.discord.configured ? `<button class="btn ${S.discord.on ? "primary" : ""}" id="discordToggle">${S.discord.on ? "Showing your game on Discord: on" : "Show your game on Discord: off"}</button>
-            <p class="faint" style="font-size:12.5px; margin:10px 0 0">Your Discord profile shows what you're doing here: in a lobby, in a battle, on which map. Only while Discord's own app runs on this PC.${S.discord.on && S.discord.error ? " Now: " + esc(S.discord.error) : ""}</p>`
-          : `<p class="faint" style="font-size:12.5px; margin:0">Not set up in this copy yet: it needs the project's Discord application.</p>`}</div></div>` : ""}
+            <p class="faint" style="font-size:12.5px; margin:10px 0 0">Your Discord profile shows what you're doing here: in a lobby, in a battle, on which map. Only while Discord's own app runs on this PC.${S.discord.on && S.discord.error ? " Now: " + esc(plainError(S.discord.error, "Discord's app isn't running.")) : ""}</p>`
+          : `<p class="faint" style="font-size:12.5px; margin:0">Showing your game on Discord isn't available in this version yet.</p>`}</div></div>` : ""}
         ${S.online && S.online.configured ? `<div class="panel"><div class="panel-head"><span class="panel-title">Muted players</span></div><div class="panel-body">
           ${S.mutedNames.length ? S.mutedNames.map((n) => `<div class="mod-row"><b>${esc(n)}</b><button class="btn ghost tiny" data-mutename="${esc(n)}">Show their chat</button></div>`).join("")
             : `<p class="faint" style="font-size:12.5px; margin:0">Nobody. Mute a player from their page (Players) to hide their lines in your lobby chat, on this PC only.</p>`}</div></div>` : ""}
         ${Api.readLog ? logsPanel() : ""}
         <div class="panel"><div class="panel-head"><span class="panel-title">About</span></div><div class="panel-body">
-          <dl class="kv"><dt>Launcher</dt><dd>${esc(D.appName)}${o.launcher ? " " + esc(o.launcher) : ""}</dd><dt>Game build</dt><dd>${esc(gameBuild() || "not installed")}${e.build ? ` <span class="faint">(${esc(e.build)})</span>` : ""}</dd></dl>
+          <dl class="kv"><dt>Launcher version</dt><dd>${esc(o.launcher || D.version.replace(/^Launcher /, ""))}</dd><dt>Game version</dt><dd>${esc(gameBuild() || "Not installed")}${testing() ? ` <span class="tag gold">Test build</span>` : ""}</dd></dl>
           <p class="faint" style="font-size:12.5px; margin-top:12px; line-height:1.5">An unofficial fan project, free, and not affiliated with or endorsed by the owners of Supreme Commander. Third-party credits and licences: <b>licenses\\NOTICE.txt</b> in the install folder.</p></div></div>
       </div>`;
     },
   };
 
   // ---- pieces ----
-  // The Fatboy as a hologram on the home page, in the featured map's place (the user, 2026-12-08: "take the blender
-  // shot of it, turn it holographic and have it replace the map design in the launcher. We can have it rotating like
-  // the map"): a community model of the UEF's experimental, rendered turning once in Blender and made into blue light on
+  // The Fatboy as a hologram on the home page, in the featured map's place (requested: the Fatboy's render
+  // made into a hologram in place of the map picture on the home page, turning as the
+  // map did): a community model of the UEF's experimental, rendered turning once in Blender and made into blue light on
   // black (media/fatboy-holo.webm, 15 s a turn, 0.8 MB; the page lays it on as light), over a projector pad drawn here.
   // One stage for the whole session, put back in its slot each time the page is drawn, so the turn never restarts (a
   // video taken out of the page and put back in the same task plays on).
@@ -508,7 +560,7 @@
   }
   async function showLog(file) {
     const r = await Api.readLog(file);
-    if (!r.ok) return toast(r.error || "The log could not be read", 6000);
+    if (!r.ok) return toast(plainError(r.error, "The log could not be read"), 6000);
     const [text] = LOG_STATUS[r.status] || [r.status];
     $("#logTitle").textContent = `Game log: ${text}`;
     $("#logNote").textContent = (r.cut ? "The end of the log. " : "") + r.file;
@@ -521,13 +573,13 @@
     const r = ours(S.replays).find((x) => x.file === file);
     if (!r) return;
     const res = await Api.launch({ engine: r.engine, kind: "replay", replay: r.file, fullscreen: S.fullscreen, size: S.size });
-    toast(res.ok ? `Opening ${r.name}…` : "Could not open it: " + (res.error || "unknown error"), res.ok ? 2600 : 6000);
+    toast(res.ok ? `Opening ${r.name}…` : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
   async function continueSave(file) {  // (a saved game: the engine's "continue" launch, its --load)
     const r = ours(S.saves).find((x) => x.file === file);
     if (!r) return;
     const res = await Api.launch({ engine: r.engine, kind: "continue", save: r.file, fullscreen: S.fullscreen, size: S.size });
-    toast(res.ok ? `Continuing ${r.name}: it catches up first…` : "Could not continue it: " + (res.error || "unknown error"), res.ok ? 3200 : 6000);
+    toast(res.ok ? `Continuing ${r.name}: it catches up first…` : "Could not continue it: " + plainError(res.error, "try again in a moment."), res.ok ? 3200 : 6000);
   }
   function filteredMaps() {
     const q = S.filter.q.trim().toLowerCase();
@@ -544,7 +596,7 @@
   // The start positions on the map preview (the map catalog's start markers, in the order the engine hands armies
   // to the players). Row i of the armies table is start position i + 1. A map's preview is square: a map that is not
   // is centred in it, its long side filling it.
-  // A marker shows the army's team number (the user, 2026-11-28: five players on team 1 all show 1); an FFA army
+  // A marker shows the army's team number (a reported fault: five players on team 1 all showed 1); an FFA army
   // has no team and shows its colour only; an open start is an empty ring. The selected player's start is ringed.
   const humanIndex = () => S.slots.findIndex((s) => s.kind === "human");
   function selected() {
@@ -591,9 +643,9 @@
     document.querySelectorAll("table.slots tr[data-row]").forEach((r) => r.classList.toggle("sel", +r.dataset.row === sel));
     document.querySelectorAll(".spot-mark").forEach((b) => b.classList.toggle("sel", +b.dataset.spot === sel));
   }
-  // The faction buttons, a skirmish slot's and an online lobby's (launcher 0.16.3, 2026-12-08; a player's suggestion:
-  // "represent the factions using logos instead of letters", the user: "a holographic looking design ... kinda like that
-  // map on the main screen"): each faction's logo as a small hologram, lit in the faction's colour when picked. The
+  // The faction buttons, a skirmish slot's and an online lobby's (launcher 0.16.3, 2026-12-08; a player's
+  // suggestion, the factions shown by their logos in place of letters, made to look holographic like the map
+  // on the home page): each faction's logo as a small hologram, lit in the faction's colour when picked. The
   // logos are the player's own game's (S.logos, loadLogos); Random's is ours. The letters until the logos load.
   const RANDOM_LOGO = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60">'
     + '<polygon points="30,5 52,17.5 52,42.5 30,55 8,42.5 8,17.5" fill="none" stroke="#fff" stroke-width="4.5"/>'
@@ -636,7 +688,7 @@
   // Units that can't be built (the game's presets, D.restrictions): a chip each, lit when that kind is forbidden
   function restrictHtml(value, editable) {
     const on = new Set(String(value || "").split(",").filter(Boolean));
-    return `<div class="opt-group" style="margin-top:14px">Unit Restrictions <span class="faint" style="text-transform:none; letter-spacing:0; font-size:12px">· lit: can't be built</span></div>
+    return `<div class="opt-group" style="margin-top:14px">Unit restrictions <span class="faint" style="text-transform:none; letter-spacing:0; font-size:12px">· lit: can't be built</span></div>
       <div class="restrict">${D.restrictions.map(([k, t]) => `<button class="chip ${on.has(k) ? "on" : ""}" ${editable ? `data-restrict="${k}"` : "disabled"} title="${on.has(k) ? "Can't be built" : "Allowed"}">${esc(t)}</button>`).join("")}</div>`;
   }
   async function toggleRestrict(key) {
@@ -661,7 +713,7 @@
     return v ? v[1] : S.options[key];
   }
 
-  // (the battle presets; "Watch the AIs" was taken out on 2026-11-30, the user: Spectate is the one way to watch)
+  // (the battle presets; "Watch the AIs" was taken out on 2026-11-30, requested: Spectate is the one way to watch)
   function applyPreset(name) {
     S.spectate = false;
     fitSlots();
@@ -676,11 +728,14 @@
       S.options.UnitCap = "8000";
       S.options.RemasterSimOrder = "parallel";
     }
+    // (0.17: the starts filled by the preset keep a colour each; before, an open start's colour could be one the player
+    // had picked for themselves)
+    uniqueColors(S.slots);
     save();
   }
 
   // ---- the dock: what the launcher is doing, and the one big button ----
-  // In order: a download running; the game build or the launcher to update (Continue: the user's ask of 2026-11-30);
+  // In order: a download running; the game build or the launcher to update (Continue: as requested);
   // what the game still needs downloaded once; no game found; else ready (Launch on the Skirmish page, Play elsewhere).
   function dockState() {
     const u = S.update && S.update.configured && !S.update.dev ? S.update : null;
@@ -705,8 +760,8 @@
       }
       const me = lobbyMe();
       const missing = lobbyMissing();
-      return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? missing[0] : me.ready ? "You're Ready" : "Press Ready when you're set",
-        sub: me.ready ? `${sub} · waiting for the host to launch` : sub, button: { label: me.ready ? "Not ready" : "Ready", id: "lobbyReady", disabled: missing.length > 0 && !me.ready } };
+      return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? (mapOf(st.map) ? "Missing a mod" : "Missing the map") : me.ready ? "You're ready" : "Not ready",
+        sub: missing.length ? esc(missing.join(" ")) : me.ready ? `Waiting for the host to launch · ${sub}` : `Press Ready when you're set · ${sub}`, button: { label: me.ready ? "Not ready" : "Ready", id: "lobbyReady", disabled: missing.length > 0 && !me.ready } };
     }
     if (u && (u.game || u.launcher)) {
       const kind = u.game ? "game" : "launcher";
@@ -725,8 +780,12 @@
     if (S.install && !S.install.ok) return { led: "warn", title: "Game not found", sub: "Supreme Commander: Forged Alliance wasn't found on this PC. Set its folder in Settings.", button: { label: "Settings", go: "settings" } };
     // (0.16.1) the reason when there is one (a file missing from the game's folder, say), not only "not installed"
     if (S.engines.length && !installed(e)) return e.error
-      ? { led: "warn", title: "The game can't start yet", sub: esc(e.error), button: { label: "Settings", go: "settings" } }
+      ? { led: "warn", title: "Can't start yet", sub: esc(plainError(e.error, "Something it needs is missing: see Settings.")), button: { label: "Settings", go: "settings" } }
       : { led: "warn", title: "Game not installed", sub: "This copy has no game build yet.", button: { label: "Play", disabled: true } };
+    // (0.17.0-test.3: on the Multiplayer page, the server out of reach is the dock's line too: Host game waits for it)
+    if (S.view === "multiplayer" && S.online && S.online.user && S.lobbiesError && S.mp.tab !== "lan") {
+      return { led: "warn", title: "Server unreachable", sub: "Hosting and joining wait until the game server answers. Skirmish and LAN games still work.", button: { label: "Play", go: "play" } };
+    }
     if (S.view === "play") {
       return { led: "ok", title: "Ready", sub: `${armies} armies · ${nAi} AI${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
         button: { label: launchKind(e) === "menu" ? "Open" : "Launch", id: "launch", disabled: !launchKind(e) || (launchKind(e) === "skirmish" && armies < 2) } };
@@ -740,24 +799,120 @@
     const tone = d.led === "update" ? "update" : "";
     const o = S.online || {};
     const e = engineOf();
+    // (0.17: the build numbers are at the side bar's foot now, drawBuild)
     $("#dock").innerHTML = `<div class="dock-status ${d.banner ? "update-banner" : ""}"><i class="led ${d.led}"></i>
         <div class="dock-text"><div class="dock-title">${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}</div></div>
       <div class="dock-links">${(D.links || []).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
-      <div class="dock-meta">${o.launcher ? `LAUNCHER ${esc(o.launcher)}<br>` : ""}${gameBuild() ? (testing() ? `<span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span>` : `BUILD ${esc(gameBuild())}`) : ""}</div>
+      ${testing() ? `<div class="dock-meta"><span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span></div>` : ""}
       <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}" ${attrs}>${esc(b.label)}</button></div>`;
   }
-  // The title bar's account button: signed in (an initial and the name) or Sign in; none without a server
+  // ---- the side bar (launcher 0.17; requested: a side bar menu): every page, grouped, with
+  // counts (open games, friends online, unread chat), and at its foot the player, their rating and state, and the build
+  // numbers. Drawn once (drawSidebar); its marks and counts after (sbUpdate), so a key's focus stays where it is. Below
+  // about 1240 px of page (a small window, or Windows' scaling) it folds to its icons. Up and Down move along it.
+  const SVG = (d) => `<svg class="sb-ico" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const SB_ICONS = {
+    home: SVG(`<path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-6h4v6"/>`),
+    play: SVG(`<path d="M12 3 4 7v6c0 4 3.5 7 8 8 4.5-1 8-4 8-8V7z"/><path d="M9 12l2 2 4-4"/>`),
+    multiplayer: SVG(`<circle cx="8" cy="8" r="3"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M2.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M14 14.6c.8-.4 1.6-.6 2.5-.6 2.3 0 4.2 1.6 4.8 4.5"/>`),
+    chat: SVG(`<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 10h8M8 13h5"/>`),
+    players: SVG(`<path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8.5 20h7M9.5 17h5"/>`),
+    replays: SVG(`<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M10.5 9v6l4.5-3z"/>`),
+    maps: SVG(`<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>`),
+    mods: SVG(`<path d="M9 3h6v3.5a2 2 0 1 0 0 4V14h-3.5a2 2 0 1 1-4 0H4V9h2.5a2 2 0 1 0 0-4H4"/><path d="M15 14v7H4v-7"/>`),
+    patch: SVG(`<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 12h7M9 15.5h7M9 9h3"/>`),
+    about: SVG(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.5"/>`),
+    credits: SVG(`<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>`),
+    settings: SVG(`<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>`),
+  };
+  const SB_GROUPS = [["Play", ["home", "play", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods"]], ["Reforged", ["patch", "about", "credits"]]];
+  function drawSidebar() {
+    const item = (k) => k === "mods"
+      ? `<button type="button" class="sb-item" id="sbMods" title="Mods: the mods in your battles (a window)" aria-haspopup="dialog">${SB_ICONS.mods}<span class="sb-label">Mods</span></button>`
+      : `<button type="button" class="nav sb-item" data-view="${k}" title="${TITLES[k]}">${SB_ICONS[k]}<span class="sb-label">${TITLES[k]}</span>${k === "chat" ? `<span class="nav-badge" id="chatBadge" hidden></span>` : `<span class="sb-count" id="sbCount-${k}" hidden></span>`}</button>`;
+    $("#sbNav").innerHTML = SB_GROUPS.map(([g, keys]) => `<div class="sb-group" role="group" aria-label="${g}"><div class="sb-group-name" aria-hidden="true">${g}</div>${keys.map(item).join("")}</div>`).join("");
+    $("#sbBottom").innerHTML = `<button type="button" class="nav sb-item" data-view="settings" title="Settings">${SB_ICONS.settings}<span class="sb-label">Settings</span></button>
+      <button type="button" class="sb-user" id="userChip"></button><div class="sb-build" id="sbBuild"></div>`;
+    sbUpdate();
+  }
+  function setCount(view, n, title) {
+    const c = document.getElementById("sbCount-" + view);
+    if (!c) return;
+    c.hidden = !n;
+    c.textContent = n ? (n > 99 ? "99+" : String(n)) : "";
+    c.closest(".sb-item").title = TITLES[view] + (n ? `: ${title}` : "");
+  }
+  function sbUpdate() {
+    document.querySelectorAll(".sb-item.nav").forEach((b) => {
+      const on = b.dataset.view === S.view;
+      b.classList.toggle("active", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    const o = S.online || {};
+    const signed = !!(o.configured && o.user);
+    const open = signed && S.onlineLobbies ? S.onlineLobbies.filter((g) => !g.in_game).length : 0;
+    setCount("multiplayer", open, `${open} open game${open === 1 ? "" : "s"}`);
+    const friends = signed && S.friends ? S.friends.filter((f) => f.online).length : 0;
+    setCount("players", friends, `${friends} friend${friends === 1 ? "" : "s"} online`);
+    const pc = document.getElementById("sbCount-players");
+    if (pc) pc.classList.add("ok");
+    chatBadge();
+    drawUserChip();
+    drawBuild();
+  }
+  // The player at the side bar's foot: their name, rating and state; a click opens their page (or the sign-in)
   function drawUserChip() {
     const c = $("#userChip");
+    if (!c) return;
     const o = S.online;
-    if (!o || !o.configured) { c.hidden = true; return; }
-    c.hidden = false;
-    c.innerHTML = o.user ? `<span class="avatar">${esc(o.user.slice(0, 1).toUpperCase())}</span><b>${esc(o.user)}</b>` : `<span class="avatar off">?</span>Sign in`;
+    let html, title;
+    if (!o || !o.configured) {
+      html = `<span class="avatar off">${esc((S.playerName || "?").slice(0, 1).toUpperCase())}</span><span class="sb-user-text"><b>${esc(S.playerName)}</b><span class="sb-user-state">Offline only</span></span>`;
+      title = "Your name in skirmish and LAN games (Settings)";
+    } else if (!o.user) {
+      html = `<span class="avatar off">?</span><span class="sb-user-text"><b>Sign in</b><span class="sb-user-state">${pdot(false)} Signed out</span></span>`;
+      title = "Sign in to play online";
+    } else {
+      const r = S.me && S.me.rated ? S.me.rating : null;
+      const [up, state] = S.lobbiesError ? [false, "Server unreachable"] : inLobby() ? [true, o.running || (o.lobby && o.lobby.starting) ? "In a battle" : "In a lobby"] : [true, "Online"];
+      html = `<span class="avatar">${esc(o.user.slice(0, 1).toUpperCase())}</span><span class="sb-user-text"><b>${esc(o.user)}</b><span class="sb-user-state">${pdot(up)} ${esc(state)}<span class="sb-rating">${r != null ? `Rating ${r}` : S.me ? "Unrated" : ""}</span></span></span>`;
+      title = `${o.user}: ${r != null ? "rating " + r : "not rated yet"}, ${state.toLowerCase()}. Your page.`;
+    }
+    if (c._html !== html) { c.innerHTML = html; c._html = html; }
+    c.title = title;
+    c.setAttribute("aria-label", title);
+  }
+  // (the launcher's and the game's builds, small; a test build marked)
+  function drawBuild() {
+    const el = $("#sbBuild");
+    if (!el) return;
+    const lv = (S.online && S.online.launcher) || "";
+    const g = gameBuild();
+    const lt = !!(S.install && S.install.testBuild);  // (0.17.0-test.3: Launcher-Test.bat's SC64_TEST_BUILD, not the version's name)
+    const html = `${lv ? `<span class="${lt ? "test" : ""}">Launcher ${esc(lv)}${lt ? ` <b>TEST</b>` : ""}</span>` : ""}${g ? `<span class="${testing() ? "test" : ""}">Game ${esc(g)}${testing() ? ` <b>TEST</b>` : ""}</span>` : ""}`;
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+    el.title = [lv && `Launcher ${lv}${lt ? " (a test build)" : ""}`, g && `Game build ${g}${testing() ? " (the test build)" : ""}`].filter(Boolean).join(" · ");
+  }
+  // (every 20 s while signed in on another page: the open games for the side bar's count, the server's state for Home)
+  async function sbRefresh() {
+    const o = S.online;
+    if (!o || !o.configured || !o.user || S.view === "multiplayer") return;
+    if (Api.onlineLobbies) {
+      const r = await Api.onlineLobbies();
+      if (r.ok) { S.onlineLobbies = r.lobbies; S.lobbiesError = ""; } else if (!/sign in/i.test(r.error || "")) S.lobbiesError = r.error || "No answer.";
+    }
+    if (Api.onlineStatus && !S.lobbiesError) {
+      const st = await Api.onlineStatus().catch(() => null);
+      const was = JSON.stringify(S.status && [S.status.online, S.status.lobbies, S.status.games_running]);
+      S.status = st;
+      if (S.view === "home" && was !== JSON.stringify(st && [st.online, st.lobbies, st.games_running])) render();
+    }
+    sbUpdate();
   }
 
   // ---- render and events ----
-  // (launcher 0.11.1, the user, 2026-12-01: "anytime I change a selection in the launcher it moves the launcher back to
-  // the top of the screen". A redraw of the same page keeps where the page and its own lists (the map grid, ...) were
+  // (launcher 0.11.1; a reported fault: any change of a selection scrolled the launcher
+  // back to the top. A redraw of the same page keeps where the page and its own lists (the map grid, ...) were
   // scrolled to; only a move to another page starts at its top.)
   let renderedView = null;
   function scrollsIn(root) {
@@ -785,8 +940,8 @@
   }
   function render() {
     closePop();
-    document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === S.view));
     document.title = `${D.appName} · ${TITLES[S.view]}`;
+    $("#tbPage").textContent = S.view === "multiplayer" && inLobby() && !S.mpBrowse ? "Multiplayer · Lobby" : TITLES[S.view];
     const view = $("#view");
     const same = renderedView === S.view;
     const top = view.scrollTop;
@@ -803,8 +958,8 @@
     if (same) restoreScrolls(view, inner);
     renderedView = S.view;
     drawDock();
-    drawUserChip();
-    if (S.view === "multiplayer") drawOnline(true);  // (its "signed in as" line)
+    sbUpdate();
+    if (S.view === "multiplayer") { mpShape = mpShapeNow(); mpMarkDrawn(); }  // (its "signed in as" line)
     discordUpdate();
   }
   function go(view) {
@@ -859,11 +1014,13 @@
   // The window's own frame (tauri.conf.json: no Windows frame): its empty title bar drags the window, a double click
   // there maximises it, and its three buttons. A browser has none of this.
   const win = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow ? window.__TAURI__.window.getCurrentWindow() : null;
-  $("#titlebar").addEventListener("mousedown", (e) => {
+  const dragWindow = (e) => {
     if (!win || e.button !== 0 || e.target.closest("button, input, select, a")) return;
     e.preventDefault();
     (e.detail === 2 ? win.toggleMaximize() : win.startDragging()).catch(() => {});
-  });
+  };
+  $("#titlebar").addEventListener("mousedown", dragWindow);
+  $("#sbLogo").addEventListener("mousedown", dragWindow);  // (0.17: the side bar's logo drags it too)
 
   document.addEventListener("click", async (e) => {
     if (e.target.id === "onSignout") { e.preventDefault(); return onlineDo("signout"); }  // (a link, not a button)
@@ -880,6 +1037,31 @@
     if (t.dataset.support) return;
     if (t.dataset.win && win) return (t.dataset.win === "min" ? win.minimize() : t.dataset.win === "max" ? win.toggleMaximize() : win.close()).catch(() => {});
     if (t.classList.contains("nav")) return go(t.dataset.view);
+    // (0.17: the side bar's Mods, the window; the player at its foot: their page, or the sign-in)
+    if (t.id === "sbMods") return openMods(inLobby() ? "lobby" : "skirmish");
+    if (t.id === "userChip") { const o = S.online; return o && o.user ? openProfile(o.user) : go(o && o.configured ? "multiplayer" : "settings"); }
+    // (0.17: the Multiplayer page)
+    if (t.dataset.gcard !== undefined) return mpSelect(+t.dataset.gcard);
+    if (t.dataset.mptab) return mpTab(t.dataset.mptab);
+    if (t.dataset.mplayout) { S.mp.layout = t.dataset.mplayout; mpSave(); document.querySelectorAll("[data-mplayout]").forEach((b) => { const on = b.dataset.mplayout === S.mp.layout; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); return drawOnline(true); }
+    if (t.id === "onHostOpen" || t.dataset.mphost) { S.mpHost = true; fitSlots(); putHtml($("#mpPane"), mpPaneHtml(), true); const n = $("#onGameName"); if (n) n.focus(); return; }
+    if (t.id === "mpHostClose") { S.mpHost = false; return putHtml($("#mpPane"), mpPaneHtml(), true); }
+    if (t.id === "mpUnpick") { S.mpSel = null; return drawOnline(true); }
+    if (t.id === "mpClear") { Object.assign(S.mp, { q: "", hideFull: false, hideOther: false, hidePlaying: false, friendsOnly: false }); S.hideModded = false; store.set("hideModded", false); mpSave(); return render(); }
+    if (t.id === "mpBackLobby" || t.dataset.backlobby) { S.mpBrowse = false; return render(); }
+    // (0.17.0-test.2: a list's Try again, and a map search cleared)
+    if (t.dataset.retry) {
+      const k = t.dataset.retry;
+      if (k === "chat") { S.chat.overviewAt = 0; S.chat.error = ""; drawChat(); return chatEnter(); }
+      if (k === "friends") { S.friendsError = ""; render(); return loadFriends(); }
+      if (k === "players") { S.playersError = ""; render(); return loadPlayers(); }
+      if (k === "profile") { S.profileData = null; render(); return loadProfile(); }
+      if (k === "vault") { S.vaultError = ""; render(); return loadVault(); }
+      if (k === "vaultmaps") { S.vaultMapsError = ""; render(); return loadVaultMaps(); }
+      return;
+    }
+    if (t.dataset.mapclear) { S.filter.q = ""; S.filter.players = 0; return render(); }
+    if (t.id === "mpBrowse") { S.mpBrowse = true; render(); if (S.mpSel != null) loadMpView(S.mpSel); return refreshOnline(true); }  // (the picked game's details fresh at once)
     if (t.dataset.preset) { applyPreset(t.dataset.preset); if (t.dataset.go) return go(t.dataset.go); return render(); }
     if (t.dataset.update) return installUpdate(t.dataset.update);
     if (t.dataset.content) { e.preventDefault(); return installContent(t.dataset.content); }
@@ -889,7 +1071,13 @@
     if (t.dataset.players !== undefined) { S.filter.players = +t.dataset.players; return render(); }
     if (t.dataset.faction !== undefined) { S.slots[+t.dataset.slot].faction = +t.dataset.faction; save(); return render(); }
     if (t.dataset.swatch) return openPop(t, +t.dataset.slot);
-    if (t.dataset.color) { S.slots[+t.dataset.slot].color = +t.dataset.color; save(); closePop(); return render(); }
+    if (t.dataset.color) {
+      const k = +t.dataset.slot, c = +t.dataset.color;
+      closePop();
+      // (0.17: another army's colour is never taken, whatever the button said)
+      if (S.slots.some((o, j) => j !== k && isArmy(o) && o.color === c)) return toast("Another army has that colour.", 3000);
+      S.slots[k].color = c; save(); return render();
+    }
     if (t.dataset.mode) { S.fullscreen = t.dataset.mode === "full"; save(); return render(); }
     if (t.dataset.folder) return openFolder(t.dataset.folder);
     if (t.id === "spectate") { setSpectate(!S.spectate); return render(); }
@@ -959,15 +1147,21 @@
     if (t.dataset.copyreplay) { navigator.clipboard?.writeText(`Reforged replay #${t.dataset.copyreplay}`); return toast(`Copied: Reforged replay #${t.dataset.copyreplay}`, 3000); }
     if (t.id === "replayNoWatch") return openReplayNumber("watch");
     if (t.id === "replayNoRehost") return openReplayNumber("rehost");
-    if (t.dataset.adminreset) { const r = await Api.onlineAdmin("reset", { name: t.dataset.adminreset }); return toast(r.ok ? `Reset code for ${t.dataset.adminreset}: ${r.code} (good for a day, once)` : r.error || "That didn't work.", 20000); }
+    if (t.dataset.adminreset) { const r = await Api.onlineAdmin("reset", { name: t.dataset.adminreset }); return toast(r.ok ? `Reset code for ${t.dataset.adminreset}: ${r.code} (good for a day, once)` : plainError(r.error, "That didn't work."), 20000); }
     // (the online lobby: task E)
-    if (t.dataset.lmap) return lobbyChange({ map: t.dataset.lmap, spots: Math.max(2, (mapOf(t.dataset.lmap) || {}).players || 2) }, false);
+    if (t.id === "lobbyMaps") { S.lobbyMaps = !S.lobbyMaps; render(); const n = S.lobbyMaps && $("#mapSearch"); if (n) n.focus(); return; }
+    if (t.dataset.lmap) { S.lobbyMaps = false; return lobbyChange({ map: t.dataset.lmap, spots: Math.max(2, (mapOf(t.dataset.lmap) || {}).players || 2) }, false); }
     if (t.dataset.ltake !== undefined) return lobbyChange({ slot: +t.dataset.ltake }, true);
     if (t.id === "lobserve") return lobbyChange({ observe: true }, true);
     if (t.dataset.lfaction !== undefined) return slotChange(+t.dataset.lslot, { faction: +t.dataset.lfaction });
     if (t.dataset.lswatch) return openPop(t, +t.dataset.lslot, true);
-    if (t.dataset.lcolor) { closePop(); return slotChange(+t.dataset.lslot, { color: +t.dataset.lcolor }); }
-    if (t.dataset.lkick !== undefined) { const r = await Api.onlineKick(+t.dataset.lkick); if (!r.ok) toast(r.error || "That didn't work.", 5000); return refreshOnline(true); }
+    if (t.dataset.lcolor) {
+      closePop();
+      const k = +t.dataset.lslot, c = +t.dataset.lcolor;
+      if (S.online.lobby.setup.slots.some((o, j) => j !== k && isArmy(o) && o.color === c)) return toast("Another army has that colour.", 3000);
+      return slotChange(k, { color: c });
+    }
+    if (t.dataset.lkick !== undefined) { const r = await Api.onlineKick(+t.dataset.lkick); if (!r.ok) toast(plainError(r.error, "That didn't work."), 5000); return refreshOnline(true); }
     if (t.id === "lchatSend") return lobbySend();
     if (t.id === "lobbyLaunch") return lobbyLaunch();
     if (t.id === "lobbyReady") return lobbyReady();
@@ -987,7 +1181,7 @@
     if (t.dataset.restrict) return toggleRestrict(t.dataset.restrict);
     if (t.dataset.resume) { if (S.view !== "multiplayer") go("multiplayer"); return onlineDo({ resume: t.dataset.resume }); }
     if (t.id === "openMods") return openMods(t.dataset.for === "lobby" ? "lobby" : "skirmish");
-    if (t.id === "modsRescan") { const r = Api.refreshMods ? await Api.refreshMods() : null; S.mods = await Api.mods(); drawMods(); return toast(r && !r.ok ? (r.error || "Not read") : "Mods read again", 2500); }
+    if (t.id === "modsRescan") { const r = Api.refreshMods ? await Api.refreshMods() : null; S.mods = await Api.mods(); drawMods(); return toast(r && !r.ok ? plainError(r.error, "Not read") : "Mods read again", 2500); }
     if (t.id === "refreshMaps") return refreshMaps(t);
     if (t.dataset.log) return showLog(t.dataset.log);
     if (t.id === "useGameDir") return setGameDir($("#gameDir").value);
@@ -1003,14 +1197,17 @@
     }
     if (t.dataset.field === "who") {
       const s = S.slots[+t.dataset.slot];
-      // (the player's own slot given to an AI or left open: they spectate, the user's ask of 2026-11-29; picking
+      // (the player's own slot given to an AI or left open: they spectate, as requested; picking
       // themselves in a slot again: they play)
+      const was = isArmy(s);
       if (t.value === "human") { S.slots.forEach((o) => { if (o.kind === "human") o.kind = "ai"; }); s.kind = "human"; S.spectate = false; }
       else {
         if (s.kind === "human") S.spectate = true;
         if (t.value === "open") s.kind = "open";
         else { s.kind = "ai"; s.ai = t.value.slice(3); }
       }
+      // (0.17: an AI or the player put in an open start takes a colour no army holds)
+      if (!was && isArmy(s)) joinColor(s);
       save(); return render();
     }
     if (t.dataset.field === "team") { S.slots[+t.dataset.slot].team = +t.value; save(); return render(); }  // (the map's team numbers)
@@ -1034,6 +1231,10 @@
     }
     if (t.id === "sizeSel") { S.size = t.value; save(); return drawDock(); }
     if (t.id === "hideModded") { S.hideModded = t.checked; store.set("hideModded", S.hideModded); return drawOnline(true); }
+    // (0.17: the games list's filters and sort, kept on this PC)
+    const mpFilter = MP_FILTERS.find(([, id]) => id === t.id);
+    if (mpFilter && mpFilter[0] !== "hideModded") { S.mp[mpFilter[0]] = t.checked; mpSave(); return drawOnline(true); }
+    if (t.id === "mpSort") { S.mp.sort = t.value; mpSave(); return drawOnline(true); }
     if (t.id === "vfDays" || t.id === "vfMin") return searchVault();
     if (t.id === "noticeMinutes") S.noticeMinutes = +t.value;
     if (t.id === "balanceSel" && t.value) { const how = t.value; t.value = ""; return balanceTeams(how); }
@@ -1049,6 +1250,7 @@
     if (t.id === "playerName") { S.playerName = t.value || "Commander"; save(); }
     if (t.id === "joinAddr") { S.joinAddr = t.value.trim(); store.set("joinAddr", S.joinAddr); }
     if (t.id === "onGameName") { S.hostName = t.value; store.set("hostName", S.hostName); }  // (kept when the panel is drawn again)
+    if (t.id === "mpSearch") { S.mp.q = t.value; mpSave(); putHtml($("#mpList"), mpListHtml(), true); }
     if (t.id === "lchat") S.chatDraft = t.value;
     // (launcher 0.12.0: searches that draw as you type; fields kept when the page is drawn again)
     if (t.id === "plSearch") { S.playerSearch = t.value; clearTimeout(S.plTimer); S.plTimer = setTimeout(loadPlayers, 300); }
@@ -1066,6 +1268,57 @@
   });
   // (the Multiplayer page's folded part kept open or shut when the page is drawn again: toggle doesn't bubble)
   document.addEventListener("toggle", (e) => { if (e.target.id === "mpMore") S.mpMore = e.target.open; }, true);
+  // (0.17) A game card: a double click or Enter joins it. The keys: Up and Down along the side bar, Left and Right along the
+  // Multiplayer page's tabs, the arrows (and Home, End) along the game cards, the details following.
+  document.addEventListener("dblclick", (e) => {
+    const c = e.target.closest && e.target.closest("[data-gcard]");
+    if (c) { e.preventDefault(); mpJoin(+c.dataset.gcard); }
+  });
+  document.addEventListener("keydown", (e) => {
+    const t = e.target;
+    if (!t || !t.closest || e.altKey || e.ctrlKey || e.metaKey) return;
+    const along = (all, i, keys) => {
+      const [back, fwd] = keys;
+      const k = e.key === back ? i - 1 : e.key === fwd ? i + 1 : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+      if (k === null) return null;
+      e.preventDefault();
+      return all[Math.max(0, Math.min(all.length - 1, k))];
+    };
+    if (t.classList.contains("sb-item") || t.id === "userChip") {
+      const all = [...document.querySelectorAll("#sidebar .sb-item, #userChip")];
+      const n = along(all, all.indexOf(t), ["ArrowUp", "ArrowDown"]);
+      if (n) n.focus();
+      return;
+    }
+    if (t.dataset.mptab) {
+      const all = [...document.querySelectorAll("[data-mptab]")];
+      const n = along(all, all.indexOf(t), ["ArrowLeft", "ArrowRight"]);
+      if (n) mpTab(n.dataset.mptab);
+      return;
+    }
+    if (t.dataset.gcard !== undefined) {
+      if (e.key === "Enter") { e.preventDefault(); return mpJoin(+t.dataset.gcard); }
+      const all = [...document.querySelectorAll("#mpList [data-gcard]")];
+      const i = all.indexOf(t);
+      // (in the cards' grid Up and Down go a row, by the cards across it; in the list, one)
+      const across = S.mp.layout === "list" ? 1 : Math.max(1, all.filter((c) => c.offsetTop === t.offsetTop).length);
+      const k = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 : e.key === "ArrowUp" ? i - across : e.key === "ArrowDown" ? i + across : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+      if (k === null) return;
+      e.preventDefault();
+      const n = all[Math.max(0, Math.min(all.length - 1, k))];
+      if (n && n !== t) { n.focus(); mpSelect(+n.dataset.gcard); }
+    }
+  });
+  // (0.17.0-test.2) Escape closes what is open over the page: the colours, a name's menu, the lobby's maps, the host's form
+  // (the dialogs close by themselves); the focus goes back where it was
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+    if (pop) { const from = pop._from; closePop(); if (from && document.contains(from)) from.focus(); return e.preventDefault(); }
+    const menu = document.getElementById("chatMenu");
+    if (menu) { closeChatMenu(); return e.preventDefault(); }
+    if (S.view === "multiplayer" && inLobby() && !S.mpBrowse && S.lobbyMaps) { S.lobbyMaps = false; render(); const b = $("#lobbyMaps"); if (b) b.focus(); return e.preventDefault(); }
+    if (S.view === "multiplayer" && S.mpHost && !inLobby()) { S.mpHost = false; putHtml($("#mpPane"), mpPaneHtml(), true); const b = $("#onHostOpen"); if (b) b.focus(); return e.preventDefault(); }
+  });
   // Enter in a sign-in or join field presses its button
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !e.target.id) return;
@@ -1081,7 +1334,11 @@
   document.addEventListener("mouseover", (e) => {
     const row = e.target.closest ? e.target.closest("table.slots tr[data-row]") : null;
     const k = row ? +row.dataset.row : -1;
-    document.querySelectorAll(".spot-mark").forEach((b) => b.classList.toggle("hover", +b.dataset.spot === k));
+    document.querySelectorAll(".spot-mark[data-spot]").forEach((b) => b.classList.toggle("hover", +b.dataset.spot === k));
+    // (0.17.0-test.2: a lobby start's card too)
+    const card = e.target.closest ? e.target.closest("[data-lrow]") : null;
+    const j = card ? +card.dataset.lrow : -1;
+    document.querySelectorAll(".spot-mark[data-lspot]").forEach((b) => b.classList.toggle("hover", +b.dataset.lspot === j));
   });
 
   let pop = null;
@@ -1097,35 +1354,82 @@
   calm();
   // (lobby: the online lobby's start, whose colours the server keeps one army's each)
   // The colours over the whole window, beside the swatch: inside a panel they were cut off at its edge (the panels'
-  // cut corners clip what they hold), so the bottom row's showed only a part (the user, 2026-11-30). Below the swatch,
+  // cut corners clip what they hold), so the bottom row's showed only a part (by request). Below the swatch,
   // or above it when there's no room below; closed when the page scrolls or is drawn again.
+  // (0.17: the Skirmish page's too: before, every colour could be picked there, another army's as well) A colour another
+  // army holds is shown taken, crossed and named, and can't be picked.
   function openPop(anchor, slot, lobby) {
     closePop();
     pop = document.createElement("div");
     pop.className = "color-pop";
-    const taken = lobby ? S.online.lobby.setup.slots.filter((x, k) => k !== slot && (x.kind === "player" || x.kind === "ai")).map((x) => x.color) : [];
-    pop.innerHTML = D.colors.map((c, i) => taken.includes(i + 1) ? `<button disabled style="background:${c}; opacity:.25" title="Another army's"></button>`
-      : lobby ? `<button data-lslot="${slot}" data-lcolor="${i + 1}" style="background:${c}" title="Colour ${i + 1}"></button>`
-      : `<button data-slot="${slot}" data-color="${i + 1}" style="background:${c}" title="Colour ${i + 1}"></button>`).join("");
+    pop.setAttribute("role", "listbox");
+    pop.setAttribute("aria-label", "Army colour");
+    const owners = lobby
+      ? colorOwners(S.online.lobby.setup.slots, slot, (x) => (x.kind === "ai" ? aiName(nowAI(x.ai)) : (lobbyMember(x.user) || {}).name || x.seat_name || "A player"))
+      : colorOwners(S.slots, slot, (x) => (x.kind === "human" ? S.playerName + " (you)" : aiName(x.ai)));
+    const mine = lobby ? (S.online.lobby.setup.slots[slot] || {}).color : (S.slots[slot] || {}).color;
+    pop.innerHTML = D.colors.map((c, i) => owners[i + 1] ? `<button class="taken" disabled aria-disabled="true" style="--c:${c}" title="Taken: ${esc(owners[i + 1])}" aria-label="Colour ${i + 1}, taken by ${esc(owners[i + 1])}"></button>`
+      : lobby ? `<button data-lslot="${slot}" data-lcolor="${i + 1}" class="${mine === i + 1 ? "mine" : ""}" style="--c:${c}" title="Colour ${i + 1}" aria-label="Colour ${i + 1}"></button>`
+      : `<button data-slot="${slot}" data-color="${i + 1}" class="${mine === i + 1 ? "mine" : ""}" style="--c:${c}" title="Colour ${i + 1}" aria-label="Colour ${i + 1}"></button>`).join("");
     document.body.appendChild(pop);
+    pop._from = anchor;
     const r = anchor.getBoundingClientRect();
     const w = pop.offsetWidth, h = pop.offsetHeight;
-    const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w));
+    // (under the swatch, ending at it as in Skirmish's colour column; one at a page's left, as a lobby's, opens to the
+    // right instead of over the side bar)
+    const pageLeft = ($("#view") || document.body).getBoundingClientRect().left + 8;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w < pageLeft ? r.left : r.right - w));
     const top = r.bottom + 6 + h <= window.innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - h - 6);
     pop.style.left = left + "px"; pop.style.top = top + "px";
+    const first = pop.querySelector("button.mine") || pop.querySelector("button:not(:disabled)");
+    if (first) first.focus({ preventScroll: true });
   }
   function closePop() { if (pop) { pop.remove(); pop = null; } }
 
+  // (the LAN tab: the game's own LAN screen, a friend's address, the games on this network, direct connection)
+  function lanTabHtml() {
+    const e = lanEngine();
+    const ok = ready(e);
+    const why = !e ? "This copy can't play LAN games." : !installed(e) ? "The game isn't installed yet: press Continue below."
+      : missingFor(e).length ? "One more download first: press Continue below." : "";
+    const port = (S.lan && S.lan.port) || 16010;
+    const addr = S.lan && S.lan.address;
+    return `<div class="panel"><div class="panel-head"><span class="panel-title">Local network</span>
+      <span class="faint" style="font-size:12px">Games on your network are looked for every few seconds</span></div>
+      <div class="panel-body">
+        <div class="cards" style="margin-bottom:16px">
+          <div class="card" style="padding:0"><span class="tag accent">Host or find</span><h3>The LAN screen</h3>
+            <p>Opens the game's LAN screen. Press Create to host: friends on your network see your game in the list.</p>
+            <div style="margin-top:12px"><button class="btn primary" id="lanOpen" ${ok ? "" : "disabled"}>Open the LAN screen</button></div></div>
+          <div class="card" style="padding:0"><span class="tag accent">Join</span><h3>By address</h3>
+            <p>Your friend's address and port. The game opens with them filled in: press Connect.</p>
+            <div class="row" style="margin-top:12px"><input type="text" id="joinAddr" placeholder="192.168.1.20:${port}" value="${esc(S.joinAddr || "")}" spellcheck="false">
+              <button class="btn" id="lanJoin" ${ok ? "" : "disabled"}>Join</button></div></div>
+        </div>
+        ${why ? `<div class="faint" style="margin-bottom:10px">${esc(why)}</div>` : ""}
+        <div class="lbl">Games on your network</div>
+        <div id="lanGames">${lanGamesHtml(ok)}</div></div></div>
+    <details class="more" id="mpMore" ${S.mpMore ? "open" : ""}><summary>Direct connect and troubleshooting</summary>
+      <div class="cards" style="margin-top:12px">
+        <div class="panel card"><span class="tag accent">Internet</span><h3>Host without the server</h3>${internetCard(port)}</div>
+        <div class="panel card"><span class="tag">This PC</span><h3>Your network</h3>
+          <p>${addr ? `Your address on this network: <b>${esc(addr)}</b>. A friend on it joins your game at <b>${esc(addr)}:${port}</b>. For friends who join by address, untick Auto Port in the LAN screen so your game uses port ${port}.` : "Your address on this network wasn't found. Windows' <b>ipconfig</b> shows it, as IPv4 Address."}</p>
+          <p class="faint" style="margin-top:8px">${firewallNote(S.lan && S.lan.network)} Every player needs the same version of this launcher and their own copy of Forged Alliance: the lobby checks, and says what differs.</p></div>
+        <div class="panel card"><span class="tag">Maps</span><h3>Share your maps</h3>
+          <p>While on, players on this network can fetch the maps in your own maps folder from this launcher (port 16012). The game's own maps are never passed on: every player has them.</p>
+          <div style="margin-top:12px"><button class="btn ${S.sharing ? "primary" : ""}" id="mapShare">${S.sharing ? "Sharing your maps: on" : "Share your maps: off"}</button></div></div>
+      </div></details>`;
+  }
   // The games the network's hosts answered with (lan_games, every 4 s while the page is open): only that list is
   // drawn again, so that typing in the address field goes on
   function lanGamesHtml(ok) {
     const list = S.lanGames;
-    if (!list) return `<div class="faint">Looking…</div>`;
-    if (!list.length) return `<div class="faint">No game is being hosted on this network right now. A game hosted from the LAN screen shows here.</div>`;
+    if (!list) return listState("loading", "Looking for games on this network…");
+    if (!list.length) return listState("empty", "No LAN games right now", "A game hosted from the game's LAN screen on this network shows here. Host one with Open the LAN screen.");
     return `<table class="slots"><thead><tr><th>Game</th><th>Host</th><th>Map</th><th>Players</th><th>Address</th><th></th></tr></thead><tbody>
       ${list.map((g) => {
         const m = S.maps.find((x) => (x.folder || "").toLowerCase() === (g.map || "").toLowerCase());
-        return `<tr><td>${esc(g.name || "(no name)")}</td><td>${esc(g.host || "")}</td>
+        return `<tr><td class="cut">${esc(g.name || "Unnamed game")}</td><td>${esc(g.host || "")}</td>
           <td>${m ? esc(m.name) : `${esc(g.map || "?")} <span class="tag soon">You don't have it</span>
             <button class="btn ghost" data-getmap="${esc(g.map || "")}" data-from="${esc(g.address)}" title="From the host's launcher, if it shares its maps">Get it</button>`}</td>
           <td>${g.players != null ? esc(String(g.players)) : ""}</td><td class="faint">${esc(g.address)}${g.thisPc || (S.lan && S.lan.address && g.address.startsWith(S.lan.address + ":")) ? " (this PC)" : ""}</td>
@@ -1140,6 +1444,7 @@
     S.lanGames = list;
     const el = $("#lanGames");
     if (el && S.view === "multiplayer") el.innerHTML = lanGamesHtml(ready(lanEngine()));
+    if (S.view === "multiplayer") putHtml($("#mpTabs"), mpTabsHtml(), true);  // (0.17: the LAN tab's count)
   }
   // ---- the online lobby, in the launcher (step 6 task E, 2026-11-30: "It should be just like skirmish") ----
   // The server holds its setup (map, options, starts); this page shows it as Skirmish shows a battle. The host changes
@@ -1177,6 +1482,11 @@
     if (st.resume && !l.save_ready) out.push("The saved game is still going to the server.");
     return out;
   }
+  // The lobby (0.17.0-test.2, laid out as the Multiplayer page's details of a game, as the community client presents
+  // them): its head (name, marks, code, Browse games, Leave); one bar with what the host changes (the map, the teams'
+  // balance, the mods) and where the lobby stands (who is not Ready yet); the armies as columns by team, each start a card
+  // (colour, faction, name, rating, Ready or not), the open starts under them; the chat with who is here; beside them the
+  // map with its starts and the options and mods as a list, the host's as choices. Launch or Ready is the dock's button.
   function lobbyView() {
     const o = S.online, l = o.lobby, st = l.setup;
     const resume = st.resume || null;  // (a saved game resumed: its map, options and armies the save's; task F)
@@ -1189,85 +1499,120 @@
     const mine = st.slots.find((x) => x.kind === "player" && x.user === o.me);
     const watchers = st.observers || [];
     const hostName = (lobbyMember(l.host_id) || {}).name || l.host || "";
-    const modNames = (st.mods || []).map((x) => ((S.mods.find((y) => y.uid === x.uid) || x.info || {}).name || x.uid));
     const lines = (o.lines || []).slice(-6);
-    const right = `<div class="row">${l.code ? `<span class="code-box small" title="Friends join with this code">${esc(l.code)}</span>` : ""}<button class="btn" id="onLeave">Leave lobby</button></div>`;
-    return `${pageHead(l.locked ? "Locked lobby" : "Open lobby", l.name || "Online game", `Host <b>${esc(hostName)}</b> · ${l.locked ? "only players with the code can join" : "in the lobby list, and the code works too"}${l.version ? ` · game ${esc(l.version)}` : ""}`, right)}
-      ${resume ? `<div class="panel" style="margin-bottom:16px"><div class="panel-body" style="padding-top:14px"><b>Resuming a saved game: ${esc(resume.name || "")}</b>
-        <span class="muted">${resume.saved ? ` · saved ${esc(new Date(resume.saved * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}` : ""}${resume.saved_by ? ` by ${esc(resume.saved_by)}` : ""}.
-        Each player takes their seat back; anyone may take an empty one. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div></div>` : ""}
-      ${o.notice ?`<div class="panel crash-note"><div class="panel-body" style="padding-top:14px"><b>The last start was called off.</b> <span class="muted">${esc(o.notice)}</span></div></div>` : ""}
-      ${starting ? `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
-        <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}
-      <div class="play">
-        <div style="display:grid; gap:16px; align-content:start">
-          <div class="panel"><div class="panel-head"><span class="panel-title">Lobby</span><span class="faint" style="font-size:12px">${l.members.length} here · ${st.slots.length} starts</span></div>
-            <div class="panel-body">
-              <div class="lobby-members">${l.members.map((x) => `<div class="lm"><b>${nameLink(x.name)}</b>${x.rated ? ` <span class="faint" title="Rating">${x.rating}</span>` : ""}${x.ping != null ? ` <span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? ` <span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? ` <span class="tag mag">Host</span>` : x.ready ? ` <span class="tag accent">Ready</span>` : ` <span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? ` <span class="tag soon">game ${esc(x.version || "?")}</span>` : ""}${lobbyHost() && x.id !== l.host_id && !starting ? ` <button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away">Remove</button>` : ""}</div>`).join("")}</div>
-              <div class="chat-log" id="chatLog">${(o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" ? `<div class="cl"><b>${esc(c.name)}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("")}</div>
-              <div class="row" style="gap:8px; margin-top:10px"><input type="text" id="lchat" placeholder="Say something" maxlength="300" value="${esc(S.chatDraft || "")}" style="flex:1"><button class="btn" id="lchatSend">Send</button></div>
-            </div></div>
-          ${host && !starting ? `<div class="panel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></div>
-            <div class="panel-body">
-              <div class="filters">
-                <input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
-                <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
-              </div>
-              <div class="map-grid">${maps.map((x) => mapCard(x, st.map, "data-lmap")).join("")}</div>
-            </div></div>` : ""}
-        </div>
-        <div style="display:grid; gap:16px; align-content:start">
-          <div class="panel"><div class="setup-top">
-            ${m ? `<div><div class="map-spots"><img src="${esc(preview(m))}" alt="">${lobbySpots(m, st, starting)}</div>
-              <div class="spot-hint">Numbers are teams. Click an open start to take it.</div></div>` : `<div></div>`}
-            <div>
-              <div class="panel-title">The map</div>
-              <h2>${esc(m ? m.name : st.map)}</h2>
-              <div class="desc">${m ? esc(m.description) : `<b style="color:var(--yellow)">You don't have this map.</b> Put it in your maps folder (Maps, Open maps folder), then Look for new maps.`}</div>
-              <div class="facts">${m ? `<span class="tag accent">${m.km} km</span><span class="tag">${m.players} start spots</span>` : ""}${modNames.length ? `<span class="tag">Mods: ${esc(modNames.join(", "))}</span>` : ""}</div>
-            </div></div></div>
-          <div class="panel"><div class="panel-head"><span class="panel-title">Armies${l.queue ? ` <span class="tag mag">Ranked 1v1</span>` : ""}</span>
-            <div class="presets">${host && !starting && !l.queue ? balanceHtml() : ""}${mine && !starting && !l.queue ? `<button class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div></div>
-            <div class="panel-body"><table class="slots"><thead><tr><th>Start</th><th>Player</th><th>Faction</th><th>Team</th><th>Colour</th><th></th></tr></thead>
-              <tbody>${st.slots.map((x, i) => lobbySlotRow(x, i, host, starting)).join("")}</tbody></table>
-              <div class="faint" style="font-size:12.5px; margin-top:10px">${watchers.length ? `Watching: <b>${watchers.map((u) => esc((lobbyMember(u) || {}).name || "?")).join(", ")}</b>. ` : ""}${mine ? "" : "You're watching: take an open start to play."}</div></div></div>
-          <div class="panel"><div class="panel-head"><span class="panel-title">Game options</span><span class="row" style="gap:10px"><span class="faint" style="font-size:12px">${host ? "Yours to set, as the host" : "Set by the host"}</span>
-            <button class="btn ghost" id="openMods" data-for="lobby" title="The mods in this battle: the host picks, every player needs them">Mods${(st.mods || []).length ? ` · ${st.mods.length} on` : ""}</button></span></div>
-            <div class="panel-body"><div class="opts">${groups.map((g) => `<div class="opt-group">${esc(g)}</div>` + optList(options.ReforgedMode).filter((x) => x.group === g).map((x) => `<div class="opt ${x.key === "RemasterSimOrder" ? "hl" : ""}"><label class="lbl" title="${esc(x.help || "")}">${esc(x.label)}</label>
-              <select data-lopt="${esc(x.key)}" ${host && !starting ? "" : "disabled"}>${optValues(x, options.ReforgedMode).map(([k, t]) => `<option value="${esc(k)}" ${String(options[x.key]) === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>`).join("")).join("")}</div>
-              ${restrictHtml(options.RestrictedCategories, host && !starting)}</div></div>
-        </div>
+    const problems = lobbyProblems(l);
+    const missing = lobbyMissing();  // (a guest's own: Ready waits for these)
+    const others = l.members.filter((x) => x.id !== l.host_id);
+    const readyN = others.filter((x) => x.ready).length;
+    const me = lobbyMe();
+    // (the head: the lobby's name and marks; its code, the games list a click away, the player staying in their lobby)
+    const marks = `${l.locked ? `<span class="tag" title="Only players with its code can join">Locked</span>` : `<span class="tag accent" title="Listed in Custom games">Open</span>`}${l.queue ? `<span class="tag mag">Ranked 1v1</span>` : ""}${resume ? `<span class="tag mag">Resumed</span>` : ""}${starting ? `<span class="tag accent">Starting</span>` : ""}`;
+    const right = `${l.code ? `<span class="code-box small" title="Friends join with this code">${esc(l.code)}</span>` : ""}${starting || l.queue ? "" : `<button class="btn ghost" id="mpBrowse" title="The games list; you stay in this lobby">Browse games</button>`}<button class="btn" id="onLeave">Leave lobby</button>`;
+    const note = `Host ${nameLink(hostName)} · ${esc(m ? m.name : st.map)} · ${l.locked ? "only players with the code can join" : "listed in Custom games, and the code works too"}${l.version ? ` · Game ${esc(l.version)}` : ""}`;
+    // (where the lobby stands, in words, beside the host's controls)
+    const state = starting ? "The game is starting." : lobbyHost() ? (problems.length ? problems[0] : "Everyone is ready. Press Launch below.")
+      : !mine ? "You're watching. Take an open start to play." : missing.length ? missing[0] : me.ready ? "You're ready. Waiting for the host to launch." : "Press Ready below when you're set.";
+    const ok = starting || (lobbyHost() ? !problems.length : !!me.ready && !missing.length);
+    const modsN = (st.mods || []).length;
+    const bar = `<div class="lobby-bar" id="lobbyBar">
+        <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}` : ""}
+          <button type="button" class="btn ${host && !starting ? "" : "ghost"}" id="openMods" data-for="lobby" title="${host && !starting ? "The mods in this battle: you pick, every player needs them" : "The mods the host picked"}">Mods${modsN ? ` · ${modsN} on` : ""}</button>
+          ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
+        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
       </div>`;
+    const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></div>
+        <div class="panel-body"><div class="filters"><input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
+          <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div></div>
+          <div class="map-grid lobby-map-grid">${maps.map((x) => mapCard(x, st.map, "data-lmap")).join("") || noMapHtml()}</div></div></div>` : "";
+    // (the armies by team, each team a column; the open and closed starts under them)
+    const armies = st.slots.map((x, i) => [x, i]).filter(([x]) => isArmy(x));
+    const keys = [...new Set(armies.map(([x]) => x.team || 0))].sort((a, b) => (a || 9) - (b || 9));
+    const cols = keys.map((k) => `<div class="lt-col" data-team="${k}"><div class="pt-head">${k ? "Team " + k : keys.length === 1 ? "Free for all" : "No team"}</div>${armies.filter(([x]) => (x.team || 0) === k).map(([x, i]) => lobbySlotCard(x, i, host, starting)).join("")}</div>`).join("");
+    const open = st.slots.map((x, i) => [x, i]).filter(([x]) => !isArmy(x));
+    const openHtml = open.length ? `<div class="lt-open"><div class="pt-head">Open starts</div><div class="lt-open-grid">${open.map(([x, i]) => lobbySlotCard(x, i, host, starting)).join("")}</div></div>` : "";
+    const armiesPanel = `<section class="panel lobby-armies" aria-label="Armies"><div class="panel-head"><span class="panel-title">Armies</span><span class="faint" style="font-size:12px">${armies.length} of ${st.slots.length} starts</span></div>
+        <div class="panel-body"><div class="lobby-teams">${cols}</div>${openHtml}
+          ${watchers.length ? `<div class="lt-watch faint">Watching: <b>${watchers.map((u) => esc((lobbyMember(u) || {}).name || "?")).join(", ")}</b></div>` : ""}</div></section>`;
+    // (the chat, with who is here: their ping and PC's speed, Host, Ready or not; the host's Remove)
+    const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${nameLink(x.name)}</span>${x.rated ? `<span class="faint" title="Rating">${x.rating}</span>` : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away">Remove</button>` : ""}</div>`).join("");
+    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" ? `<div class="cl"><b>${esc(c.name)}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
+    const chatPanel = `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
+        <div class="panel-body"><div class="lobby-members">${members}</div>
+          <div class="chat-log" id="chatLog" aria-live="polite">${chatLines}</div>
+          <div class="row lobby-say"><input type="text" id="lchat" placeholder="Say something to the lobby" maxlength="300" value="${esc(S.chatDraft || "")}" aria-label="Chat to the lobby"><button class="btn" id="lchatSend">Send</button></div></div></section>`;
+    // (the map with its starts: an open one taken with a click)
+    const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt="">${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span>${esc(m ? m.name : st.map)}</span></div>`}
+        <div class="pane-body"><h2 class="pane-title">${esc(m ? m.name : st.map)}</h2>
+          <div class="pane-sub">${m ? `${m.km} km · ${m.players} starts` : ""}</div>
+          ${m ? `<div class="lobby-desc">${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
+          <div class="spot-hint">Numbers are teams. Click an open start to take it.</div></div></section>`;
+    // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
+    const optRows = groups.map((g) => {
+      const rows = optList(options.ReforgedMode).filter((x) => x.group === g).map((x) => {
+        const v = String(options[x.key]);
+        const changed = v !== String(x.def);
+        const text = (optValues(x, options.ReforgedMode).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
+        return host && !starting
+          ? `<label class="lo-row ${changed ? "changed" : ""}"><span class="lo-k" title="${esc(x.help || "")}">${esc(x.label)}</span><select data-lopt="${esc(x.key)}">${optValues(x, options.ReforgedMode).map(([k, t]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`
+          : `<div class="lo-row ${changed ? "changed" : ""}"><span class="lo-k" title="${esc(x.help || "")}">${esc(x.label)}</span><span class="lo-v">${esc(text)}</span></div>`;
+      }).join("");
+      return rows ? `<div class="opt-group">${esc(g)}</div>${rows}` : "";
+    }).join("");
+    const rc = String(options.RestrictedCategories || "").split(",").filter(Boolean);
+    const restrict = host && !starting ? restrictHtml(options.RestrictedCategories, true)
+      : `<div class="opt-group">Unit restrictions</div><div class="lo-row ${rc.length ? "changed" : ""}"><span class="lo-v lo-wide">${rc.length ? esc(rc.map((k) => (D.restrictions.find(([x]) => x === k) || [k, k])[1]).join(", ")) : "None: every unit can be built"}</span></div>`;
+    const modList = (st.mods || []).map((x) => `<div class="pane-mod"><b>${esc(lobbyModName(x))}</b>${S.mods.some((y) => y.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("");
+    const optsPanel = `<section class="panel lobby-opts" aria-label="Options and mods"><div class="panel-head"><span class="panel-title">Options</span><span class="faint" style="font-size:12px">${host && !starting ? "Yours to set, as the host" : "Set by the host"}</span></div>
+        <div class="panel-body"><div class="lo-list">${optRows}</div>${restrict}
+          <div class="opt-group">Mods</div>${modList || `<p class="faint pane-p">None: the game as it is.</p>`}</div></section>`;
+    const notes = `${resume ? `<div class="mp-banner"><b>Resuming a saved game: ${esc(resume.name || "")}</b><span>${resume.saved ? `Saved ${esc(new Date(resume.saved * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}` : ""}${resume.saved_by ? ` by ${esc(resume.saved_by)}` : ""}. Each player takes their seat back; anyone may take an empty one. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div>` : ""}
+      ${o.notice ? `<div class="mp-banner warn" role="alert"><b>The last start was called off.</b><span>${esc(plainError(o.notice, "Try again."))}</span></div>` : ""}
+      ${starting ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
+        <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}`;
+    return `${pageHead(l.name || "Online game", note, right, marks)}${notes}${bar}${chooser}
+      <div class="lobby"><div class="lobby-main">${armiesPanel}${chatPanel}</div><div class="lobby-side">${mapPanel}${optsPanel}</div></div>`;
   }
-  // A start's row: what the viewer may change of it is a control, the rest is text
-  function lobbySlotRow(x, i, host, starting) {
+  // A start's faction as a badge (its logo in the faction's colour), where it can't be changed
+  function facBadge(id) {
+    const f = D.factions.find((y) => y.id === id) || D.factions.find((y) => y.id === 0) || D.factions[0];
+    const logo = f.key === "random" ? (Object.keys(S.logos).length ? RANDOM_LOGO : "") : S.logos[f.key];
+    return `<span class="pt-fac" style="--fc:${f.color}" title="${esc(f.name)}">${logo ? `<i class="fac-logo" style="--logo:url('${logo}')"></i>` : esc(f.name[0])}</span>`;
+  }
+  // A start's card: its colour, faction, who is in it, their rating and Ready or not; what the viewer may change of it is a
+  // control (the host: who sits there, an AI's faction, every army's team; a player: their own faction, team and colour)
+  function lobbySlotCard(x, i, host, starting) {
     const o = S.online, l = o.lobby;
     const resume = !!l.setup.resume;  // (a saved game resumed: its armies fixed, only who sits where; task F)
     const own = x.kind === "player" && x.user === o.me;
-    const army = x.kind === "player" || x.kind === "ai";
-    const sitter = (lobbyMember(x.user) || {}).name;
+    const army = isArmy(x);
+    const mem = lobbyMember(x.user);
+    const sitter = (mem || {}).name;
     const who = resume && x.kind === "player"
-      ? (x.seat_name || "Player") + (x.user ? (x.user !== x.seat_of ? ` · played by ${sitter || "?"}` : "") + (own ? " (you)" : "") : " · empty")
+      ? (x.seat_name || "Player") + (x.user ? (x.user !== x.seat_of ? ` · played by ${sitter || "?"}` : "") + (own ? " (you)" : "") : " · empty seat")
       : x.kind === "player" ? (sitter || "Player") + (own ? " (you)" : "") : x.kind === "ai" ? aiName(nowAI(x.ai)) : x.kind === "closed" ? "Closed" : "Open";
-    const aiGroups = [...new Set(aiList((S.online.lobby.setup.options || {}).ReforgedMode).map((a) => a.group))];
+    const mode = (l.setup.options || {}).ReforgedMode;
+    const aiGroups = [...new Set(aiList(mode).map((a) => a.group))];
     const free = resume ? x.kind === "player" && !x.user : x.kind === "open";
-    const sit = free && !starting ? ` <button class="btn ghost tiny" data-ltake="${x.spot}">Sit here</button>` : "";
+    const sit = free && !starting ? `<button class="btn ghost tiny" data-ltake="${x.spot}">Sit here</button>` : "";
     if (resume) host = false;  // (nothing of a resumed game's armies is the host's to change)
-    const player = host && !starting ? `<select data-lslot="${i}" data-lfield="who">
+    const name = host && !starting ? `<select data-lslot="${i}" data-lfield="who" aria-label="Start ${x.spot}: who plays">
         ${x.kind === "player" ? `<option value="keep" selected>${esc(who)}</option>` : ""}
-        ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList((S.online.lobby.setup.options || {}).ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${x.kind === "ai" && nowAI(x.ai) === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
+        ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(mode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${x.kind === "ai" && nowAI(x.ai) === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
         <option value="open" ${x.kind === "open" ? "selected" : ""}>${x.kind === "player" ? "Open (they watch)" : "Open"}</option>
-        <option value="closed" ${x.kind === "closed" ? "selected" : ""}>Closed</option></select>${sit}`
-      : `<span class="${army ? "" : "faint"}">${esc(who)}</span>${sit}`;
+        <option value="closed" ${x.kind === "closed" ? "selected" : ""}>Closed</option></select>`
+      : `<span class="ls-who ${army ? "" : "faint"}" title="${esc(who)}">${x.kind === "player" && x.user && !own ? nameLink(sitter || "Player") : esc(who)}</span>`;
     const canFaction = !starting && !resume && (own || (host && x.kind === "ai"));
     const canTeam = !starting && !resume && (own || (host && army));
-    const off = army ? "" : "style=\"opacity:.35; pointer-events:none\"";
-    const facs = `<div class="factions" ${off}>${facButtons(x.faction, (f) => (canFaction ? `data-lslot="${i}" data-lfaction="${f.id}"` : "disabled"))}</div>`;
-    const team = `<select data-lslot="${i}" data-lfield="team" ${off} ${canTeam ? "" : "disabled"}>${["FFA", "1", "2", "3", "4"].map((t, k) => `<option value="${k}" ${x.team === k ? "selected" : ""}>${k ? "Team " + t : t}</option>`).join("")}</select>`;
-    const sw = army ? `<button class="swatch" ${canFaction ? `data-lslot="${i}" data-lswatch="1"` : "disabled"} style="background:${D.colors[(x.color || 1) - 1]}" title="Colour"></button>` : "";
-    const state = x.kind === "player" && !x.user ? `<span class="tag soon">AI</span>`
-      : x.kind === "player" ? (x.user === l.host_id ? `<span class="tag mag">Host</span>` : (lobbyMember(x.user) || {}).ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`) : "";
-    return `<tr data-lrow="${i}"><td class="spot">${x.spot}</td><td>${player}</td><td>${facs}</td><td style="width:110px">${team}</td><td style="width:50px; position:relative">${sw}</td><td style="width:90px">${state}</td></tr>`;
+    const colour = army ? (canFaction ? `<button class="swatch" data-lslot="${i}" data-lswatch="1" style="background:${D.colors[(x.color || 1) - 1]}" title="Colour: pick another" aria-label="Start ${x.spot}'s colour"></button>`
+      : `<span class="swatch still" style="background:${D.colors[(x.color || 1) - 1]}" title="Colour ${x.color}"></span>`) : `<span class="swatch none" aria-hidden="true"></span>`;
+    const rating = x.kind === "player" && x.user ? (mem && mem.rated ? `<b title="Rating">${mem.rating}</b>` : `<span class="faint" title="No rated game yet">Unrated</span>`) : x.kind === "ai" ? `<span class="tag" title="A computer player">AI</span>` : "";
+    const state = x.kind === "player" && !x.user ? `<span class="tag soon" title="An AI plays it unless someone sits here">AI</span>`
+      : x.kind === "player" ? (x.user === l.host_id ? `<span class="tag mag">Host</span>` : (mem || {}).ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`) : "";
+    const facs = canFaction ? `<div class="factions">${facButtons(x.faction, (f) => `data-lslot="${i}" data-lfaction="${f.id}"`)}</div>` : "";
+    const team = canTeam ? `<select data-lslot="${i}" data-lfield="team" aria-label="Start ${x.spot}'s team">${["FFA", "1", "2", "3", "4"].map((t, k) => `<option value="${k}" ${x.team === k ? "selected" : ""}>${k ? "Team " + t : t}</option>`).join("")}</select>` : "";
+    return `<div class="ls ${own ? "you" : ""} ${army ? "" : "open"}" data-lrow="${i}">
+        <div class="ls-top"><span class="ls-spot" title="Start ${x.spot}">${x.spot}</span>${colour}${army && !canFaction ? facBadge(x.faction) : ""}<span class="ls-name">${name}</span>${rating ? `<span class="ls-rating">${rating}</span>` : ""}${state}${sit}</div>
+        ${facs || team ? `<div class="ls-ctl">${facs}${team}</div>` : ""}</div>`;
   }
   // The starts on the map's preview, as the Skirmish page shows them; an open one taken with a click
   function lobbySpots(m, st, starting) {
@@ -1285,12 +1630,12 @@
       const style = `left:${left.toFixed(2)}%; top:${top.toFixed(2)}%;${army ? ` background:${D.colors[(x.color || 1) - 1]}` : ""}`;
       const cls = ["spot-mark", army ? "" : "open", you ? "you sel" : ""].join(" ");
       const take = (st.resume ? x.kind === "player" && !x.user : x.kind === "open") && !starting ? `data-ltake="${x.spot}"` : "";
-      return `<button class="${cls}" ${take} style="${style}" title="${esc(`Start ${k + 1}: ${who}${army ? (team ? " · Team " + team : " · free for all") : ""}`)}">${team}</button>`;
+      return `<button class="${cls}" ${take} data-lspot="${k}" style="${style}" title="${esc(`Start ${k + 1}: ${who}${army ? (team ? " · Team " + team : " · free for all") : ""}`)}" aria-label="${esc(`Start ${k + 1}: ${who}`)}">${team}</button>`;
     }).join("");
   }
   async function lobbyChange(op, mine) {
     const r = await Api.onlineChange(op, mine);
-    if (!r.ok) toast(r.error || "That didn't work.", 6000);
+    if (!r.ok) toast(plainError(r.error, "That didn't work."), 6000);
     else if (r.lobby && S.online) S.online.lobby = r.lobby;
     if (S.view === "multiplayer") render();
   }
@@ -1307,13 +1652,13 @@
     S.chatDraft = "";
     el.value = "";
     const r = await Api.onlineChat(text);
-    if (!r.ok) { toast(r.error || "Not sent.", 4000); S.chatDraft = text; }
+    if (!r.ok) { toast(plainError(r.error, "Not sent."), 4000); S.chatDraft = text; }
     refreshOnline(true);
   }
   async function lobbyReady() {
     const me = lobbyMe();
     const r = await Api.onlineChange({ ready: !me.ready }, true);
-    if (!r.ok) toast(r.error || "That didn't work.", 5000);
+    if (!r.ok) toast(plainError(r.error, "That didn't work."), 5000);
     else if (r.lobby) S.online.lobby = r.lobby;
     render();
   }
@@ -1326,21 +1671,20 @@
     // (a resumed game's setup is the save's: the launcher writes it with its own copy of the save; task F)
     const session = l.setup.resume ? "GameConfig = {}\n" : Session.toLua(Session.fromLobby(l));
     const r = await Api.onlineLaunch(session, l.setup.rev);
-    if (!r.ok) toast(r.error || "Not launched.", 8000);
+    if (!r.ok) toast(plainError(r.error, "Not launched."), 8000);
     else toast("Launching: every player's game starts…", 4000);
     refreshOnline(true);
   }
 
   // ---- online play (step 6, 2026-11-30): our server's lobbies, open or locked with a code ----
-  // The Online panel's inside, by what the server says of this copy (Api.onlineInfo): not set up; signed out (sign in,
-  // or sign up with an invite code); signed in (host, join with a code, the open lobbies); in a lobby (its code, the
-  // game's steps, Leave). Only this panel is drawn again as things change, and not while one of its fields is typed in.
-  function onlineHtml() {
-    const o = S.online;
-    if (!o) return `<div class="faint">Connecting…</div>`;
-    if (!o.configured) return `<div class="faint">Online play isn't set up in this copy: it has no server's address.</div>`;
-    if (!o.user) {
-      return `<div class="signin-grid">
+  // ---- the Multiplayer page (launcher 0.17, 2026-12-09) ----
+  // Its tabs: Custom games (the server's open lobbies, as cards or a list, and the picked one's details), Ranked 1v1 (the
+  // queue), Live (battles watched a few minutes behind) and LAN. Each part is drawn on its own as things change
+  // (drawOnline), never one with a field being typed in; a change of its shape (signed in or out, another tab) draws the
+  // whole page.
+  // The sign-in and sign-up forms, signed out
+  function signinHtml() {
+    return `<div class="signin-grid">
         <div class="signin-card"><h3>Sign in</h3><div class="faint" style="font-size:12.5px">With the account you made here.</div>
           <div class="fields"><input type="text" id="onName" placeholder="Name" spellcheck="false" autocomplete="username">
             <input type="password" id="onPass" placeholder="Password" autocomplete="current-password"></div>
@@ -1357,82 +1701,440 @@
         <div class="faint" style="font-size:12.5px; grid-column:1 / -1">Your password goes only to the game's server, which keeps a scrambled form of it.
           Privacy: the server keeps your account name, your games and their replays, your friends list, chat lines (the Reforged chat's newest 1,000; a private chat's for 90 days), reports, and the
           internet address you connect from (to stop abuse). Nothing is sold or shared. Ask the server's admin to delete your account and its data.</div></div>`;
-    }
-    if (o.running || o.lobby) {
-      const l = o.lobby || {};
-      const lines = (o.lines || []).slice(-8);
-      const lm = S.maps.find((x) => (x.folder || "").toLowerCase() === (l.map || "").toLowerCase());
-      return `<div class="online-lobby">
+  }
+  // A game of this copy's that runs outside a lobby page (its steps), as before 0.17
+  function runningHtml() {
+    const o = S.online, l = o.lobby || {};
+    const lines = (o.lines || []).slice(-8);
+    const lm = mapByFolder(l.map);
+    return `<div class="online-lobby">
         <div><div class="lbl">${l.locked ? "Locked lobby" : "Open lobby"}</div><h3 style="margin:2px 0 6px; font-size:22px; text-transform:uppercase; letter-spacing:.06em">${esc(l.name || "Online game")}</h3>
           <div class="muted">${esc(lm ? lm.name : l.map || "")} · host ${esc(l.host || "")}</div>
           ${l.code ? `<div class="code-box" title="Friends join with this code">${esc(l.code)}</div>
-            <div class="faint" style="font-size:12.5px">${l.locked ? "Only players with this code can join. Give it to your friends." : "Anyone signed in can join from the lobby list. The code works too."}</div>` : ""}
+            <div class="faint" style="font-size:12.5px">${l.locked ? "Only players with this code can join. Give it to your friends." : "Anyone signed in can join from the games list. The code works too."}</div>` : ""}
           <div style="margin-top:14px"><button class="btn" id="onLeave">Leave and close the game</button></div></div>
         <div><div class="lbl">What's happening</div>
           <ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul>
           <div class="faint" style="font-size:12.5px">Your online game is running. When it ends, its replay goes to the vault.</div></div></div>`;
-    }
-    const m = mapOf(S.map);
+  }
+
+  const MP_TABS = [["custom", "Custom games"], ["ranked", "Ranked 1v1"], ["live", "Live"], ["lan", "LAN"]];
+  const MP_FILTERS = [["hideFull", "mpHideFull", "Hide full"], ["hideModded", "hideModded", "Hide modded"], ["hideOther", "mpHideOther", "Hide other builds"],
+    ["hidePlaying", "mpHidePlaying", "Hide battles under way"], ["friendsOnly", "mpFriends", "Friends' games only"]];
+  const MP_SORTS = [["players", "Most players"], ["newest", "Newest"], ["rating", "Highest rating"]];
+  const ICON_GRID = `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5"/><rect x="9" y="2" width="5" height="5"/><rect x="2" y="9" width="5" height="5"/><rect x="9" y="9" width="5" height="5"/></svg>`;
+  const ICON_LIST = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12"/></svg>`;
+  // (the tab, filters, sort and cards-or-list kept on this PC; the search only while the launcher is open)
+  const mpSave = () => store.set("mp", Object.assign({}, S.mp, { q: "" }));
+  const mapByFolder = (folder) => S.maps.find((x) => (x.folder || "").toLowerCase() === String(folder || "").toLowerCase());
+  const gameMap = (g) => mapByFolder(g.map);
+  const clock = (sec) => {
+    const t = Math.max(0, Math.floor(sec || 0)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s).padStart(2, "0");
+  };
+  const ago = (sec) => (sec == null ? "" : sec < 60 ? "just now" : sec < 3600 ? `${Math.floor(sec / 60)} min ago` : `${Math.floor(sec / 3600)} h ago`);
+  const mpGame = (id) => (S.onlineLobbies || []).find((g) => g.id === id);
+  // (a game's starts, from server 0.7.1's list: the armies in it, how many of them AIs, the open starts; null from 0.7.0)
+  const seats = (g) => (g.armies != null ? { armies: g.armies, ais: g.ais || 0, open: g.open || 0, max: g.max_players || g.armies + (g.open || 0) } : null);
+  const isFull = (g) => { const s = seats(g); return s ? s.open === 0 : g.players >= g.max_players; };
+  const otherBuild = (g) => !!(g.version && S.online && S.online.game && g.version !== S.online.game);
+  // (the average rating of its seated players, 0.7.1; the host's from an older server)
+  const gameRating = (g) => (g.rating != null ? g.rating : g.host_rated ? g.host_rating : null);
+  // (the player's friends in a game: the friends list says in which lobby each one is; its host may be one)
+  function friendsIn(g) {
+    return (S.friends || []).filter((f) => (f.lobby && f.lobby.id === g.id) || (g.host && f.name.toLowerCase() === String(g.host).toLowerCase())).map((f) => f.name);
+  }
+  const ownLobby = (g) => inLobby() && S.online.lobby.id === g.id;
+  function mpCounts() {
+    const signed = !!(S.online && S.online.user);
+    return { custom: signed && S.onlineLobbies ? S.onlineLobbies.length : null, ranked: signed && S.queueInfo ? S.queueInfo.in_queue || 0 : null,
+      live: signed && S.live ? S.live.length : null, lan: S.lanGames ? S.lanGames.length : null };
+  }
+  function mpTabsHtml() {
+    const n = mpCounts();
+    return MP_TABS.map(([k, t]) => `<button type="button" role="tab" class="mp-tab ${S.mp.tab === k ? "on" : ""}" data-mptab="${k}" aria-selected="${S.mp.tab === k}" tabindex="${S.mp.tab === k ? 0 : -1}">${t}${n[k] != null ? `<span class="mp-count" data-count="${k}">${n[k]}</span>` : ""}</button>`).join("");
+  }
+  // (Host game: off until the game is ready here, and while the game server can't be reached (0.17.0-test.3), its
+  // tooltip saying why; the dock's line says it too)
+  function hostState() {
+    if (S.lobbiesError) return { off: true, why: "The game server can't be reached: hosting waits until it answers" };
+    if (!ready(onlineEngine())) return { off: true, why: "The game isn't ready on this PC yet: press Continue below" };
+    return { off: false, why: "Host a game: set up as your Skirmish page, changed in the lobby" };
+  }
+  function mpPageHtml() {
+    const o = S.online;
+    const signed = !!(o && o.configured && o.user);
+    const tab = S.mp.tab;
+    const hs = hostState();
+    const host = signed && !inLobby() && tab === "custom" ? `<button type="button" class="btn primary" id="onHostOpen" ${hs.off ? "disabled" : ""} title="${esc(hs.why)}">Host game</button>` : "";
+    let body;
+    if (tab === "lan") body = lanTabHtml();
+    else if (!o) body = `<div class="mp-empty" data-mpstate="loading" role="status"><span class="mp-spin" aria-hidden="true"></span> Connecting to the game server…</div>`;
+    else if (!o.configured) body = `<div class="panel empty"><h2>Online play isn't set up</h2><p class="muted">This copy has no server's address. LAN games still work: see the LAN tab.</p></div>`;
+    else if (!o.user) body = `<div class="panel"><div class="panel-body" id="onlinePanel" style="padding-top:16px">${signinHtml()}</div></div>`;
+    else if (!inLobby() && (o.running || o.lobby)) body = `<div class="panel"><div class="panel-body" id="onlinePanel" style="padding-top:16px">${runningHtml()}</div></div>`;
+    else if (tab === "ranked") body = `<div id="mpRanked">${rankedHtml()}</div>`;
+    else if (tab === "live") body = `<div id="mpLive">${liveTabHtml()}</div>`;
+    else body = `${mpToolbarHtml()}<div class="mp-main"><div class="mp-games"><div id="mpList" class="mp-list ${S.mp.layout === "list" ? "list" : "grid"}" role="listbox" aria-label="Games">${mpListHtml()}</div>
+        <div class="mp-hint faint">Click a game for its details. Double-click it, or press Enter on it, to join.</div></div>
+        <aside class="panel mp-pane" id="mpPane" aria-label="The game's details">${mpPaneHtml()}</aside></div>`;
+    return `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Multiplayer" id="mpTabs">${mpTabsHtml()}</div>
+        <div class="mp-head-right"><span class="faint mp-who" id="onlineWho"></span>${host}</div></div>
+      <div id="mpBanner">${mpBannerHtml()}</div>${body}`;
+  }
+  // (above the list: back to the player's lobby, the server out of reach, the game not ready here, a battle to rejoin)
+  function mpBannerHtml() {
+    const o = S.online || {};
+    const out = [];
+    if (inLobby() && S.mpBrowse) out.push(`<div class="mp-banner"><span>You're in the lobby <b>${esc(o.lobby.name || "")}</b>.</span><button type="button" class="btn primary tiny" id="mpBackLobby">Back to your lobby</button></div>`);
+    if (o.user && S.lobbiesError && S.mp.tab !== "lan") out.push(`<div class="mp-banner warn" id="mpUnreachable" role="alert"><b>The game server can't be reached.</b><span>Skirmish and LAN games still work. Trying again every few seconds.</span></div>`);
     const e = onlineEngine();
-    const ok = ready(e);
-    const list = S.onlineLobbies && S.hideModded ? S.onlineLobbies.filter((g) => !g.mods) : S.onlineLobbies;
-    const rows = !list ? `<div class="faint">Looking…</div>` : !list.length ? `<div class="faint">No open lobby right now${S.hideModded && S.onlineLobbies && S.onlineLobbies.length ? " without mods" : ""}. Host one, or join a locked one with its code.</div>`
-      : `<table class="slots"><thead><tr><th>Lobby</th><th>Host</th><th>Map</th><th>Players</th><th>Version</th><th></th></tr></thead><tbody>
-        ${list.map((g) => { const gm = S.maps.find((x) => (x.folder || "").toLowerCase() === (g.map || "").toLowerCase());
-          const other = g.version && o.game && g.version !== o.game;
-          return `<tr><td><b>${esc(g.name)}</b>${g.mods ? ` <span class="tag" title="Sim mods on">Mods</span>` : ""}</td><td>${nameLink(g.host)}${g.host_rated ? ` <span class="faint">${g.host_rating}</span>` : ""}</td><td>${esc(gm ? gm.name : g.map)}</td><td>${g.players} / ${g.max_players}</td>
-          <td class="${other ? "" : "muted"}">${esc(g.version || "")}${other ? ` <span class="tag soon">not yours</span>` : ""}</td>
-          <td style="text-align:right">${g.resume ? `<span class="tag mag" title="A saved game resumed: its players take their seats back">Resume</span> ` : ""}${g.in_game ? `<span class="tag">Playing</span>` : g.mode !== 2 ? `<span class="tag soon" title="Its host's launcher is older: they need to update">Older launcher</span>`
-            : `<button class="btn primary" data-joinlobby="${g.id}" ${ok && g.players < 16 ? "" : "disabled"}>Join</button>`}</td></tr>`; }).join("")}
-        </tbody></table>`;
+    if (o.user && S.mp.tab !== "lan" && !ready(e)) out.push(`<div class="mp-banner"><span>${!e ? "This copy can't play online." : !installed(e) ? "The game isn't installed yet: press Continue below." : "One more download first: press Continue below."}</span></div>`);
     // (0.13.0) a battle under way that this player left: back into it
-    const back = (S.rejoinable || []).length ? `<div class="rejoin-card"><div class="lbl">Your battle is still going</div>${S.rejoinable.map((g) => {
-      const gm = S.maps.find((x) => (x.folder || "").toLowerCase() === (g.map || "").toLowerCase());
-      return `<div class="row" style="gap:12px; align-items:center"><span><b>${esc(g.name)}</b> on ${esc(gm ? gm.name : g.map)} · ${g.players} still in it</span>
-        <button class="btn primary" data-rejoin="${g.id}" ${ok ? "" : "disabled"} title="Your game catches up with the battle, then you play on: the AI that took over your army hands it back">Rejoin</button></div>`; }).join("")}</div>` : "";
-    return `<div class="online-forms">
-      ${back}
-      <div class="row" style="gap:28px; flex-wrap:wrap; align-items:flex-end">
-        <div><div class="lbl">Host a lobby on ${esc(m ? m.name : S.map)} <span style="text-transform:none; letter-spacing:0">(set up as your Skirmish page; change anything in the lobby)</span></div>
-          <div class="row" style="gap:8px; flex-wrap:wrap"><input type="text" id="onGameName" placeholder="${esc(o.user)}'s game" value="${esc(S.hostName)}" maxlength="40">
-            <div class="seg"><button data-lock="0" class="${S.hostLocked ? "" : "on"}" title="In the lobby list: anyone signed in can join">Open</button><button data-lock="1" class="${S.hostLocked ? "on" : ""}" title="Not in the list: joined only with its code">Locked</button></div>
-            <button class="btn primary" id="onHost" ${ok ? "" : "disabled"}>Host</button></div></div>
-        <div><div class="lbl">Join a locked lobby</div>
-          <div class="row" style="gap:8px"><input type="text" id="onCode" placeholder="Code" spellcheck="false" maxlength="8" style="width:120px; text-transform:uppercase; font-family:var(--mono)">
-            <button class="btn" id="onJoinCode" ${ok ? "" : "disabled"}>Join</button></div></div>
-      </div>
-      ${ok ? "" : `<div class="faint">${!e ? "This copy can't play online." : !installed(e) ? "The game isn't installed yet: press Continue below." : "One more download first: press Continue below."}</div>`}
-      ${queueHtml()}
-      ${netCardHtml()}
-      <div><div class="row" style="justify-content:space-between"><div class="lbl">Open lobbies</div><label class="check"><input type="checkbox" id="hideModded" ${S.hideModded ? "checked" : ""}> Hide games with mods</label></div>${rows}</div>
-      ${liveHtml()}
-      ${ok ? resumeHtml() : ""}</div>`;
+    if (o.user && !inLobby() && (S.rejoinable || []).length) {
+      out.push(`<div class="rejoin-card"><div class="lbl">Your battle is still going</div>${S.rejoinable.map((g) => {
+        const gm = mapByFolder(g.map);
+        return `<div class="row" style="gap:12px; align-items:center"><span><b>${esc(g.name)}</b> on ${esc(gm ? gm.name : g.map)} · ${g.players} still in it</span>
+          <button class="btn primary" data-rejoin="${g.id}" ${ready(e) ? "" : "disabled"} title="Your game catches up with the battle, then you play on">Rejoin</button></div>`; }).join("")}</div>`);
+    }
+    return out.join("");
+  }
+  function mpToolbarHtml() {
+    const on = (key) => (key === "hideModded" ? S.hideModded : S.mp[key]);
+    return `<div class="mp-toolbar">
+        <input type="search" id="mpSearch" placeholder="Search by name, map or host" value="${esc(S.mp.q)}" aria-label="Search the games">
+        <div class="mp-filters" role="group" aria-label="Filters">${MP_FILTERS.map(([k, id, t]) => `<label class="check mp-filter"><input type="checkbox" id="${id}" ${on(k) ? "checked" : ""}> ${t}</label>`).join("")}</div>
+        <label class="mp-sort"><span class="faint">Sort</span><select id="mpSort" aria-label="Sort the games">${MP_SORTS.map(([v, t]) => `<option value="${v}" ${S.mp.sort === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <div class="seg mp-layout" role="group" aria-label="Show as">${[["grid", "Cards", ICON_GRID], ["list", "List", ICON_LIST]].map(([v, t, ic]) => `<button type="button" data-mplayout="${v}" class="${(S.mp.layout === "list" ? "list" : "grid") === v ? "on" : ""}" title="${t}" aria-label="${t}" aria-pressed="${(S.mp.layout === "list" ? "list" : "grid") === v}">${ic}</button>`).join("")}</div>
+        <div class="mp-code"><input type="text" id="onCode" placeholder="Code" spellcheck="false" maxlength="8" aria-label="A locked game's code"><button type="button" class="btn" id="onJoinCode" ${ready(onlineEngine()) && !inLobby() ? "" : "disabled"}>Join by code</button></div>
+      </div>`;
+  }
+  // The list as searched, filtered and sorted (friends' games first, as the server sends them, then by the sort)
+  function mpFiltered() {
+    const q = S.mp.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const list = (S.onlineLobbies || []).filter((g) => {
+      if (q.length) { const m = gameMap(g); const hay = [g.name, g.host, g.map, m && m.name].join(" ").toLowerCase(); if (!q.every((w) => hay.includes(w))) return false; }
+      if (S.mp.hideFull && isFull(g)) return false;
+      if (S.hideModded && g.mods) return false;
+      if (S.mp.hideOther && otherBuild(g)) return false;
+      if (S.mp.hidePlaying && g.in_game) return false;
+      if (S.mp.friendsOnly && !friendsIn(g).length && !g.friend) return false;
+      return true;
+    });
+    const filled = (g) => (g.armies != null ? g.armies : g.players);
+    const by = {
+      players: (a, b) => filled(b) - filled(a) || (a.age != null && b.age != null ? a.age - b.age : b.id - a.id),
+      newest: (a, b) => (a.age != null && b.age != null ? a.age - b.age : 0) || b.id - a.id,
+      rating: (a, b) => (gameRating(b) ?? -1) - (gameRating(a) ?? -1) || b.id - a.id,
+    };
+    const friendly = (g) => (g.friend || friendsIn(g).length ? 1 : 0);
+    return list.sort((a, b) => friendly(b) - friendly(a) || (by[S.mp.sort] || by.players)(a, b));
+  }
+  function mpListHtml() {
+    const all = S.onlineLobbies;
+    // (no list, or an empty one the server can no longer be asked about: it can't be reached, not "no games")
+    if (!all || (!all.length && S.lobbiesError)) return S.lobbiesError ? `<div class="mp-empty" data-mpstate="unreachable"><h3>The game server can't be reached</h3><p class="muted">The games list comes back by itself once it answers. Skirmish and LAN games still work.</p></div>`
+      : `<div class="mp-empty" data-mpstate="loading"><span class="mp-spin" aria-hidden="true"></span> Looking for games…</div>`;
+    if (!all.length) return `<div class="mp-empty" data-mpstate="empty"><h3>No open games right now</h3><p class="muted">Host one, or join a friend's locked game with its code.</p>${!inLobby() && ready(onlineEngine()) ? `<button type="button" class="btn primary" data-mphost="1">Host game</button>` : ""}</div>`;
+    const list = mpFiltered();
+    if (!list.length) return `<div class="mp-empty" data-mpstate="nomatch"><h3>No game matches</h3><p class="muted">${all.length} open, none with this search and these filters.</p><button type="button" class="btn" id="mpClear">Clear the search and filters</button></div>`;
+    return list.map(gameCardHtml).join("");
+  }
+  // The starts as dots: a player's, an AI's, an open one's (0.7.1); from an older server, the players in the lobby of its starts
+  function seatDots(g) {
+    const s = seats(g);
+    if (!s) {
+      const n = Math.min(g.players, g.max_players);
+      return { html: Array.from({ length: Math.min(16, g.max_players) }, (_, i) => `<i class="dot ${i < n ? "p" : ""}"></i>`).join(""), text: `${g.players}/${g.max_players}`, title: `${g.players} in the lobby, ${g.max_players} starts` };
+    }
+    const humans = Math.max(0, s.armies - s.ais), closed = Math.max(0, s.max - s.armies - s.open);
+    const dots = [].concat(Array(humans).fill("p"), Array(s.ais).fill("a"), Array(s.open).fill(""));
+    return { html: dots.map((c) => `<i class="dot ${c}"></i>`).join(""), text: `${s.armies}/${s.armies + s.open}`,
+      title: `${humans} player${humans === 1 ? "" : "s"}, ${s.ais} AI, ${s.open} open start${s.open === 1 ? "" : "s"}${closed ? `, ${closed} closed` : ""}${g.watching ? `, ${g.watching} watching` : ""}` };
+  }
+  function gameTags(g) {
+    const t = [];
+    if (ownLobby(g)) t.push(`<span class="tag mag">Your lobby</span>`);
+    if (g.in_game) t.push(`<span class="tag accent" title="The battle has started">${g.playing_for != null ? "Playing " + clock(g.playing_for) : "Playing"}</span>`);
+    if (g.queue) t.push(`<span class="tag mag">Ranked</span>`);
+    if (g.resume) t.push(`<span class="tag mag" title="A saved game resumed: its players take their seats back">Resumed</span>`);
+    if (g.mods) t.push(`<span class="tag" title="Sim mods on">Mods${typeof g.mods === "number" ? " " + g.mods : ""}</span>`);
+    if (g.friend || friendsIn(g).length) t.push(`<span class="tag accent" title="${esc(friendsIn(g).join(", ") || "Your friend hosts it")}">Friend</span>`);
+    if (otherBuild(g)) t.push(`<span class="tag soon" title="Its game build is not yours: the lobby says what differs">Build ${esc(g.version)}</span>`);
+    if (g.mode !== 2) t.push(`<span class="tag soon" title="Its host's launcher is older: they need to update">Older launcher</span>`);
+    if (!gameMap(g)) t.push(`<span class="tag soon" title="You don't have its map: it is fetched when you join">New map</span>`);
+    return t.join("");
+  }
+  function gameCardHtml(g) {
+    const m = gameMap(g);
+    const d = seatDots(g);
+    const r = gameRating(g);
+    const sel = S.mpSel === g.id;
+    const age = g.in_game ? (g.playing_for != null ? `Battle ${clock(g.playing_for)}` : "Battle under way") : g.age != null ? `Open ${ago(g.age)}` : "";
+    const pic = m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`;
+    return `<button type="button" class="gcard ${sel ? "sel" : ""} ${g.in_game ? "playing" : ""}" role="option" aria-selected="${sel}" data-gcard="${g.id}" title="${esc(g.name)}">
+        <span class="gc-map">${pic}<span class="gc-mapname">${esc(m ? m.name : g.map)}</span></span>
+        <span class="gc-body"><span class="gc-title">${esc(g.name)}</span>
+          <span class="gc-host">${esc(g.host)}${g.host_rated ? ` <span class="faint" title="The host's rating">${g.host_rating}</span>` : ""}</span>
+          <span class="gc-tags">${gameTags(g)}</span>
+          <span class="gc-foot"><span class="gc-dots" title="${esc(d.title)}">${d.html}<b>${d.text}</b></span>
+            <span class="gc-rating" title="${g.rating != null ? (g.rated_players === 0 ? "None of its players is rated yet" : "The average rating of its players") : "The host's rating"}">${r == null ? "" : g.rating != null && g.rated_players === 0 ? "Unrated" : "Avg " + r}</span><span class="gc-age">${esc(age)}</span></span></span></button>`;
+  }
+  // What a player can do with a game: join it (to watch, when every start is taken), watch it live, or go back to their own
+  function joinState(g) {
+    if (ownLobby(g)) return { mine: true };
+    if (inLobby()) return { why: "Leave your lobby first." };
+    if (!ready(onlineEngine())) return { why: "The game isn't ready on this PC yet: press Continue below." };
+    if (g.in_game) return { why: "The battle has started." };
+    if (g.mode !== 2) return { why: "Its host's launcher is older: they need to update." };
+    if (g.players >= 16) return { why: "The lobby is full." };
+    return { ok: true, watch: isFull(g) };
+  }
+  const liveOf = (g) => (S.live || []).find((x) => (g.game ? x.game === g.game : x.name === g.name && x.map === g.map));
+  function paneMapHtml(g, v, m) {
+    if (!m || !m.preview) return `<div class="pane-map noimg"><span>${esc(m ? m.name : g.map)}${m ? "" : "<br><small>Not on this PC: it is fetched when you join</small>"}</span></div>`;
+    let marks = "";
+    if (v && v.slots && m.spots && m.size) {
+      const [w, h] = m.size, L = Math.max(w, h);
+      marks = m.spots.map((p, k) => {
+        const x = v.slots[k];
+        if (p.x === undefined || !x) return "";
+        const army = isArmy(x);
+        const left = (((L - w) / 2 + p.x) / L) * 100, top = (((L - h) / 2 + p.z) / L) * 100;
+        return `<i class="spot-mark ${army ? "" : "open"}" style="left:${left.toFixed(2)}%; top:${top.toFixed(2)}%;${army ? ` background:${D.colors[(x.color || 1) - 1]}` : ""}">${army && x.team > 0 ? x.team : ""}</i>`;
+      }).join("");
+    }
+    return `<div class="pane-map"><img src="${esc(preview(m))}" alt="">${marks}</div>`;
+  }
+  // Its armies by team: each one's colour, faction, name (an AI named as one) and rating; the open starts; who watches
+  function paneTeamsHtml(g, v) {
+    if (!v || !v.slots) return S.mpViewOld ? `<p class="faint">This server shows a game's players only to those in its lobby: join to see them.</p>` : listState("loading", "Looking for its players…");
+    const armies = v.slots.filter(isArmy);
+    const teams = {};
+    armies.forEach((x) => { const k = x.team || 0; (teams[k] = teams[k] || []).push(x); });
+    const keys = Object.keys(teams).map(Number).sort((a, b) => (a || 9) - (b || 9));
+    const row = (x) => {
+      const f = D.factions.find((y) => y.id === x.faction) || D.factions.find((y) => y.id === 0);
+      const logo = f.key === "random" ? (Object.keys(S.logos).length ? RANDOM_LOGO : "") : S.logos[f.key];
+      const fac = `<span class="pt-fac" style="--fc:${f.color}" title="${esc(f.name)}">${logo ? `<i class="fac-logo" style="--logo:url('${logo}')"></i>` : esc(f.name[0])}</span>`;
+      const who = x.kind === "ai" ? `${esc(aiName(nowAI(x.ai)))} <span class="tag" title="A computer player">AI</span>`
+        : x.user ? `${nameLink(x.name || "Player")}${x.friend ? ` <span class="tag accent">Friend</span>` : ""}` : `<span class="faint">${esc(x.name || "Player")} · empty seat</span>`;
+      const rate = x.kind === "player" && x.user ? (x.rated ? `<b title="Rating">${x.rating}</b>` : `<span class="faint" title="No rated game yet">Unrated</span>`) : "";
+      return `<div class="pt-row"><span class="pt-color" style="background:${D.colors[(x.color || 1) - 1]}" title="Colour ${x.color}"></span>${fac}<span class="pt-name">${who}</span><span class="pt-rating">${rate}</span></div>`;
+    };
+    const blocks = keys.map((k) => `<div class="pt-team"><div class="pt-head">${k ? "Team " + k : keys.length === 1 ? "Free for all" : "No team"}</div>${teams[k].map(row).join("")}</div>`).join("");
+    const open = v.resume ? 0 : v.slots.filter((x) => x.kind === "open").length;
+    return (blocks || `<p class="faint">No army yet.</p>`)
+      + (open ? `<div class="pt-team"><div class="pt-head">Open</div><div class="pt-row open"><span class="pt-name faint">${open} open start${open === 1 ? "" : "s"}</span></div></div>` : "")
+      + ((v.observers || []).length ? `<div class="pt-team"><div class="pt-head">Watching</div><div class="pt-row"><span class="pt-name">${v.observers.map(nameLink).join(", ")}</span></div></div>` : "");
+  }
+  // The options the host changed from the defaults, by their names in the game's lobby
+  function paneOptionsHtml(v) {
+    if (!v || !v.options) return "";
+    const diff = [];
+    for (const o of D.options) {
+      const val = v.options[o.key];
+      if (val == null || String(val) === String(o.def)) continue;
+      diff.push([o.label, (o.values.find(([k]) => k === String(val)) || [])[1] || String(val)]);
+    }
+    const rc = String(v.options.RestrictedCategories || "").split(",").filter(Boolean);
+    if (rc.length) diff.push(["Unit restrictions", rc.map((k) => (D.restrictions.find(([x]) => x === k) || [k, k])[1]).join(", ")]);
+    return `<div class="lbl pane-lbl">Options</div>${diff.length ? `<dl class="kv pane-kv">${diff.map(([k, t]) => `<dt>${esc(k)}</dt><dd>${esc(t)}</dd>`).join("")}</dl>` : `<p class="faint pane-p">Every option at its default.</p>`}`;
+  }
+  function paneModsHtml(g, v) {
+    const list = v && Array.isArray(v.mods) ? v.mods : null;
+    if (!list) return g.mods ? `<div class="lbl pane-lbl">Mods</div><p class="faint pane-p">${g.mods} sim mod${g.mods === 1 ? "" : "s"} on.</p>` : "";
+    if (!list.length) return "";
+    return `<div class="lbl pane-lbl">Mods</div>${list.map((x) => `<div class="pane-mod"><b>${esc(x.name || x.uid)}</b>${x.version != null ? ` <span class="faint">v${esc(x.version)}</span>` : ""}${S.mods.some((m) => m.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("")}`;
+  }
+  function mpPaneHtml() {
+    if (S.mpHost) return hostFormHtml();
+    if (S.mpSel == null) return `<div class="mp-pane-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1"/><path d="M8 21h8M12 17v4"/></svg><h3>Pick a game</h3><p class="faint">Its players, teams, options and mods show here.</p></div>`;
+    const g = mpGame(S.mpSel);
+    const got = S.mpViews[S.mpSel] || {};
+    if (!g || got.gone) return `<div class="mp-pane-empty"><h3>That game has closed</h3><p class="faint">It started, or its host left.</p><button type="button" class="btn ghost" id="mpUnpick">Back to the list</button></div>`;
+    const v = got.data && got.data.id === g.id ? got.data : null;
+    const m = gameMap(g);
+    const j = joinState(g);
+    const d = seatDots(g);
+    const r = gameRating(g);
+    let act;
+    if (j.mine) act = `<button type="button" class="btn primary" data-backlobby="1">Open your lobby</button>`;
+    else if (g.in_game) {
+      const lv = liveOf(g);
+      act = lv && lv.watchable && buildNo() >= 35 ? `<button type="button" class="btn primary" data-live="${esc(lv.game)}">Watch live</button>`
+        : `<span class="faint">${buildNo() < 35 && lv ? "Watching live needs a newer game build." : "It can be watched live a few minutes after its start (the Live tab)."}</span>`;
+    } else act = `<button type="button" class="btn primary" data-joinlobby="${g.id}" ${j.ok ? "" : "disabled"} title="${esc(j.why || (j.watch ? "Every start is taken: you join to watch, and take a start if one opens" : "Join the lobby"))}">${j.watch ? "Join to watch" : "Join"}</button>${j.why ? `<span class="faint">${esc(j.why)}</span>` : ""}`;
+    return `${paneMapHtml(g, v, m)}<div class="pane-body">
+        <h2 class="pane-title">${esc(g.name)}</h2>
+        <div class="pane-sub">Host ${nameLink(g.host)}${g.host_rated ? ` <span class="faint">${g.host_rating}</span>` : ""} · ${esc(m ? m.name : g.map)}${m ? ` · ${m.km} km · ${m.players} starts` : ""}</div>
+        <div class="gc-tags">${gameTags(g)}</div>
+        <div class="pane-facts"><span title="${esc(d.title)}"><b>${d.text}</b> ${seats(g) ? "armies" : "players"}</span>${r == null ? "" : g.rating != null && g.rated_players === 0 ? `<span>No player rated yet</span>` : `<span><b>${r}</b> ${g.rating != null ? "average rating" : "host's rating"}</span>`}<span>${esc(g.in_game ? (g.playing_for != null ? "Battle " + clock(g.playing_for) : "Battle under way") : g.age != null ? "Open " + ago(g.age) : "")}</span>${g.version ? `<span>Game ${esc(g.version)}</span>` : ""}</div>
+        <div class="pane-actions">${act}</div>
+        <div class="lbl pane-lbl">Armies</div>${paneTeamsHtml(g, v)}
+        ${paneOptionsHtml(v)}${paneModsHtml(g, v)}
+        ${S.mpViewOld ? `<p class="faint pane-p" style="font-size:12px">This server sends a game's options and mods only to its lobby: its newer version does.</p>` : got.error ? `<p class="faint pane-p" style="font-size:12px">${esc(plainError(got.error, "Its details could not be loaded."))}</p>` : ""}
+      </div>`;
+  }
+  // The host's form, in the pane: the game's name, open or locked, the map and armies of the Skirmish page; the
+  // connection test; a saved online game to resume
+  function hostFormHtml() {
+    const o = S.online, m = mapOf(S.map), ok = ready(onlineEngine());
+    const armies = (S.slots || []).filter(isArmy).length, ais = (S.slots || []).filter((s) => s.kind === "ai").length;
+    return `<div class="panel-head"><span class="panel-title">Host a game</span><button type="button" class="btn ghost tiny" id="mpHostClose">Close</button></div>
+      <div class="panel-body host-form">
+        <label class="lbl" for="onGameName">Name</label><input type="text" id="onGameName" placeholder="${esc(o.user)}'s game" value="${esc(S.hostName)}" maxlength="40">
+        <div class="lbl">Who can join</div><div class="seg"><button type="button" data-lock="0" class="${S.hostLocked ? "" : "on"}" title="In the games list: anyone signed in can join">Open</button><button type="button" data-lock="1" class="${S.hostLocked ? "on" : ""}" title="Not in the list: joined only with its code">Locked with a code</button></div>
+        <div class="host-map">${m && m.preview ? `<img src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg"></span>`}<div><div class="lbl">Map</div><b>${esc(m ? m.name : S.map)}</b>
+          <div class="faint" style="font-size:12.5px; margin-top:3px">${armies} armies, ${ais} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.</div></div></div>
+        <button type="button" class="btn primary" id="onHost" ${ok ? "" : "disabled"}>Host</button>
+        ${netCardHtml()}
+        ${ok ? resumeHtml() : ""}
+      </div>`;
+  }
+  function rankedHtml() {
+    const q = S.queueInfo;
+    return `<div class="panel"><div class="panel-head"><span class="panel-title">Ranked 1v1</span>${q ? `<span class="faint" style="font-size:12px">${q.in_queue || 0} in the queue now</span>` : ""}</div>
+      <div class="panel-body">${queueHtml()}</div></div>`;
+  }
+  function liveTabHtml() {
+    const l = S.live;
+    if (!l) return `<div class="mp-empty" data-mpstate="loading"><span class="mp-spin" aria-hidden="true"></span> Looking for live games…</div>`;
+    if (!l.length) return `<div class="mp-empty" data-mpstate="empty"><h3>No battle is being played online now</h3><p class="muted">Online battles show here while they are played, to watch a few minutes behind.</p></div>`;
+    const canWatch = buildNo() >= 35;
+    return `<p class="faint mp-note">Watched ${S.liveDelay ? Math.round(S.liveDelay / 60) + " minutes" : "a few minutes"} behind, so watching tells nobody what the other side is doing now.</p>
+      <div class="mp-list grid">${l.map((g) => { const m = mapByFolder(g.map); return `<div class="gcard live">
+        <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname">${esc(m ? m.name : g.map)}</span></span>
+        <span class="gc-body"><span class="gc-title">${esc(g.name)}</span><span class="gc-host">${esc((g.players || []).join(", "))}</span>
+          <span class="gc-foot"><span class="gc-age">${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span>
+          ${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary tiny" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint">Watchable in a few minutes</span>`}</span></span></div>`; }).join("")}</div>`;
+  }
+
+  // The page's parts drawn again: each only when its text changed, and one with a field being typed in only when asked
+  // (force). The field typed in keeps its focus and cursor; a game card or a tab in focus keeps it.
+  let mpShape = "";
+  const mpShapeNow = () => { const o = S.online || {}; return [S.mp.tab, !!o.configured, !!o.user, !inLobby() && !!(o.running || o.lobby), inLobby(), S.mpBrowse].join("|"); };
+  function putHtml(el, html, force) {
+    if (!el || el._html === html) return;
+    const a = document.activeElement;
+    const inside = !!a && el.contains(a);
+    if (!force && inside && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
+    const typed = {};
+    el.querySelectorAll("input[id]").forEach((i) => { if (i.value && i.type !== "checkbox") typed[i.id] = i.value; });
+    const back = !inside ? null : a.id ? "#" + a.id : a.dataset.gcard ? `[data-gcard="${a.dataset.gcard}"]` : a.dataset.mptab ? `[data-mptab="${a.dataset.mptab}"]` : null;
+    const caret = inside && a.id ? [a.selectionStart, a.selectionEnd] : null;
+    el.innerHTML = html;
+    el._html = html;
+    for (const [id, value] of Object.entries(typed)) { const i = el.querySelector("#" + id); if (i && !i.value) i.value = value; }
+    const n = back && el.querySelector(back);
+    if (n) { n.focus(); if (caret) try { n.setSelectionRange(caret[0], caret[1]); } catch { /* not a text field */ } }
   }
   function drawOnline(force) {
-    const el = $("#onlinePanel");
-    if (!el || S.view !== "multiplayer") return;
-    if (!force && el.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
-    // (what was typed in its fields is kept when it's drawn again: a sign-in half typed, a code; and the field typed in)
-    const typed = {};
-    el.querySelectorAll("input[id]").forEach((i) => { if (i.value) typed[i.id] = i.value; });
-    const active = el.contains(document.activeElement) && document.activeElement.id ? [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-    el.innerHTML = onlineHtml();
-    for (const [id, value] of Object.entries(typed)) { const i = el.querySelector("#" + id); if (i && !i.value) i.value = value; }
-    if (active) { const i = el.querySelector("#" + active[0]); if (i) { i.focus(); try { i.setSelectionRange(active[1], active[2]); } catch { /* not a text field */ } } }
-    const who = $("#onlineWho");
-    const o = S.online;
-    if (who) who.innerHTML = o && o.user ? `Signed in as <b>${esc(o.user)}</b> · <a href="#" id="onSignout">Sign out</a>` : "";
+    if (S.view !== "multiplayer" || (inLobby() && !S.mpBrowse)) return;
+    if (mpShapeNow() !== mpShape) return render();
+    const o = S.online || {};
+    putHtml($("#mpTabs"), mpTabsHtml(), true);
+    putHtml($("#mpBanner"), mpBannerHtml(), force);
+    if ($("#onlinePanel")) putHtml($("#onlinePanel"), o.user ? runningHtml() : signinHtml(), force);
+    const list = $("#mpList");
+    if (list) { putHtml(list, mpListHtml(), true); list.className = `mp-list ${S.mp.layout === "list" ? "list" : "grid"}`; }
+    putHtml($("#mpPane"), mpPaneHtml(), force);
+    const hb = $("#onHostOpen");
+    if (hb) { const hs = hostState(); hb.disabled = hs.off; hb.title = hs.why; }
+    putHtml($("#mpRanked"), rankedHtml(), force);
+    putHtml($("#mpLive"), liveTabHtml(), force);
+    drawWho();
+    sbUpdate();
+  }
+  function drawWho() {
+    const who = $("#onlineWho"), o = S.online || {};
+    if (who) who.innerHTML = o.user ? `Signed in as <b>${esc(o.user)}</b> · <a href="#" id="onSignout">Sign out</a>` : "";
+  }
+  // (the page just drawn whole: each part's text noted, so the next drawOnline changes only what changed, and the lists
+  // keep where they were scrolled to)
+  function mpMarkDrawn() {
+    if (inLobby() && !S.mpBrowse) return;
+    const parts = [["mpTabs", mpTabsHtml], ["mpBanner", mpBannerHtml], ["mpList", mpListHtml], ["mpPane", mpPaneHtml], ["mpRanked", rankedHtml], ["mpLive", liveTabHtml]];
+    for (const [id, f] of parts) { const el = document.getElementById(id); if (el) el._html = f(); }
+    const op = $("#onlinePanel");
+    if (op) op._html = S.online && S.online.user ? runningHtml() : signinHtml();
+    drawWho();
+  }
+  // A game picked: its card lit, its details asked for (server 0.7.1) and drawn in the pane
+  function mpSelect(id) {
+    S.mpSel = id;
+    S.mpHost = false;
+    document.querySelectorAll("#mpList [data-gcard]").forEach((c) => { const on = +c.dataset.gcard === id; c.classList.toggle("sel", on); c.setAttribute("aria-selected", on); });
+    putHtml($("#mpPane"), mpPaneHtml(), true);
+    loadMpView(id);
+  }
+  async function loadMpView(id) {
+    if (!Api.onlineLobbyView || S.mpViewOld) return;
+    const cur = S.mpViews[id] || {};
+    if (cur.busy) return;
+    cur.busy = true;
+    S.mpViews[id] = cur;
+    const r = await Api.onlineLobbyView(id).catch((e) => ({ ok: false, error: String(e) }));
+    const got = { at: Date.now() };
+    if (r.ok) got.data = r.lobby;
+    else if (/no longer open/i.test(r.error || "")) got.gone = true;
+    else if (/answered 404|answered 405/i.test(r.error || "")) S.mpViewOld = true;  // (server 0.7.0: no such call)
+    else got.error = r.error || "";
+    if (cur.data && !got.data && !got.gone) got.data = cur.data;  // (a call that failed keeps what was shown)
+    S.mpViews[id] = got;
+    if (S.view === "multiplayer" && S.mpSel === id) putHtml($("#mpPane"), mpPaneHtml(), false);
+  }
+  // Double-click or Enter on a card: join it, watch it, or back to the player's own lobby
+  function mpJoin(id) {
+    const g = mpGame(id);
+    if (!g) return;
+    const j = joinState(g);
+    if (j.mine) { S.mpBrowse = false; return render(); }
+    if (g.in_game) {
+      const lv = liveOf(g);
+      if (lv && lv.watchable && buildNo() >= 35) return watchLive(lv.game);
+      return toast("Its battle has started. It can be watched live a few minutes in, from the Live tab.", 5000);
+    }
+    if (!j.ok) return toast(j.why, 4000);
+    return onlineDo({ id });
+  }
+  function mpTab(tab) {
+    if (!MP_TABS.some(([k]) => k === tab)) return;
+    S.mp.tab = tab;
+    mpSave();
+    render();
+    if (tab === "live") refreshLive();
+    if (tab === "lan") refreshLanGames();
+    const b = $(`[data-mptab="${tab}"]`);
+    if (b) b.focus();
   }
   async function refreshOnline(force) {
     if (!Api.onlineInfo) return;
     const o = await Api.onlineInfo();
     let lobbies = S.onlineLobbies;
-    // (the lobby list from the server every 3 s at most; this copy's own lobby is followed by the launcher itself)
-    if (o.configured && o.user && !o.running && !o.member && Api.onlineLobbies && S.view === "multiplayer" && (force || !S.lobbiesAt || Date.now() - S.lobbiesAt > 2800)) {
+    const errorWas = S.lobbiesError;
+    // (the lobby list from the server every 3 s at most; this copy's own lobby is followed by the launcher itself; 0.17:
+    // also while the player browses the list from their lobby. A list that can't be had keeps the last one, and says why.)
+    if (o.configured && o.user && !o.running && (!o.member || S.mpBrowse) && Api.onlineLobbies && S.view === "multiplayer" && (force || !S.lobbiesAt || Date.now() - S.lobbiesAt > 2800)) {
       S.lobbiesAt = Date.now();
       const r = await Api.onlineLobbies();
-      lobbies = r.ok ? r.lobbies : (r.error && /sign in/i.test(r.error) ? null : lobbies);
-      if (!r.ok && /sign in/i.test(r.error || "")) o.user = null;
+      if (r.ok) { lobbies = r.lobbies; S.lobbiesError = ""; }
+      else if (/sign in/i.test(r.error || "")) { lobbies = null; o.user = null; S.lobbiesError = ""; }
+      else S.lobbiesError = r.error || "No answer.";
+    }
+    if (!o.user) S.lobbiesError = "";
+    // (0.17: browsing ends when the lobby does, or its battle starts)
+    if (S.mpBrowse && (!(o.member && o.lobby) || o.running || (o.lobby && o.lobby.starting))) S.mpBrowse = false;
+    // (0.17: the picked game's details every 3 s; the 1v1 queue's size every 10 s, while not in it)
+    if (o.configured && o.user && S.view === "multiplayer" && S.mpSel != null && !S.lobbiesError && (!S.mpViews[S.mpSel] || Date.now() - (S.mpViews[S.mpSel].at || 0) > 2800)) loadMpView(S.mpSel);
+    if (o.configured && o.user && S.view === "multiplayer" && !o.member && Api.onlineQueuePoll && !(S.queue && S.queue.queued) && (!S.queueAt || Date.now() - S.queueAt > 10000)) {
+      S.queueAt = Date.now();
+      Api.onlineQueuePoll({ engine: (onlineEngine() || {}).id || S.engine, fullscreen: S.fullscreen, size: S.size }).then((r) => {
+        if (!r || !r.ok) return;
+        if (r.matched) return refreshOnline(true);
+        const n = r.in_queue || 0;
+        if (!S.queueInfo || S.queueInfo.in_queue !== n) { S.queueInfo = { in_queue: n }; drawOnline(false); }
+      });
     }
     if (o.configured && o.user && S.view === "multiplayer" && !o.member && (!S.liveAt || Date.now() - S.liveAt > 10000)) refreshLive();
     // (0.13.0: a battle this player left that is still going, every 10 s)
@@ -1443,16 +2145,19 @@
         if (JSON.stringify(list) !== JSON.stringify(S.rejoinable || [])) { S.rejoinable = list; if (S.view === "multiplayer" && !inLobby()) drawOnline(true); }
       });
     }
-    const wasLobby = inLobby();
-    const changed = JSON.stringify([o, lobbies]) !== JSON.stringify([S.online, S.onlineLobbies]);
+    const wasLobby = inLobby() && !S.mpBrowse;
+    const changed = JSON.stringify([o, lobbies]) !== JSON.stringify([S.online, S.onlineLobbies]) || errorWas !== S.lobbiesError;
     // (a game that ended: its replay is in the lists now)
     if (S.online && S.online.running && !o.running) { Api.replays().then((r) => { S.replays = r; }); S.vault = null; }
     const who = JSON.stringify([o.user, o.launcher]) !== JSON.stringify([S.online && S.online.user, S.online && S.online.launcher]);
+    if (who && o.user) loadMe();
     S.online = o, S.onlineLobbies = lobbies;
-    if (S.view === "multiplayer" && (wasLobby || inLobby())) {
-      if (changed || force || wasLobby !== inLobby()) redrawLobby();
+    if (!o.user) { S.mpSel = null; S.mpViews = {}; S.mpHost = false; }
+    const lobbyNow = inLobby() && !S.mpBrowse;
+    if (S.view === "multiplayer" && (wasLobby || lobbyNow)) {
+      if (changed || force || wasLobby !== lobbyNow) redrawLobby();
     } else if (changed || force) drawOnline(force);
-    if (who || wasLobby || inLobby()) { drawUserChip(); if (!S.updating) drawDock(); }
+    if (who || wasLobby || inLobby() || changed) { sbUpdate(); if (!S.updating) drawDock(); }
     discordUpdate();
     // (launcher 0.13.0)
     if (inLobby()) { queueAutoLaunch(); fetchMissing(); }
@@ -1476,8 +2181,12 @@
     const a = document.activeElement;
     if (pop || (a && a.tagName === "SELECT" && $("#view").contains(a))) return;  // (the colours open: drawn after)
     const typing = a && a.id === "lchat" ? [a.selectionStart, a.selectionEnd] : null;
+    // (0.17.0-test.2: the button in the keyboard's focus keeps it, found again by its id or its data)
+    const kept = a && a !== document.body && $("#view").contains(a) ? (a.id ? "#" + CSS.escape(a.id)
+      : (() => { const d = [...a.attributes].filter((x) => x.name.startsWith("data-")).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join(""); return d ? a.tagName.toLowerCase() + d : null; })()) : null;
     const scroll = $("#view").scrollTop;
     render();
+    if (kept && !typing) { const n = document.querySelector("#view " + kept); if (n && document.activeElement !== n) n.focus({ preventScroll: true }); }
     $("#view").scrollTop = scroll;
     const log = $("#chatLog");
     if (log) log.scrollTop = log.scrollHeight;
@@ -1523,9 +2232,11 @@
       toast("Joining…", 4000);
       r = await Api.onlineJoin(Object.assign({ faction: myFaction() }, what, game));
     }
-    if (r && !r.ok) toast(r.error || "That didn't work.", 7000);
+    if (r && !r.ok) toast(plainError(r.error, "That didn't work."), 7000);
     else if (what === "signup") toast("Your account is made, and you're signed in.", 3500);
-    S.onlineLobbies = what === "signout" ? null : S.onlineLobbies;
+    // (0.17: into a lobby, the lobby's page; signed out, nothing of the list is kept)
+    if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; }
+    if (what === "signout") { S.onlineLobbies = null; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.queueInfo = null; }
     refreshOnline(true);
   }
   // (the faction a player starts with in a lobby: theirs on the Skirmish page)
@@ -1538,7 +2249,8 @@
     const list = S.vault;
     const f = S.vaultFilter;
     const searched = !!(f.q || f.player || f.map || +f.days || +f.min_minutes);
-    const body = !list ? `<div class="faint">Looking…</div>` : !list.length ? `<div class="faint">${searched ? "No replay matches that search." : "No online game has been played yet. Each one's replay comes here by itself when it ends."}</div>`
+    const body = !list ? (S.vaultError ? failState(S.vaultError, "The online games' replays", "vault") : listState("loading", "Looking for replays…"))
+      : !list.length ? (searched ? listState("empty", "No replay matches", "Try fewer words, or Any time.") : listState("empty", "No online replays yet", "When an online game ends, its replay comes here for everyone who played."))
       : `<table class="slots"><thead><tr><th>Game</th><th>Map</th><th>Length</th><th>Played</th><th></th></tr></thead><tbody>
         ${list.map((r) => { const gm = S.maps.find((x) => (x.folder || "").toLowerCase() === (r.map || "").toLowerCase());
           return `<tr><td><b>${esc(r.title || "Online game")}</b>${r.rated ? ` <span class="tag mag">Rated</span>` : ""}</td><td>${esc(gm ? gm.name : r.map)}</td><td>${r.minutes ? esc(r.minutes + " min") : ""}</td>
@@ -1551,8 +2263,8 @@
         <select id="vfDays">${[[0, "Any time"], [1, "Today"], [7, "This week"], [30, "This month"]].map(([v, t]) => `<option value="${v}" ${+f.days === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <select id="vfMin">${[[0, "Any length"], [5, "5 minutes or more"], [15, "15 minutes or more"], [30, "30 minutes or more"]].map(([v, t]) => `<option value="${v}" ${+f.min_minutes === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <button class="btn" id="vfGo">Search</button></div>
-        <div class="row" style="gap:8px; margin:-4px 0 12px"><input type="text" id="replayNo" placeholder="A replay's number, as #123" style="width:180px"><button class="btn ghost" id="replayNoWatch">Watch</button><button class="btn ghost" id="replayNoRehost">Rehost</button></div>` : "";
-    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Replay vault</span><span class="faint" style="font-size:12px">Online games, kept on the server</span></div>
+        <div class="row" style="gap:8px; margin:-4px 0 12px"><input type="text" id="replayNo" placeholder="Replay number, as #123" style="width:200px"><button class="btn ghost" id="replayNoWatch">Watch</button><button class="btn ghost" id="replayNoRehost">Rehost</button></div>` : "";
+    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Replay vault</span><span class="faint" style="font-size:12px">${list && list.length ? `${list.length} online game${list.length === 1 ? "" : "s"}` : "Online games, kept on the server"}</span></div>
       <div class="panel-body">${search}${liveHtml()}${body}</div></div>`;
   }
   async function loadVault() {
@@ -1563,18 +2275,21 @@
     const f = S.vaultFilter;
     const mapQ = f.map ? ((S.maps.find((m) => (m.name || "").toLowerCase().includes(f.map.toLowerCase())) || {}).folder || f.map) : "";
     const r = Api.onlineReplaySearch ? await Api.onlineReplaySearch(Object.assign({}, f, { map: mapQ })) : await Api.onlineReplays();
-    const list = r.ok ? r.replays : [];
+    // (0.17.0-test.2: no answer keeps the list it had, and says so when it had none)
+    const errorWas = S.vaultError;
+    S.vaultError = r.ok ? "" : r.error || "No answer.";
+    const list = r.ok ? r.replays : S.vault;
     if (Api.onlineLive) { const l = await Api.onlineLive(); S.live = l.ok ? l.live : null; S.liveDelay = l.ok ? l.delay : 0; }
-    const changed = JSON.stringify(list) !== JSON.stringify(S.vault);
+    const changed = JSON.stringify(list) !== JSON.stringify(S.vault) || errorWas !== S.vaultError;
     S.vault = list;
     if (changed && S.view === "replays") render();
   }
   async function watchVault(id) {
     toast("Fetching the replay…", 3000);
     const got = await Api.onlineReplayGet(id, (onlineEngine() || {}).id || S.engine);
-    if (!got.ok) return toast("Could not fetch it: " + (got.error || "unknown error"), 6000);
+    if (!got.ok) return toast("Could not fetch it: " + plainError(got.error, "try again in a moment."), 6000);
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, fullscreen: S.fullscreen, size: S.size });
-    toast(res.ok ? "Opening the replay…" : "Could not open it: " + (res.error || "unknown error"), res.ok ? 2600 : 6000);
+    toast(res.ok ? "Opening the replay…" : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
   // ---- launcher 0.12.0 (2026-12-01): players and ratings, the match history, live replays, Rehost, the map vault,
   // the connection test, reports and the admins' tools, Discord status, the notice before maintenance ----
@@ -1598,8 +2313,8 @@
   function profileHtml() {
     const p = S.profileData;
     if (!S.profile) return `<div class="panel"><div class="panel-body faint" style="padding-top:14px">Click a player's name for their page: their rating, their record and their last games.</div></div>`;
-    if (!p) return `<div class="panel"><div class="panel-body faint" style="padding-top:14px">Looking for ${esc(S.profile)}…</div></div>`;
-    if (p.error) return `<div class="panel"><div class="panel-body" style="padding-top:14px">${esc(p.error)}</div></div>`;
+    if (!p) return `<div class="panel"><div class="panel-body" style="padding-top:14px">${listState("loading", `Looking for ${S.profile}…`)}</div></div>`;
+    if (p.error) return `<div class="panel"><div class="panel-body" style="padding-top:14px">${isNetError(p.error) ? listState("unreachable", UNREACHABLE, `${esc(S.profile)}'s page shows once it answers.`, `<button type="button" class="btn tiny" data-retry="profile">Try again</button>`) : listState("empty", plainError(p.error, "No player has that name."))}</div></div>`;
     const facs = D.factions.map((f) => ({ f, n: (p.factions || {})[f.id] || 0 })).filter((x) => x.n);
     const total = facs.reduce((t, x) => t + x.n, 0);
     const muted = S.mutedNames.includes(p.name);
@@ -1617,7 +2332,8 @@
             : `<button type="button" class="btn ghost" data-admin="ban" data-name="${esc(p.name)}" data-days="7">Ban 7 days</button><button type="button" class="btn ghost" data-admin="ban" data-name="${esc(p.name)}" data-days="0">Ban for good</button>`}<button type="button" class="btn ghost" data-adminreset="${esc(p.name)}" title="A one-time code they set a new password with">Reset code</button>` : ""}</div>`}
         ${report}
         <div class="lbl" style="margin-top:16px">Last games</div>
-        ${(p.recent || []).length ? `<table class="slots"><thead><tr><th>Played</th><th>Map</th><th>Armies</th><th>Result</th><th></th><th></th></tr></thead><tbody>${gameRows(p.recent, p.name)}</tbody></table>` : `<div class="faint">No online game yet.</div>`}
+        ${(p.recent || []).length ? `<table class="slots"><thead><tr><th>Played</th><th>Map</th><th>Armies</th><th>Result</th><th></th><th></th></tr></thead><tbody>${gameRows(p.recent, p.name)}</tbody></table>`
+          : listState("empty", "No online games yet", p.you ? "Your games show here, each with its replay. Find one on Multiplayer." : "Their games show here, each with its replay.", p.you ? `<button type="button" class="btn tiny" data-go="multiplayer">Find a game</button>` : "")}
       </div></div>`;
   }
   function adminHtml() {
@@ -1629,7 +2345,7 @@
         <select id="noticeMinutes">${[0, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${+S.noticeMinutes === m ? "selected" : ""}>${m ? "in " + m + " minutes" : "no time"}</option>`).join("")}</select>
         <button type="button" class="btn" id="noticeSend">Send</button><button type="button" class="btn ghost" id="noticeClear">Take it away</button></div>
       <div class="lbl" style="margin-top:14px">Reports</div>
-      ${!reps ? `<div class="faint">Looking…</div>` : !reps.length ? `<div class="faint">No open report.</div>`
+      ${!reps ? listState("loading", "Looking for reports…") : !reps.length ? listState("empty", "No open reports", "New reports show here.")
         : reps.map((r) => `<div class="report"><b>${esc(r.by)}</b> reported ${nameLink(r.about)} <span class="faint">${esc(when(r.created))}${r.context ? " · " + esc(r.context) : ""}</span><div>${esc(r.reason)}</div>${r.chat ? `<pre class="report-chat">${esc(r.chat)}</pre>` : ""}<button type="button" class="btn ghost tiny" data-repdone="${r.id}">Done</button></div>`).join("")}
       <p class="faint" style="font-size:12.5px; margin-top:10px">Maps waiting for you are on the Maps page, under Map vault.</p></div></div>`;
   }
@@ -1641,11 +2357,14 @@
     S.me = r;
     if (r.admin && S.view === "players" && !S.adminReports) loadReports();
     if (changed && ["players", "maps"].includes(S.view)) render();
+    drawUserChip();
   }
   async function loadPlayers() {
     if (!Api.onlinePlayers || !S.online || !S.online.user) return;
     const r = await Api.onlinePlayers(S.playerSearch || "");
-    S.players = r.ok ? r.players : [];
+    // (0.17.0-test.2: no answer keeps the list it had, and says so when it had none)
+    S.playersError = r.ok ? "" : r.error || "No answer.";
+    if (r.ok) S.players = r.players;
     if (S.view === "players") render();
   }
   async function loadProfile() {
@@ -1653,7 +2372,7 @@
     if (!name || !Api.onlinePlayer) return;
     const r = await Api.onlinePlayer(name);
     if (S.profile !== name) return;
-    S.profileData = r.ok ? r : { error: r.error || "No player has that name." };
+    S.profileData = r.ok ? r : { error: r.error || "No answer." };
     if (S.view === "players") render();
   }
   function openProfile(name) {
@@ -1683,12 +2402,12 @@
     const text = (S.reportText || "").trim();
     if (text.length < 3) return toast("Say what happened.", 3000);
     const r = await Api.onlineReport(S.reportFor, text);
-    toast(r.ok ? "Reported: an admin will look at it." : r.error || "Not sent.", 5000);
+    toast(r.ok ? "Reported: an admin will look at it." : plainError(r.error, "Not sent."), 5000);
     if (r.ok) { S.reportFor = null; S.reportText = ""; render(); }
   }
   async function adminDo(action, body) {
     const r = await Api.onlineAdmin(action, body);
-    toast(r.ok ? (action === "notice" ? (body.clear ? "The notice is taken away." : "The notice is out: every launcher shows it within a minute.") : "Done.") : r.error || "That didn't work.", 4500);
+    toast(r.ok ? (action === "notice" ? (body.clear ? "The notice is taken away." : "The notice is out: every launcher shows it within a minute.") : "Done.") : plainError(r.error, "That didn't work."), 4500);
     if (action === "report-done") loadReports();
     if (["mute", "ban", "unban"].includes(action) && S.profile) { S.profileData = null; render(); loadProfile(); }
     if (action === "notice" && r.ok) { S.noticeText = ""; pollNotice(); }
@@ -1699,13 +2418,13 @@
     if (!Api.netTest) return "";
     const n = S.netCheck;
     const st = S.status && S.status.ok ? S.status : null;
-    const result = !n ? `<span class="faint">Test it before you host: twenty trips to the game's relay.</span>` : n.busy ? `<span class="faint">Testing…</span>` : !n.ok ? `<span class="tag warn">Failed</span> <span class="faint">${esc(n.error || "")}</span>`
+    const result = !n ? `<span class="faint">Test it before you host: twenty trips to the game's relay.</span>` : n.busy ? `<span class="faint">Testing…</span>` : !n.ok ? `<span class="tag warn">Failed</span> <span class="faint">${esc(plainError(n.error, "The test could not be run. Try again in a moment."))}</span>`
       : `<span class="tag ${n.verdict === "good" ? "accent" : n.verdict === "fair" ? "gold" : "warn"}">${n.verdict === "good" ? "Good" : n.verdict === "fair" ? "Fair" : "Poor"}</span>
          <span class="muted" style="font-size:13px">${n.relay.back ? `${n.relay.median} ms to the relay · ${Math.round(n.relay.loss)}% lost · ${n.relay.jitter} ms jitter` : "the relay didn't answer"}</span>
          ${(n.advice || []).map((a) => `<div class="faint" style="font-size:12.5px; margin-top:4px">${esc(a)}</div>`).join("")}`;
     return `<div class="net-card"><div class="row" style="justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:flex-start"><div style="flex:1; min-width:240px"><div class="lbl">Your connection</div>${result}</div>
       <div class="row" style="gap:8px">${S.hostCheck ? `<button type="button" class="btn mag" id="onHostAnyway">Host anyway</button>` : ""}<button type="button" class="btn" id="netTest" ${n && n.busy ? "disabled" : ""}>Test my connection</button></div></div>
-      ${st ? `<div class="faint" style="font-size:12px; margin-top:8px">The server: ${st.online} online · ${st.lobbies} lobb${st.lobbies === 1 ? "y" : "ies"} · ${st.games_running} battle${st.games_running === 1 ? "" : "s"} under way${st.live ? ` · ${st.live} live` : ""} · server ${esc(st.version)}</div>` : ""}</div>`;
+      ${st ? `<div class="faint" style="font-size:12px; margin-top:8px">The server: ${st.online} online · ${st.lobbies} lobb${st.lobbies === 1 ? "y" : "ies"} · ${st.games_running} battle${st.games_running === 1 ? "" : "s"} under way${st.live ? ` · ${st.live} live` : ""}</div>` : ""}</div>`;
   }
   async function runNetTest() {
     if (!Api.netTest) return null;
@@ -1736,15 +2455,15 @@
     S.liveDelay = l.ok ? l.delay : 0;
     S.status = st;
     if (!changed) return;
-    if (S.view === "multiplayer" && !inLobby()) drawOnline(false);
+    if (S.view === "multiplayer") drawOnline(false);
     if (S.view === "replays") render();
   }
   async function watchLive(game) {
     toast("Fetching the live game…", 4000);
     const got = await Api.onlineLiveWatch(game, (onlineEngine() || {}).id || S.engine);
-    if (!got.ok) return toast(got.error || "It can't be watched.", 7000);
+    if (!got.ok) return toast(plainError(got.error, "It can't be watched."), 7000);
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, live: true, fullscreen: S.fullscreen, size: S.size });
-    toast(res.ok ? "Opening the live game: it plays as it comes in, a few minutes behind." : "Could not open it: " + (res.error || "unknown error"), res.ok ? 5000 : 7000);
+    toast(res.ok ? "Opening the live game: it plays as it comes in, a few minutes behind." : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 5000 : 7000);
   }
 
   // Rehost: a battle set up as a replay's was (its map, options, mods, armies), on the Skirmish page: launched there, or
@@ -1752,7 +2471,7 @@
   async function rehost(file) {
     if (!Api.replaySetup) return;
     const r = await Api.replaySetup(file);
-    if (!r.ok) return toast("That replay couldn't be read: " + (r.error || ""), 6000);
+    if (!r.ok) return toast("That replay couldn't be read: " + plainError(r.error, "try again in a moment."), 6000);
     const m = mapOf(r.map);
     S.map = r.map;
     const known = new Set(D.options.map((o) => o.key));
@@ -1792,7 +2511,7 @@
   async function rehostVault(id) {
     toast("Fetching the replay…", 3000);
     const got = await Api.onlineReplayGet(id, (onlineEngine() || {}).id || S.engine);
-    if (!got.ok) return toast("Could not fetch it: " + (got.error || "unknown error"), 6000);
+    if (!got.ok) return toast("Could not fetch it: " + plainError(got.error, "try again in a moment."), 6000);
     return rehost(got.file);
   }
   function searchVault() {
@@ -1819,9 +2538,11 @@
             ${have ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     };
-    return `${pageHead("Community", "Map vault", "Maps made by players and shared with their authors' leave; never the original game's. Get one and it goes in your maps folder, ready for Skirmish and online lobbies.", tabs)}
+    return `${tabs}<p class="ph-note">Maps made by players, shared with their authors' leave. One you get goes in your maps folder.</p>
       <div class="filters"><input type="search" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}"></div>
-      ${!list ? `<div class="faint">Looking…</div>` : !list.length ? `<div class="panel empty"><h2>Nothing here yet</h2><p class="muted">Share a map you made, or one whose author allows it, from Your maps.</p></div>` : `<div class="vault-grid">${list.map(card).join("")}</div>`}`;
+      ${!list ? (S.vaultMapsError ? failState(S.vaultMapsError, "The vault's maps", "vaultmaps") : listState("loading", "Looking in the map vault…"))
+        : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", "Share a map you made, or one whose author allows it, from Your maps."))
+        : `<div class="vault-grid">${list.map(card).join("")}</div>`}`;
   }
   function ownMapsHtml() {
     if (!Api.vaultMapShare || !(S.online && S.online.user)) return "";
@@ -1845,11 +2566,11 @@
   async function loadVaultMaps() {
     if (!Api.vaultMaps || !S.online || !S.online.user) return;
     const r = await Api.vaultMaps(S.vaultMapSearch || "");
-    S.vaultMaps = r.ok ? r.maps : [];
-    S.vaultAdmin = !!(r.ok && r.admin);
-    if (!r.ok) toast(r.error || "The vault couldn't be read.", 5000);
+    // (0.17.0-test.2: no answer keeps the list it had, and says so on the page when it had none)
+    S.vaultMapsError = r.ok ? "" : r.error || "No answer.";
+    if (r.ok) { S.vaultMaps = r.maps; S.vaultAdmin = !!r.admin; }
     if (S.view === "maps") render();
-    for (const v of S.vaultMaps.filter((x) => x.preview && !S.vaultPreviews[x.id])) {
+    for (const v of (S.vaultMaps || []).filter((x) => x.preview && !S.vaultPreviews[x.id])) {
       const p = await Api.vaultMapPreview(v.id);
       if (p.url) { S.vaultPreviews[v.id] = p.url; if (S.view === "maps" && S.mapTab === "vault") render(); }
     }
@@ -1858,14 +2579,14 @@
     button.disabled = true;
     toast("Getting the map…", 4000);
     const r = await Api.vaultMapGet(id);
-    if (!r.ok) { button.disabled = false; return toast(r.error || "Not got.", 7000); }
+    if (!r.ok) { button.disabled = false; return toast(plainError(r.error, "Not got."), 7000); }
     S.maps = await Api.maps();
     toast(`It's in your maps folder: ${r.folder}.`, 4000);
     render();
   }
   async function reviewMap(id, status) {
     const r = await Api.onlineAdmin("map", { id, status });
-    toast(r.ok ? (status === "approved" ? "Approved: everyone sees it now." : "Rejected.") : r.error || "That didn't work.", 4000);
+    toast(r.ok ? (status === "approved" ? "Approved: everyone sees it now." : "Rejected.") : plainError(r.error, "That didn't work."), 4000);
     loadVaultMaps();
   }
   async function shareMap() {
@@ -1876,7 +2597,7 @@
     render();
     const r = await Api.vaultMapShare({ folder: f.folder, author: f.author, permission: f.permission, note: f.note || "", description: f.description || "" });
     f.busy = false;
-    if (!r.ok) { render(); return toast(r.error || "Not shared.", 8000); }
+    if (!r.ok) { render(); return toast(plainError(r.error, "Not shared."), 8000); }
     S.share = null;
     S.mapTab = "vault";
     toast("Shared: it shows in the vault once an admin has looked at it.", 6000);
@@ -1888,7 +2609,7 @@
   async function installMods(paths) {
     for (const p of paths.filter((x) => x && x.trim())) {
       const r = await Api.modInstall(p);
-      toast(r.ok ? `Installed: ${r.folder}. Turn it on below.` : r.error || "Not installed.", 6000);
+      toast(r.ok ? `Installed: ${r.folder}. Turn it on below.` : plainError(r.error, "Not installed."), 6000);
     }
     S.mods = await Api.mods();
     drawMods();
@@ -1896,7 +2617,7 @@
   async function removeMod(uid) {
     const m = S.mods.find((x) => x.uid === uid);
     const r = await Api.modRemove(uid);
-    toast(r.ok ? `${m ? m.name : "The mod"} is out of your mods folder (kept in mods-removed beside it).` : r.error || "Not removed.", 6000);
+    toast(r.ok ? `${m ? m.name : "The mod"} is out of your mods folder (kept in mods-removed beside it).` : plainError(r.error, "Not removed."), 6000);
     S.mods = await Api.mods();
     drawMods();
   }
@@ -1954,10 +2675,10 @@
     if (win && win.requestUserAttention) win.requestUserAttention(2).catch(() => {});
   }
 
-  // --- the chat (launcher 0.15.0 with server 0.7.0; the user, 2026-12-05: "We need a chat page at the top, once on the
-  // page there will be Reforged chat where everyone can type something in, and a private chat where it can be anyone
-  // friend or not and you can even invite multiple people into the chat ... friends list option that has a green or
-  // orange dot telling you if someone is online or not") ---
+  // --- the chat (launcher 0.15.0 with server 0.7.0; requested: a Chat page with the
+  // Reforged chat open to everyone, private chats with anyone, friend or not,
+  // to which several people can be invited, and on the friends list a green
+  // or orange dot for who is online) ---
   // While signed in, on any page, one long poll (25 s) brings the lines of every chat this player is in; the tab's badge
   // counts private lines not read (a dot: the Reforged chat has new lines). The page's parts are drawn on their own
   // (drawChat), so the line being typed is never touched. The server stars words that aren't allowed (its src/words.rs).
@@ -1976,7 +2697,7 @@
     const r = await chatApi("GET", "/api/v1/chat");
     const c = S.chat;
     // (a server older than 0.7.0 has no chat: said on the page, not "Looking…" for ever)
-    c.error = r.ok ? "" : /404|not found/i.test(r.error || "") ? "This server has no chat yet: it comes with its next update." : r.error || "The chat couldn't be reached.";
+    c.error = r.ok ? "" : /404|not found/i.test(r.error || "") ? "This server has no chat yet: it comes with its next update." : r.error || "No answer.";
     if (!r.ok) { drawChat(); return r; }
     c.rooms = r.rooms || [];
     c.online = r.online || [];
@@ -2139,7 +2860,7 @@
     c.sending = true;
     const r = await chatApi("POST", `/api/v1/chat/rooms/${c.room}/messages`, { text });
     c.sending = false;
-    if (!r.ok) return toast(r.error || "That wasn't sent.", 5000);
+    if (!r.ok) return toast(plainError(r.error, "That wasn't sent."), 5000);
     c.draft = "";
     const i = $("#chatText");
     if (i) i.value = "";
@@ -2150,7 +2871,7 @@
   async function chatWith(names) {
     if (!names.length) return toast("Type at least one player's name.", 3000);
     const r = await chatApi("POST", "/api/v1/chat/rooms", { names });
-    if (!r.ok) return toast(r.error || "The chat couldn't be started.", 5000);
+    if (!r.ok) return toast(plainError(r.error, "The chat couldn't be started."), 5000);
     S.chat.newOpen = false;
     S.chat.newNames = "";
     await chatOverview();
@@ -2162,7 +2883,7 @@
     if (!name) return toast("Type a player's name.", 3000);
     if (!rm || rm.kind !== "private") return toast("Open a private chat first, then bring players into it.", 4000);
     const r = await chatApi("POST", `/api/v1/chat/rooms/${rm.id}/invite`, { name });
-    if (!r.ok) return toast(r.error || "That didn't work.", 5000);
+    if (!r.ok) return toast(plainError(r.error, "That didn't work."), 5000);
     c.invite = "";
     toast(`${r.name} is in the chat now.`, 3000);
     await chatOverview();
@@ -2175,7 +2896,7 @@
     if (Date.now() - c.leaveArmed > 4000) { c.leaveArmed = Date.now(); drawChat(); setTimeout(drawChat, 4100); return; }
     c.leaveArmed = 0;
     const r = await chatApi("POST", `/api/v1/chat/rooms/${rm.id}/leave`);
-    if (!r.ok) return toast(r.error || "That didn't work.", 5000);
+    if (!r.ok) return toast(plainError(r.error, "That didn't work."), 5000);
     delete c.lines[rm.id];
     delete c.loaded[rm.id];
     c.room = 0;
@@ -2185,7 +2906,7 @@
   }
   async function chatBlock(name, block) {
     const r = await chatApi("POST", "/api/v1/chat/block", { name, block });
-    if (!r.ok) return toast(r.error || "That didn't work.", 5000);
+    if (!r.ok) return toast(plainError(r.error, "That didn't work."), 5000);
     toast(block ? `${r.name} is blocked: their lines are hidden from you, and they can't bring you into a chat.` : `${r.name} isn't blocked any more.`, 6000);
     const c = S.chat;
     if (block) for (const k of Object.keys(c.lines)) c.lines[k] = c.lines[k].filter((l) => l.name !== r.name);
@@ -2222,7 +2943,9 @@
     const c = S.chat;
     const form = c.newOpen ? `<div class="chat-new"><input type="text" id="chatNewNames" placeholder="Players' names, commas between" maxlength="400" value="${esc(c.newNames)}"><button type="button" class="btn primary tiny" id="chatNewGo">Start</button>
       <div class="faint" style="font-size:11.5px">Anyone, friend or not; two or more names make a group chat.</div></div>` : "";
-    if (!c.rooms.length) return form + `<div class="faint">${esc(c.error || "Looking…")}</div>`;
+    if (!c.rooms.length) return form + (!c.error ? listState("loading", "Looking for your chats…")
+      : /no chat yet/.test(c.error) ? listState("empty", "No chat on this server yet", "It comes with the server's next update.")
+      : failState(c.error, "Your chats", "chat"));
     return form + c.rooms.map((r) => {
       const others = r.kind === "global" ? [] : r.members.filter((m) => !isMe(m.name));
       const badge = r.kind === "global" ? (c.globalNew && c.room !== 0 ? `<span class="chat-unread dot"></span>` : "") : r.unread ? `<span class="chat-unread">${r.unread > 99 ? "99+" : r.unread}</span>` : "";
@@ -2244,9 +2967,9 @@
   }
   function chatLogHtml() {
     const c = S.chat;
-    if (!c.loaded[c.room]) return `<div class="faint" style="padding:12px">Looking…</div>`;
+    if (!c.loaded[c.room]) return `<div class="chat-state">${c.error ? failState(c.error, "The chat's lines", "chat") : listState("loading", "Looking for the chat's lines…")}</div>`;
     const list = (c.lines[c.room] || []).filter((l) => l.info || !S.mutedNames.includes(l.name));
-    if (!list.length) return `<div class="faint" style="padding:12px">${c.room === 0 ? "Nothing said yet. Say hello." : "Nothing said yet."}</div>`;
+    if (!list.length) return `<div class="chat-state">${listState("empty", "Nothing said yet", c.room === 0 ? "Say hello below." : "Type below to start.")}</div>`;
     let day = "";
     return (c.more[c.room] ? `<div class="chat-older"><button type="button" class="btn tiny ghost" id="chatOlder">Older lines</button></div>` : "") + list.map((l) => {
       const d = new Date(l.at * 1000);
@@ -2268,7 +2991,8 @@
     const row = (name, online, sub) => `<div class="chat-person">${pdot(online)}<span class="chat-person-name">${chatName(name)}${sub ? `<span class="faint">${esc(sub)}</span>` : ""}</span>
       <span class="chat-person-do">${priv && !inRoom(name) ? `<button type="button" class="btn tiny" data-chatinvite="${esc(name)}">Invite</button>` : ""}<button type="button" class="btn tiny ghost" data-chatwith="${esc(name)}">Message</button></span></div>`;
     const where = (x) => (x.lobby ? (x.lobby.in_game ? "in a battle" : x.lobby.queue ? "in a ranked match" : "in a lobby") : x.online ? "online" : x.last_seen ? `last here ${when(x.last_seen)}` : "offline");
-    const friends = !f ? `<div class="faint">Looking…</div>` : !f.length ? `<div class="faint">No friends yet: add one by name, or click a name in the chat.</div>`
+    const friends = !f ? (S.friendsError ? failState(S.friendsError, "Your friends", "friends") : listState("loading", "Looking for your friends…"))
+      : !f.length ? listState("empty", "No friends yet", "Add one by name below, or click a name in the chat.")
       : f.slice().sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name)).map((x) => row(x.name, x.online, where(x))).join("");
     const fn = new Set((f || []).map((x) => x.name.toLowerCase()));
     const others = c.online.filter((p) => !isMe(p.name) && !fn.has(p.name.toLowerCase()));
@@ -2276,8 +3000,9 @@
         <div class="panel-body">${friends}
           <div class="row" style="gap:8px; margin-top:12px"><input type="text" id="friendName" placeholder="Add a friend by name" maxlength="20" value="${esc(S.friendDraft || "")}" style="flex:1; min-width:0"><button type="button" class="btn tiny" id="friendAdd">Add</button></div>
           <div class="chat-legend faint">${pdot(true)} online <span style="width:10px"></span>${pdot(false)} offline</div></div></div>
-      <div class="panel"><div class="panel-head"><span class="panel-title">Online now</span><span class="faint" style="font-size:12px">${c.onlineCount}</span></div>
-        <div class="panel-body chat-online">${others.length ? others.map((p) => row(p.name, true, "")).join("") : `<div class="faint">${c.onlineCount > 1 ? "Only your friends, above." : "Just you for now."}</div>`}
+      <div class="panel"><div class="panel-head"><span class="panel-title">Online now</span>${c.rooms.length ? `<span class="faint" style="font-size:12px">${c.onlineCount}</span>` : ""}</div>
+        <div class="panel-body chat-online">${!c.rooms.length ? (c.error ? `<div class="faint">Shows once the game server answers.</div>` : listState("loading", "Looking for who is online…"))
+          : others.length ? others.map((p) => row(p.name, true, "")).join("") : `<div class="faint">${c.onlineCount > 1 ? "Only your friends, above." : "Just you for now."}</div>`}
           ${c.onlineCount > c.online.length ? `<div class="faint" style="font-size:12px; margin-top:8px">and ${c.onlineCount - c.online.length} more</div>` : ""}</div></div>`;
   }
 
@@ -2291,7 +3016,8 @@
       const join = l && !l.in_game && !l.locked && !l.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${l.id}">Join</button>` : "";
       return `<div class="mod-row"><div>${nameLink(x.name)} ${x.rated ? `<span class="faint">${x.rating}</span>` : ""}<div class="faint" style="font-size:12px">${pdot(x.online)} ${where}</div></div>${join}</div>`;
     };
-    const list = !f ? `<div class="faint">Looking…</div>` : !f.length ? `<div class="faint">No friends yet. Add one by name, or from their page.</div>`
+    const list = !f ? (S.friendsError ? failState(S.friendsError, "Your friends", "friends") : listState("loading", "Looking for your friends…"))
+      : !f.length ? listState("empty", "No friends yet", "Add one by name below, or from their page.")
       : f.slice().sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name)).map(row).join("");
     return `<div class="panel"><div class="panel-head"><span class="panel-title">Friends</span>${f ? `<span class="faint" style="font-size:12px">${f.filter((x) => x.online).length} online</span>` : ""}</div>
       <div class="panel-body">${list}<div class="row" style="gap:8px; margin-top:12px"><input type="text" id="friendName" placeholder="Add a friend by name" maxlength="20" value="${esc(S.friendDraft || "")}" style="flex:1"><button type="button" class="btn" id="friendAdd">Add</button></div></div></div>`;
@@ -2299,7 +3025,12 @@
   async function loadFriends(quiet) {
     if (!Api.onlineFriends || !S.online || !S.online.user) return;
     const r = await Api.onlineFriends();
-    if (!r.ok) return;
+    if (!r.ok) {
+      // (0.17.0-test.2: no answer and no list yet: the Friends panels say so)
+      if (!S.friends && !S.friendsError) { S.friendsError = r.error || "No answer."; if (S.view === "players" || S.view === "home") render(); }
+      return;
+    }
+    S.friendsError = "";
     // (a friend just online: said, when the window is away)
     if (S.friends && quiet) {
       const was = Object.fromEntries(S.friends.map((x) => [x.name, x.online]));
@@ -2309,11 +3040,13 @@
     S.friends = r.friends;
     if (changed && S.view === "players") render();
     if (changed && S.view === "chat") drawChat();
+    // (0.17: the side bar's count of friends online, Home's friends, the games list's Friend marks)
+    if (changed) { sbUpdate(); if (S.view === "home") render(); if (S.view === "multiplayer") drawOnline(false); }
   }
   async function friendChange(name, add) {
     if (!name) return toast("Type a player's name.", 3000);
     const r = await Api.onlineFriend(name, add);
-    toast(r.ok ? (add ? `${r.name} is on your friends list.` : `${r.name} is off your friends list.`) : r.error || "That didn't work.", 4000);
+    toast(r.ok ? (add ? `${r.name} is on your friends list.` : `${r.name} is off your friends list.`) : plainError(r.error, "That didn't work."), 4000);
     if (r.ok) { S.friendDraft = ""; await loadFriends(); if (S.profileData && S.profileData.name === r.name) render(); }
   }
 
@@ -2333,8 +3066,9 @@
   async function queueDo(join) {
     const game = { engine: (onlineEngine() || {}).id || S.engine, fullscreen: S.fullscreen, size: S.size, faction: myFaction() };
     const r = await Api.onlineQueue(join, game);
-    if (!r.ok) return toast(r.error || "That didn't work.", 6000);
+    if (!r.ok) return toast(plainError(r.error, "That didn't work."), 6000);
     S.queue = join ? { queued: true, seconds: 0, in_queue: r.in_queue } : null;
+    if (r.in_queue != null) S.queueInfo = { in_queue: r.in_queue };
     clearInterval(S.queueTimer);
     if (join) S.queueTimer = setInterval(queuePoll, 3000);
     drawOnline(true);
@@ -2352,8 +3086,9 @@
       return refreshOnline(true);
     }
     S.queue = r.queued ? r : null;
+    if (r.in_queue != null) S.queueInfo = { in_queue: r.in_queue };
     if (!r.queued) clearInterval(S.queueTimer);
-    if (S.view === "multiplayer" && !inLobby()) drawOnline(false);
+    if (S.view === "multiplayer") drawOnline(false);
   }
   // (a ranked lobby: the host's launcher launches it as soon as both are Ready, nobody clicks)
   function queueAutoLaunch() {
@@ -2369,13 +3104,13 @@
     const v = (id) => ($(id) ? $(id).value : "");
     if (v("#pwNew") !== v("#pwNew2")) return toast("The two new passwords differ.", 4000);
     const r = await Api.onlinePassword(v("#pwOld"), v("#pwNew"));
-    toast(r.ok ? "Your password is changed." : r.error || "Not changed.", 5000);
+    toast(r.ok ? "Your password is changed." : plainError(r.error, "Not changed."), 5000);
     if (r.ok) ["#pwOld", "#pwNew", "#pwNew2"].forEach((id) => { if ($(id)) $(id).value = ""; });
   }
   async function resetPassword() {
     const v = (id) => ($(id) ? $(id).value.trim() : "");
     const r = await Api.onlinePasswordReset(v("#rsName"), v("#rsCode"), $("#rsNew") ? $("#rsNew").value : "");
-    toast(r.ok ? "Your new password is set, and you're signed in." : r.error || "Not set.", 6000);
+    toast(r.ok ? "Your new password is set, and you're signed in." : plainError(r.error, "Not set."), 6000);
     if (r.ok) { S.forgot = false; refreshOnline(true); }
   }
 
@@ -2393,7 +3128,7 @@
     const p = c.preview;
     return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Send the crash to the developers</span></div><div class="panel-body">
       <p class="muted" style="margin-top:0; font-size:13px">The game's log goes to our server, with your Windows user name and your PC's name taken out. Only the server's admins read it.</p>
-      ${!p ? `<div class="faint">Reading the log…</div>` : p.error ? `<div class="faint">${esc(p.error)}</div>` : `<div class="faint" style="font-size:12px">${fileSize(p.bytes)}, ending:</div><pre class="report-chat">${esc(p.tail)}</pre>`}
+      ${!p ? `<div class="faint">Reading the log…</div>` : p.error ? `<div class="faint">${esc(plainError(p.error, "The log could not be read."))}</div>` : `<div class="faint" style="font-size:12px">${fileSize(p.bytes)}, ending:</div><pre class="report-chat">${esc(p.tail)}</pre>`}
       <div class="row" style="gap:8px; margin-top:10px"><input type="text" id="crashNote" placeholder="What were you doing? (optional)" maxlength="500" style="flex:1">
         <button type="button" class="btn primary" id="crashSend" ${!p || p.error || c.busy ? "disabled" : ""}>Send</button><button type="button" class="btn ghost" id="crashCancel">Cancel</button></div></div></div>`;
   }
@@ -2401,7 +3136,7 @@
     S.crash.busy = true;
     render();
     const r = await Api.crashSend(S.crash.file, ($("#crashNote") || {}).value || "");
-    toast(r.ok ? `Sent (report #${r.id}). Thank you!` : r.error || "Not sent.", 6000);
+    toast(r.ok ? `Sent (report #${r.id}). Thank you!` : plainError(r.error, "Not sent."), 6000);
     S.crash = r.ok ? null : Object.assign(S.crash, { busy: false });
     render();
   }
@@ -2479,7 +3214,7 @@
     for (const a of armies) {
       if (a.x.team !== teams[a.i]) {
         const r = await Api.onlineChange({ slot: a.x.spot, team: teams[a.i] }, false);
-        if (!r.ok) return toast(r.error || "That didn't work.", 5000);
+        if (!r.ok) return toast(plainError(r.error, "That didn't work."), 5000);
       }
     }
     toast("Teams set.", 2500);
@@ -2541,7 +3276,7 @@
     const r = await Api.updateInstall(kind);
     clearInterval(tick);
     S.updating = "";
-    toast(r.ok ? r.said : "The update wasn't installed: " + (r.error || "unknown error"), r.ok ? 5000 : 10000);
+    toast(r.ok ? r.said : "The update wasn't installed: " + plainError(r.error, "try again in a moment."), r.ok ? 5000 : 10000);
     if (r.ok && kind === "game") {
       [S.engines, S.content] = await Promise.all([Api.engines(), Api.content ? Api.content() : []]);
       S.online = await Api.onlineInfo();
@@ -2559,7 +3294,7 @@
       S.contentBusy = `${todo.length > 1 ? `${k + 1} of ${todo.length}: ` : ""}${c.name}, ${mb(c.downloadBytes)} and checked. A big one takes a few minutes.`;
       render();
       const r = await Api.contentInstall(c.id);
-      if (!r.ok) { toast("Not done: " + (r.error || "unknown error"), 9000); break; }
+      if (!r.ok) { toast("Not done: " + plainError(r.error, "try again in a moment."), 9000); break; }
       toast(r.said, 4000);
     }
     S.contentBusy = "";
@@ -2568,13 +3303,13 @@
   }
   async function openFolder(which) {
     const r = await Api.openFolder(which);
-    if (!r.ok) toast(r.error || "The folder couldn't be opened.", 6000);
+    if (!r.ok) toast(plainError(r.error, "The folder couldn't be opened."), 6000);
   }
 
   // Your own maps shared with this network (map_share), and a listed game's map fetched from its host (map_fetch)
   async function toggleShare() {
     const r = await Api.mapShare(!S.sharing);
-    if (!r.ok) return toast(r.error || "Couldn't share your maps.", 6000);
+    if (!r.ok) return toast(plainError(r.error, "Couldn't share your maps."), 6000);
     S.sharing = r.on;
     toast(r.on ? "Your maps are shared with this network while the launcher is open." : "Your maps aren't shared any more.", 3000);
     if (S.view === "multiplayer") render();
@@ -2586,7 +3321,7 @@
     if (!r.ok) {
       button.disabled = false;
       button.textContent = "Get it";
-      return toast(r.error || "The map couldn't be fetched.", 7000);
+      return toast(plainError(r.error, "The map couldn't be fetched."), 7000);
     }
     toast(`The map is in your maps folder (${r.files} files, ${mb(r.bytes)}).`, 3500);
     S.maps = await Api.maps();
@@ -2595,9 +3330,9 @@
   }
   // Windows' firewall question, by the network's profile (lan_info's network: Windows calls a new Wi-Fi Public)
   function firewallNote(kind) {
-    if (kind === "Public") return "Windows treats this network as <b>Public</b>. The first time a game is hosted or joined, Windows asks whether moho64ui may use the network: tick <b>Public networks</b>, or first make this network Private (Windows Settings, Network &amp; internet, your Wi-Fi or Ethernet, Network profile type).";
-    if (kind === "Private") return "The first time a game is hosted or joined, Windows asks whether moho64ui may use the network: allow it on private networks (this network is Private).";
-    return "The first time a game is hosted or joined, Windows asks whether moho64ui may use the network: allow it for the kind of network you're on.";
+    if (kind === "Public") return "Windows treats this network as <b>Public</b>. The first time a game is hosted or joined, Windows asks whether the game (moho64ui.exe) may use the network: tick <b>Public networks</b>, or first make this network Private (Windows Settings, Network &amp; internet, your Wi-Fi or Ethernet, Network profile type).";
+    if (kind === "Private") return "The first time a game is hosted or joined, Windows asks whether the game (moho64ui.exe) may use the network: allow it on private networks (this network is Private).";
+    return "The first time a game is hosted or joined, Windows asks whether the game (moho64ui.exe) may use the network: allow it for the kind of network you're on.";
   }
   // The internet card: the router asked only when the player clicks (it sends a search on this network), its port
   // opened or closed only on a click (that changes the router's settings)
@@ -2625,7 +3360,7 @@
   }
   async function netPort(open) {
     const r = await Api.internetPort(open);
-    toast(r.ok ? (open ? `Port ${r.port} is forwarded to this PC.` : `Port ${r.port} is closed again.`) : (r.error || "The router refused."), r.ok ? 3000 : 7000);
+    toast(r.ok ? (open ? `Port ${r.port} is forwarded to this PC.` : `Port ${r.port} is closed again.`) : plainError(r.error, "The router refused."), r.ok ? 3000 : 7000);
     return netCheck();
   }
   // The Multiplayer page's two LAN buttons: the game's LAN screen, or that screen with a friend's address filled in
@@ -2642,9 +3377,9 @@
     const r = await Api.launch({ engine: e.id, kind, address, fullscreen: S.fullscreen, size: S.size });
     if (r.preview) return toast("Opened in a browser, so nothing starts.", 3000);
     toast(r.ok ? (kind === "join" ? `Opening the LAN screen with ${address} filled in: press Connect.` : "Opening the LAN screen…")
-      : "Could not start it: " + (r.error || "unknown error"), r.ok ? 3200 : 6000);
+      : "Could not start it: " + plainError(r.error, "try again in a moment."), r.ok ? 3200 : 6000);
   }
-  // (2026-12-06, the user: "add an option for campaign to start or continue": the game's own campaign screens, opened by
+  // (requested: a campaign option to start or continue: the game's own campaign screens, opened by
   // the fork's uimain.lua hook from game build ui-43 on; the engine's manifest names the launch "campaign")
   function campaignPanel() {
     if (!canDo("campaign") || buildNo() < 43) return "";
@@ -2661,7 +3396,7 @@
     if (!e) return toast("This game build has no campaign start.", 4000);
     const r = await Api.launch({ engine: e.id, kind: "campaign", campaign: how, fullscreen: S.fullscreen, size: S.size });
     if (r.preview) return toast("Opened in a browser, so nothing starts.", 3000);
-    toast(r.ok ? (how === "select" ? "Opening the campaign's operations…" : "Opening the operation's briefing…") : "Could not start it: " + (r.error || "unknown error"), r.ok ? 3200 : 6000);
+    toast(r.ok ? (how === "select" ? "Opening the campaign's operations…" : "Opening the operation's briefing…") : "Could not start it: " + plainError(r.error, "try again in a moment."), r.ok ? 3200 : 6000);
   }
   async function launch() {
     const e = engineOf();
@@ -2678,7 +3413,7 @@
       const notes = r.notes || [];
       toast("Launching the battle…" + (notes.length ? " " + notes.join(" ") : ""), notes.length ? 9000 : 2600);
     } else {
-      toast("Could not start: " + (r.error || "unknown error"), 6000);
+      toast("Could not start: " + plainError(r.error, "try again in a moment."), 6000);
     }
   }
 
@@ -2687,7 +3422,7 @@
     button.textContent = "Looking…";
     const r = await Api.refreshMaps();
     if (!r.ok) {
-      toast(r.error || "The maps could not be read", 6000);
+      toast(plainError(r.error, "The maps could not be read"), 6000);
     } else {
       S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
       toast(r.said || "Maps read again");
@@ -2698,14 +3433,14 @@
   async function toggleMod(uid, on) {
     if (!Api.setMod) return;
     const r = await Api.setMod(uid, on);
-    if (!r.ok) return toast(r.error || "Not saved", 6000);
+    if (!r.ok) return toast(plainError(r.error, "Not saved"), 6000);
     S.mods = await Api.mods();
     render();
     drawMods();
   }
 
-  // ---- the mods window (2026-11-30, the user: "mods should be a window ... something to pick in a multiplayer
-  // lobby and in a skirmish lobby"): the Skirmish page's (each sim mod on or off, kept for the battles started here) or
+  // ---- the mods window (requested: the mods as a window, to pick them in a multiplayer lobby
+  // and in a skirmish lobby): the Skirmish page's (each sim mod on or off, kept for the battles started here) or
   // an online lobby's (the host's to pick; the others see them, and each player needs them)
   const lobbyModName = (x) => (S.mods.find((m) => m.uid === x.uid) || x.info || {}).name || x.uid;
   // What this PC lacks for the lobby's battle: its map, its mods (sentences)
@@ -2713,7 +3448,7 @@
     const st = S.online.lobby.setup;
     const out = [];
     if (!mapOf(st.map)) out.push("You don't have this map.");
-    (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => out.push(`You don't have the mod ${lobbyModName(x)}.`));
+    (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => out.push(`You don't have the mod “${lobbyModName(x)}”.`));
     return out;
   }
   function modsHtml() {
@@ -2743,8 +3478,8 @@
       <div class="lbl">Sim mods</div>
       ${sim.length ? sim.map(row).join("") : `<p class="faint">No sim mods in your mods folder yet.${Api.openFolder ? " Open it below, put a mod's folder in it, and press Look for new mods." : ""}</p>`}
       ${!lobby && uiMods.length ? `<div class="lbl" style="margin-top:14px">UI mods</div><p class="faint" style="font-size:12.5px; margin:0 0 6px">They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.</p>${uiMods.map(row).join("")}` : ""}
-      ${others.length ? `<div class="lbl" style="margin-top:14px">Others</div>${others.map((m) => `<div class="mod-row"><div><b>${esc(m.name)}</b><div class="faint" style="font-size:12.5px">${m.ui_only ? "A UI mod: turn it on here, outside a lobby's mods." : "Not one to turn on: the game uses it itself."}</div></div></div>`).join("")}` : ""}
-      <div class="lbl" style="margin-top:14px">Built in, used by themselves</div>
+      ${others.length ? `<div class="lbl" style="margin-top:14px">Others</div>${others.map((m) => `<div class="mod-row"><div><b>${esc(m.name)}</b><div class="faint" style="font-size:12.5px">${m.ui_only ? "A UI mod: turn it on here, outside a lobby's mods." : "The game uses it by itself: nothing to turn on."}</div></div></div>`).join("")}` : ""}
+      <div class="lbl" style="margin-top:14px">Built in, used when needed</div>
       ${S.mods.filter((m) => m.builtin).map((m) => `<div class="mod-row"><div><b>${esc(m.name)}</b> <span class="tag ${m.kind === "AI" ? "accent" : "gold"}">${esc(m.kind)}</span><div class="faint" style="font-size:12.5px">${esc(m.note || "")}</div></div></div>`).join("")}`;
   }
   function drawMods() {
@@ -2772,7 +3507,7 @@
 
   async function setGameDir(dir) {
     const r = await Api.setGameDir(dir);
-    if (!r.ok) return toast(r.error || "Not saved", 6000);
+    if (!r.ok) return toast(plainError(r.error, "Not saved"), 6000);
     [S.install, S.engines] = await Promise.all([Api.install(), Api.engines()]);
     render();
     toast(dir ? "Game folder saved" : "The launcher finds the game by itself again");
@@ -2781,9 +3516,11 @@
   async function start() {
     if (win) $("#winctl").hidden = false;
     $("#chipPreview").hidden = !Api.isPreview;
+    drawSidebar();  // (0.17: the side bar first, so the window has its navigation while the rest loads)
     [S.install, S.engines, S.maps, S.mods, S.replays, S.logs, S.content] = await Promise.all([Api.install(), Api.engines(), Api.maps(), Api.mods(), Api.replays(),
       Api.logs ? Api.logs() : [], Api.content ? Api.content() : []]);
     if (Api.onlineInfo) S.online = await Api.onlineInfo();
+    loadMe();  // (0.17: the player's rating at the side bar's foot)
     // (Launcher-Test.bat, for the developer, 2026-12-08: battles and the campaign start the test game build, with its own
     // settings, replays and saves (releases/test-profile), when the test engine's manifest is here; players have none)
     const testEngine = S.engines.find((e) => e.id === ENGINE + "-test" && installed(e));
@@ -2792,7 +3529,7 @@
     if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
     fitSlots();
     const fromHash = location.hash.slice(1);
-    if (views[fromHash]) S.view = fromHash;  // (#play etc.: a view straight away)
+    if (views[fromHash] && TITLES[fromHash]) S.view = fromHash;  // (#play etc.: a view straight away)
     go(S.view);
     loadLogos();
     // (an update on our server: asked at the start, then every half hour)
@@ -2812,6 +3549,9 @@
     }, 3000);
     loadFriends();
     setInterval(() => loadFriends(true), 60 * 1000);
+    // (0.17: the side bar's count of open games and Home's server state, every 20 s on the other pages)
+    sbRefresh();
+    setInterval(sbRefresh, 20 * 1000);
     // (0.15.0: the chat follows the sign-in; the open chat is read when the window comes back)
     chatEnsure();
     setInterval(chatEnsure, 4000);
@@ -2823,7 +3563,7 @@
       wv.onDragDropEvent((e) => {
         const p = e.payload || {};
         if (p.type !== "drop" || !(p.paths || []).length) return;
-        if (!($("#modsDialog") && $("#modsDialog").open)) return toast("To install a mod, open Mods (Skirmish page) and drop it there.", 5000);
+        if (!($("#modsDialog") && $("#modsDialog").open)) return toast("To install a mod, open Mods (in the side bar) and drop it there.", 5000);
         installMods(p.paths);
       }).catch(() => {});
     }

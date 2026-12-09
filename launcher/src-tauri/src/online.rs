@@ -3,8 +3,8 @@
 //   The server: launcher/online.json { "server": "https://host:16500", "pin": "<its certificate's SHA-256>",
 //   "update_key": "<the update key's public half>" } (SC64_SERVER, SC64_SERVER_PIN, SC64_UPDATE_KEY win: tests).
 //   The account: launcher/account.json { name, token } (the token only: never the password).
-// One lobby at a time, the launcher's own (task E, 2026-11-30, the user: "move the multiplayer lobby to the launcher
-// and not the game. It should be just like skirmish"): `online_host` / `online_join` make or join it on the server;
+// One lobby at a time, the launcher's own (task E; requested: the multiplayer lobby in the launcher, not in
+// the game, working as the Skirmish page does): `online_host` / `online_join` make or join it on the server;
 // a watcher follows its events (the setup, who is Ready, the chat); the page changes it with `online_change` and
 // `online_chat`; the host's `online_launch` starts it, and on the server's "launch" every member's launcher starts
 // its game straight into the battle with its GPGNet link (the engine manifest's "online" launch). A start the games
@@ -131,8 +131,8 @@ pub(crate) fn keep_account(root: &Path, answer: &Value) -> Result<(), String> {
     fs::write(account_file(root), serde_json::to_string_pretty(&v).unwrap()).map_err(|e| format!("The sign-in could not be kept: {}", e))
 }
 
-/// A development checkout (tools/release.ps1 is there): its game build changes only by that script, on the user's
-/// say-so, so the launcher installs no updates in it.
+/// A development checkout (tools/release.ps1 is there): its game build changes only by that script, on the
+/// maintainer's word, so the launcher installs no updates in it.
 fn dev_checkout(root: &Path) -> bool {
     root.join("tools").join("release.ps1").is_file()
 }
@@ -224,6 +224,14 @@ pub(crate) fn signed_call(root: &Path, method: &str, path: &str, body: Option<&V
 pub async fn online_lobbies(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok(signed_call(&root, "GET", "/api/v1/lobbies", None)))
+}
+
+/// (launcher 0.17) One open lobby's starts, options and mods, for the games list's details pane (server 0.7.1's
+/// GET /api/v1/lobbies/{id}/view). An older server has none: the pane shows the list's part only.
+#[tauri::command]
+pub async fn online_lobby_view(app: tauri::State<'_, App>, id: u64) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(signed_call(&root, "GET", &format!("/api/v1/lobbies/{}/view", id), None)))
 }
 
 #[tauri::command]

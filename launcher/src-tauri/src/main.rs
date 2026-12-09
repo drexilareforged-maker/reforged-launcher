@@ -63,9 +63,10 @@ fn find_project() -> Option<PathBuf> {
 // The installed launcher sits in its project's root; a built one (launcher/src-tauri/target/release) belongs to the
 // checkout above it. The build copies the installer's files beside it there too (play/, launcher/, fork/), so a
 // folder inside a cargo build's target is passed over: it would hold no engines, no game code and no settings.
+// (launcher 0.17: any target folder of src-tauri, target-next too: the test launcher's, built aside from the player's own)
 fn project_above(start: &Path) -> Option<PathBuf> {
     let in_build = |d: &Path| {
-        d.ancestors().any(|a| a.file_name() == Some("target".as_ref())
+        d.ancestors().any(|a| a.file_name().and_then(|n| n.to_str()).map_or(false, |n| n == "target" || n.starts_with("target-"))
             && a.parent().and_then(|p| p.file_name()) == Some("src-tauri".as_ref()))
     };
     start.ancestors().find(|d| is_project(d) && !in_build(d)).map(Path::to_path_buf)
@@ -255,7 +256,7 @@ fn reg_blocks(text: &str) -> Vec<HashMap<String, String>> {
 
 // GOG's registry keys (GOG.com\Games\<id>: gameName, path), its installers' entries in the installed-programs list
 // (DisplayName, InstallLocation), and the disc version's key (THQ\Gas Powered Games): the folders they name for the
-// game. Untested against a real GOG copy (the user has none); the key and value names are GOG's and Windows' own.
+// game. Untested against a real GOG copy (none was at hand); the key and value names are GOG's and Windows' own.
 fn install_paths_from(gog: &str, uninstall: &str) -> Vec<(PathBuf, &'static str)> {
     let mut out = Vec::new();
     for b in reg_blocks(gog) {
@@ -519,6 +520,21 @@ fn load_dir(dir: &Path) -> Vec<(PathBuf, Result<Value, String>)> {
 
 fn engine_manifests(root: &Path) -> Vec<(PathBuf, Result<Value, String>)> {
     load_dir(&root.join("launcher").join("engines"))
+}
+
+// The manifests whose games' files the launcher lists (replays, saves, logs). The test launcher (Launcher-Test.bat sets
+// SC64_TEST_BUILD) lists only the test engine's when this copy has one (its games play on releases/test-profile), so
+// the player's own last game, replays and saves never show in it (launcher 0.17.0-test.2, 2026-12-09).
+fn listed_manifests(root: &Path) -> Vec<Value> {
+    test_only(engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()).collect(), std::env::var_os("SC64_TEST_BUILD").is_some())
+}
+
+fn test_only(all: Vec<Value>, test_build: bool) -> Vec<Value> {
+    if !test_build {
+        return all;
+    }
+    let test: Vec<Value> = all.iter().filter(|m| str_of(m, "id").ends_with("-test")).cloned().collect();
+    if test.is_empty() { all } else { test }
 }
 
 fn find_engine(root: &Path, id: &str) -> Option<Value> {
@@ -909,7 +925,7 @@ fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan,
         v.set("address", a.to_string());
     }
     if kind_name == "campaign" {
-        // (2026-12-06, the user: "add an option for campaign to start or continue": the game's own campaign screens, by
+        // (requested: a campaign option to start or continue: the game's own campaign screens, by
         // the fork's uimain.lua hook: a new campaign, the next operation, or the list of operations; nothing else)
         let c = str_of(config, "campaign").trim();
         if !matches!(c, "new" | "continue" | "select") {
@@ -1146,7 +1162,7 @@ fn saves(app: tauri::State<'_, App>) -> Value {
 fn kept_files(root: &Path, field: &str) -> Value {
     let base = Base::light(root);
     let mut out: Vec<(u128, Value)> = Vec::new();
-    for m in engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()) {
+    for m in listed_manifests(root) {
         let Some(r) = m.get(field) else { continue };
         let Ok(dir) = fill(str_of(r, "dir"), &base.vars()) else { continue };
         let ext = str_of(r, "ext").to_string();
@@ -1208,7 +1224,7 @@ fn logs_of(root: &Path) -> Vec<String> {
 // Every log file of every engine: the names its launches' "log" templates give, {stamp} as the wildcard
 fn all_logs(base: &Base) -> Vec<(LogFile, Value)> {
     let mut out = Vec::new();
-    for m in engine_manifests(&base.root).into_iter().filter_map(|(_, m)| m.ok()) {
+    for m in listed_manifests(&base.root) {
         let mut patterns: Vec<(PathBuf, String, String)> = Vec::new();
         for kind in m.get("launch").and_then(Value::as_object).map(|o| o.values().cloned().collect::<Vec<_>>()).unwrap_or_default() {
             let Some(t) = kind.get("log").and_then(Value::as_str) else { continue };
@@ -2071,8 +2087,8 @@ fn open_folder(which: String) -> Value {
     }
 }
 
-// One of the project's own pages opened in the player's web browser (launcher 0.15.0, 2026-12-06; the user: "Add all of
-// these in as buttons in the launcher"): Ko-fi, Patreon, Discord, YouTube. Only the addresses in launcher/online.json's
+// One of the project's own pages opened in the player's web browser (launcher 0.15.0; requested: these pages
+// as buttons in the launcher): Ko-fi, Patreon, Discord, YouTube. Only the addresses in launcher/online.json's
 // "links" (shipped with the launcher), only https, nothing a page, a chat line or a server could put there: the page
 // names which, never an address.
 #[tauri::command]
@@ -2152,7 +2168,7 @@ fn main() {
                                                  mods, set_mod, set_muted, open_folder, open_link, refresh_maps, faction_logos, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
                                                  online::online_info, online::online_signup, online::online_signin, online::online_signout,
-                                                 online::online_lobbies, online::online_replays, online::online_replay_get,
+                                                 online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
                                                  online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
                                                  online::online_change, online::online_chat, online::online_launch, online::online_kick,
                                                  online::online_resume,
@@ -2187,6 +2203,11 @@ mod tests {
             fs::write(d.join("play").join("init_play.lua"), "").unwrap();
         }
         assert_eq!(project_above(&release), Some(root.clone()), "a build's copy is passed over for its checkout");
+        let aside = root.join("launcher").join("src-tauri").join("target-next").join("release");
+        fs::create_dir_all(aside.join("play")).unwrap();
+        fs::create_dir_all(aside.join("launcher")).unwrap();
+        fs::write(aside.join("play").join("init_play.lua"), "").unwrap();
+        assert_eq!(project_above(&aside), Some(root.clone()), "a build aside (target-next) too");
         assert_eq!(project_above(&root), Some(root.clone()), "an install is its own root");
         let other = root.join("launcher").join("engines");
         fs::create_dir_all(&other).unwrap();
@@ -2720,13 +2741,30 @@ mod tests {
         })
     }
 
+    // (0.17.0-test.2: the test launcher lists the test engine's games only, when this copy has one)
+    #[test]
+    fn test_build_lists_only_the_test_engine() {
+        let m = |id: &str| json!({ "id": id });
+        let ids = |v: Vec<Value>| v.iter().map(|m| str_of(m, "id").to_string()).collect::<Vec<_>>().join(",");
+        let all = vec![m("fa-remaster-fork"), m("fa-remaster-fork-test"), m("retail")];
+        assert_eq!(ids(test_only(all.clone(), false)), "fa-remaster-fork,fa-remaster-fork-test,retail");
+        assert_eq!(ids(test_only(all, true)), "fa-remaster-fork-test");
+        assert_eq!(ids(test_only(vec![m("fa-remaster-fork")], true)), "fa-remaster-fork");
+        // (this project's own manifests: in the test launcher, Home's Last game, the replays and the saves come from
+        // releases/test-profile only)
+        let listed = test_only(engine_manifests(&project()).into_iter().filter_map(|(_, m)| m.ok()).collect(), true);
+        assert_eq!(ids(listed.clone()), "fa-remaster-fork-test");
+        let text = listed[0].to_string();
+        assert!(text.contains("test-profile") && !text.contains("{localappdata}"), "{}", text);
+    }
+
     #[test]
     fn manifests_load() {
         let all = engine_manifests(&project());
         let ids: Vec<String> = all.iter().map(|(_, m)| m.as_ref().map(|m| str_of(m, "id").to_string()).unwrap_or_else(|e| e.clone())).collect();
         assert!(ids.contains(&"fa-remaster-fork".to_string()) && ids.contains(&"fa-remaster-fork-test".to_string()) && ids.contains(&"retail".to_string()), "{:?}", ids);
         assert!(!ids.iter().any(|i| i.starts_with("rts-core")), "RTS Core runs on FAF's scripts: archived since 2026-12-01: {:?}", ids);
-        // (no content of FAF's in the launcher: the user, 2026-12-01)
+        // (no content of FAF's in the launcher, by request)
         let content: Vec<String> = load_dir(&project().join("launcher").join("content")).into_iter()
             .filter_map(|(_, c)| c.ok()).map(|c| str_of(&c, "id").to_string()).collect();
         assert!(!content.iter().any(|c| c.contains("faf")), "{:?}", content);
@@ -2837,7 +2875,7 @@ mod tests {
         let p = plan(&base(), &m, "menu", &json!({ "size": "2560x1440" })).unwrap();
         assert_eq!(p.program, PathBuf::from(r"D:\Steam\steam.exe"));
         // (windowed, as step 1's runs started it: its own full-screen setting was 1024x768 at 60 Hz, a black screen on
-        // the user's 2560x1440 540 Hz screen, 2026-11-28)
+        // a 2560x1440 540 Hz screen, 2026-11-28)
         assert_eq!(p.args, vec!["-applaunch", "9420", "/windowed", "2560", "1440"]);
         let full = plan(&base(), &m, "menu", &json!({ "fullscreen": true })).unwrap();
         assert_eq!(full.args, vec!["-applaunch", "9420"], "full screen: the game's own setting");

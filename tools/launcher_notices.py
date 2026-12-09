@@ -1,5 +1,5 @@
-"""The launcher's third-party notices (ours, 2026-12-05; the user's review: "The launcher's notices, generated from its
-dependencies").
+"""The launcher's third-party notices (ours, 2026-12-05; asked for at review: the launcher's notices, generated from its
+dependencies).
 
     py tools/launcher_notices.py      writes launcher/licenses/THIRD-PARTY-NOTICES.txt
 

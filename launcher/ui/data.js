@@ -1,13 +1,13 @@
 // Static data for the launcher UI. Keys and values are the ones the engine's session file takes
 // (FA-Remaster: sim/session.h SessionFromGameConfig; the original game's own lobby options, and ours in
 // ui/data/stock/hook/lua/ui/lobby/lobbyOptions.lua). Since 2026-12-01 the game plays on the original game's own scripts
-// alone, with our own layer on top (the user's decision).
+// alone, with our own layer on top (the maintainer's decision).
 // Status: written 2026-11-27.
 
 window.LAUNCHER_DATA = {
-  // (the name: "Reforged", the user, 2026-12-01; one place to change it. Unofficial and fan-made, said wherever it shows)
+  // (the name: "Reforged"; one place to change it. Unofficial and fan-made, said wherever it shows)
   appName: "Reforged",
-  appTagline: "Unofficial · Fan-made · 64-bit",
+  appTagline: "Unofficial · Fan-made",
 
   factions: [
     { id: 1, key: "uef", name: "UEF", color: "#2f6fe0" },
@@ -27,17 +27,19 @@ window.LAUNCHER_DATA = {
 
   // AIPersonality keys: the Reforged AI, ours (the fork's ui/data/reforged/ai.lua; Extreme is in its code, not
   // offered), then the original game's own AIs (its own keys: every game build plays them). The classic ones were
-  // listed from ui-29 to ui-30, out from launcher 0.11.0 (the user, 2026-12-01) and back from launcher 0.14.0 (the user,
-  // 2026-12-05: "drop back in the games classic ai"). since: the game build that has the AI.
-  // out (launcher 0.16.5, game ui-48; 2026-12-08, the user: "our reforged ai is broken and causing the game to crash
-  // after sometime ... remove the reforged AI for now. We will bring it back once fixed"): not offered; kept so that old
+  // listed from ui-29 to ui-30, out from launcher 0.11.0 (by request) and back from launcher 0.14.0 (by
+  // request: the game's classic AIs offered again). since: the game build that has the AI.
+  // out (launcher 0.16.5, game ui-48: the Reforged AI out for now, by request,
+  // while long games crashed; it comes back once fixed): not offered; kept so that old
   // games and lobbies still name it, and `now` is the game's own AI that plays such a seat (the game build does the same
   // for any launcher). Take `out` away to offer it again.
+  // (launcher 0.17.0, game ui-51: the Reforged AI back. since 51: game builds ui-48 to ui-50 play the game's own AI in
+  // its seats, so it is offered from ui-51 on)
   ais: [
-    { key: "reforged_novice", name: "Reforged AI: Novice", group: "Reforged", since: 27, out: true, now: "easy" },
-    { key: "reforged_apprentice", name: "Reforged AI: Apprentice", group: "Reforged", since: 27, out: true, now: "medium" },
-    { key: "reforged", name: "Reforged AI: Intermediate", group: "Reforged", since: 25, out: true, now: "medium" },
-    { key: "reforged_advanced", name: "Reforged AI: Advanced", group: "Reforged", since: 27, out: true, now: "adaptive" },
+    { key: "reforged_novice", name: "Reforged AI: Novice", group: "Reforged", since: 51 },
+    { key: "reforged_apprentice", name: "Reforged AI: Apprentice", group: "Reforged", since: 51 },
+    { key: "reforged", name: "Reforged AI: Intermediate", group: "Reforged", since: 51 },
+    { key: "reforged_advanced", name: "Reforged AI: Advanced", group: "Reforged", since: 51 },
     { key: "easy", name: "Classic AI: Easy", group: "Classic" },
     { key: "medium", name: "Classic AI: Normal", group: "Classic" },
     { key: "adaptive", name: "Classic AI: Adaptive", group: "Classic" },
@@ -54,99 +56,134 @@ window.LAUNCHER_DATA = {
 
   // Game options shown in the skirmish setup. `def` is the default value key.
   options: [
-    // (2026-12-06, the user: "add a toggle into multiplayer and skirmish to play vanilla FA without my additional scripts. So
-    // it will be reforged or vanilla": the fork's ui/data/reforged/mode.lua and its data/fixes-stock hooks; ui-43. In Vanilla
+    // (requested: a switch in multiplayer and skirmish to play the original game without Reforged's additions, so a game
+    // is either Reforged or Vanilla: the fork's ui/data/reforged/mode.lua and its data/fixes-stock hooks; ui-43. In Vanilla
     // the options marked `reforged`, a value marked "reforged" (4th item) and the Reforged AIs are not offered)
-    { key: "ReforgedMode", label: "Game Mode", group: "Mode", def: "reforged", since: 43,
-      help: "Reforged: the game with Reforged's additions (the score board and economy panel, attack-move, reclaim labels, area reclaim, hotbuild, Share on Defeat and the rest). Vanilla: Forged Alliance as it shipped, on the new engine: the game's own interface, rules and AIs.",
+    { key: "ReforgedMode", label: "Game mode", group: "Mode", def: "reforged", since: 43,
+      help: "Reforged: the game with Reforged's additions (the score board and economy panel, attack-move, reclaim labels, area reclaim, hotbuild, share on defeat and the rest). Vanilla: Forged Alliance as it shipped, on the new engine: the game's own interface, rules and AIs.",
       values: [["reforged", "Reforged"], ["vanilla", "Vanilla Forged Alliance"]] },
     { key: "RemasterSimOrder", label: "Simulation", group: "Performance", def: "parallel",
-      help: "Multi-core uses every processor core. Classic runs on one core, exactly as the original game did.",
+      help: "Multi-core spreads the simulation over several processor cores. Classic runs on one core, as the original game did.",
       values: [["parallel", "Multi-core"], ["original", "Classic (one core)"]] },
-    { key: "UnitCap", label: "Unit Cap", group: "Game", def: "1000",
-      help: "Per army. Built for very large battles.",
+    { key: "UnitCap", label: "Unit cap", group: "Game", def: "1000",
+      help: "The most units each army may have at once.",
       values: [["500", "500"], ["1000", "1000"], ["1500", "1500"], ["2000", "2000"], ["4000", "4000"], ["8000", "8000"]] },
     // (a value's third item: the game build that has it, ui-n or later; Decapitation is our victory.lua hook, ui-36)
-    { key: "Victory", label: "Victory Condition", group: "Game", def: "demoralization",
+    { key: "Victory", label: "Victory condition", group: "Game", def: "demoralization",
       help: "Assassination: an army is out when its commander dies. Decapitation: a team plays on until every commander on it is dead. Supremacy: until its buildings and engineers are gone. Annihilation: until every unit is gone.",
       values: [["demoralization", "Assassination"], ["decapitation", "Decapitation", 36, "reforged"], ["domination", "Supremacy"], ["eradication", "Annihilation"], ["sandbox", "Sandbox"]] },
-    { key: "FogOfWar", label: "Fog of War", group: "Game", def: "explored",
+    { key: "FogOfWar", label: "Fog of war", group: "Game", def: "explored",
       values: [["explored", "Explored"], ["none", "None"]] },
-    // (the original game's own option, read by the engine: sim/session.cpp; the user, 2026-12-01: "selecting time slowing
-    // or increasing as an option in the lobby is gone and I would like it back". Adjustable first: the original's own
+    // (the original game's own option, read by the engine: sim/session.cpp; requested: the game
+    // speed back as a lobby option. Adjustable first: the original's own
     // single-player games always were, and the launcher had sent Normal, so + and - did nothing)
-    { key: "GameSpeed", label: "Game Speed", group: "Game", def: "adjustable",
+    { key: "GameSpeed", label: "Game speed", group: "Game", def: "adjustable",
       help: "Adjustable: speed the game up or slow it down while you play, with the + and - keys (Increase / Decrease Game Speed in Key Bindings). Normal and Fast keep one speed for the whole game.",
       values: [["adjustable", "Adjustable"], ["normal", "Normal"], ["fast", "Fast (+4)"]] },
-    // (online lobbies only: the user, 2026-11-30, "have an AI take over someones spot if they leave or disconnect";
+    // (online lobbies only, by request: an AI takes over the start of a player who leaves or drops;
     // our fixes' aibrain.lua hook)
-    // (out: not offered while the Reforged AI is out, launcher 0.16.5; the game build then lets no AI take over)
-    { key: "SC64AITakeover", label: "When a Player Leaves", group: "Game", def: "on", online: true, reforged: true, out: true,
+    // (out: not offered while the Reforged AI is out, launcher 0.16.5; the game build then lets no AI take over.
+    // Launcher 0.17.0: offered again from game ui-51, which has the AI back)
+    { key: "SC64AITakeover", label: "When a player leaves", group: "Game", def: "on", online: true, reforged: true, since: 51,
       help: "An AI takes over the army of a player who leaves or loses their connection, or their army is defeated (the game's own rule).",
       values: [["on", "An AI takes over"], ["off", "Their army is defeated"]] },
     // (ours, 2026-12-01: the fork's data/fixes-stock aibrain.lua hook)
-    { key: "ReforgedShare", label: "Share on Defeat", group: "Game", def: "allies", reforged: true,
+    { key: "ReforgedShare", label: "Share on defeat", group: "Game", def: "allies", reforged: true,
       help: "What becomes of a defeated player's units: given to a teammate still in the game (all but the commander), or destroyed as in the original game.",
       values: [["allies", "Given to a teammate"], ["off", "Destroyed (original)"]] },
-    // (ours, 2026-12-01; the user: "the little helper drones exclusive to UEF should be made an option in the lobby to apply
-    // to every faction": the fork's data/fixes-stock SimCallbacks.lua ReforgedDrone and its orders panel button)
-    { key: "ReforgedDrones", label: "Engineering Drones", group: "Game", def: "uef", reforged: true,
+    // (ours, 2026-12-01; requested: the UEF's helper drones as a lobby option that applies to
+    // every faction: the fork's data/fixes-stock SimCallbacks.lua ReforgedDrone and its orders panel button)
+    { key: "ReforgedDrones", label: "Engineering drones", group: "Game", def: "uef", reforged: true,
       help: "Every Faction: each commander may have two helper drones like the UEF commander's. The others buy them with the Drone button in the orders panel, at the UEF upgrade's cost (120 mass, 2,400 energy). Their drones assist, repair, reclaim and capture.",
       values: [["uef", "UEF only (original)"], ["all", "Every faction"]] },
     // (ours, 2026-12-01, the QoL list's "Overflow switch": the fork's data/fixes-stock simInit.lua; ui-36)
-    { key: "ReforgedOverflow", label: "Overflow to Allies", group: "Game", def: "on", since: 36, reforged: true,
+    { key: "ReforgedOverflow", label: "Overflow to allies", group: "Game", def: "on", since: 36, reforged: true,
       help: "On: what a player can't store goes to allies with room (each player can still switch theirs off in Diplomacy). Off: it is lost, and nobody can switch it on.",
       values: [["on", "Shared with allies"], ["off", "Lost"]] },
     // (ours, the QoL list's "A longer reconnect window": the engine's network game, sim/session.cpp; ui-36)
-    { key: "ReforgedReconnect", label: "Reconnect Window", group: "Game", def: "60", online: true, since: 36,
+    { key: "ReforgedReconnect", label: "Reconnect window", group: "Game", def: "60", online: true, since: 36,
       help: "How long a player whose connection drops may take to come back before the game goes on without them. Every player can still eject them sooner from the game's own waiting dialog.",
       values: [["10", "10 seconds (original)"], ["30", "30 seconds"], ["60", "1 minute"], ["120", "2 minutes"], ["300", "5 minutes"]] },
-    { key: "NoRushOption", label: "No Rush", group: "Game", def: "Off",
+    { key: "NoRushOption", label: "No rush", group: "Game", def: "Off",
       values: [["Off", "Off"], ["5", "5 min"], ["10", "10 min"], ["20", "20 min"]] },
-    { key: "RemasterDayStart", label: "Time of Day", group: "World", def: "morning",
+    { key: "RemasterDayStart", label: "Time of day", group: "World", def: "morning",
       values: [["map", "Map's own light"], ["dawn", "Dawn"], ["morning", "Morning"], ["noon", "Noon"], ["afternoon", "Afternoon"],
                ["dusk", "Dusk"], ["night", "Night"], ["random", "Random"]] },
-    { key: "RemasterDayLength", label: "Length of Day", group: "World", def: "20",
+    { key: "RemasterDayLength", label: "Length of day", group: "World", def: "20",
       values: [["still", "Time stands still"], ["5", "5 min"], ["10", "10 min"], ["20", "20 min"], ["30", "30 min"],
                ["45", "45 min"], ["60", "60 min"], ["90", "90 min"], ["120", "120 min"]] },
     { key: "RemasterWeather", label: "Weather", group: "World", def: "changing",
       values: [["changing", "Changing"], ["cold", "Changing, cold"], ["dry", "Changing, dry"], ["none", "None"], ["clear", "Always clear"],
                ["cloudy", "Always cloudy"], ["overcast", "Always overcast"], ["rain", "Always rain"], ["storm", "Always storm"],
                ["fog", "Always fog"], ["snow", "Always snow"]] },
-    { key: "RemasterMapEdge", label: "Map Edge", group: "World", def: "beyond",
+    { key: "RemasterMapEdge", label: "Map edge", group: "World", def: "beyond",
       values: [["beyond", "No machinery"], ["frame", "Machinery (original)"], ["mirror", "Mirrored map"]] },
   ],
 
-  // Units that can't be built (the user, 2026-11-30: "select units to prevent them from being built just like in the
-  // original game. Example is nuke and experimental"): presets of our own (built in the fork's data/fixes-stock simInit.lua),
+  // Units that can't be built (requested: units that can be kept from being built, as in the original
+  // game, for example nukes and experimentals): presets of our own (built in the fork's data/fixes-stock simInit.lua),
   // kept in the options as RestrictedCategories, "T4,NUKET3ML", and handed to the game as its list.
   restrictions: [
     ["T4", "Experimentals"], ["NUKET3ML", "Nuke launchers"], ["NUKENAVAL", "Nuke submarines"], ["NUKET4ML", "Experimental missile launcher"],
     ["NUKET3DEF", "Anti-nuke defense"], ["TMLBASE", "Tactical missile launchers"], ["TMLMOBILE", "Mobile missile launchers"],
     ["T3ARTY", "Heavy artillery"], ["T4ARTY", "Experimental artillery"], ["SATELLITE", "Satellites"], ["PARAGON", "Paragon"],
-    // (tier presets leave engineers, factories and economy buildings buildable, so a game can still be played: the
-    // user, 2026-11-30, "tier one can't be built")
+    // (tier presets leave engineers, factories and economy buildings buildable, so a game can still be played (a reported
+    // fault: with a tier preset on, tier one could not be built)
     ["T3", "All tech 3"], ["T2", "All tech 2"], ["T1", "All tech 1"], ["AIR", "All air units"], ["NAVAL", "All navy"],
   ],
 
-  // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine, fixed: the user,
-  // 2026-11-30, "lock the option to change the engine".
+  // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
+  // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-48", build: "09dc0047", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-51", build: "4fff6661", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
-  // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (the user,
-  // 2026-12-01: "list out the changes from the original game and the incorporation of the engine ... engine, quality of
-  // life, AI, multiplayer"). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Preview · launcher 0.16.5 · game build ui-48",
+  // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
+  updates: [
+    { date: "2026-12-09", title: "Game ui-51", items: [
+      "The Reforged AI is back: Novice, Apprentice, Intermediate and Advanced, in Skirmish and online, beside the original game's AIs. It takes over a player who leaves an online game again.",
+      "With an engineer or commander selected, the reclaim cursor shows over the wreck, tree or rock you point at, and a right click reclaims it.",
+      "Holding Ctrl+Shift for the reclaim labels no longer slows the game, even over a forest or a field of wrecks.",
+      "Shot trails start at the gun and keep their own width: no more bent white streaks or long yellow lines behind tank and artillery shells.",
+      "Birds and grass are drawn at the units' scale. Options, Remastered, Ground & Weather has a row for each.",
+      "Each tab of a commander's upgrades lists its own slot's upgrades again. Every slot on one bar is an option in Options, Interface, off unless you choose it.",
+      "The idle engineers button shows the engineer's picture and counts engineers only, without the commander.",
+      "Skirmish from the game's own main menu opens its lobby again.",
+      "Fatboy Model in Options, Video: Original (the default) or Community (by mochegonni). Only your own picture changes. Replays and saved games from ui-46 to ui-50 that have a Fatboy in them play out differently on ui-51.",
+    ] },
+    { date: "2026-12-09", title: "Launcher 0.17.0", items: [
+      "A side bar for every page, with the number of open games, friends online and unread chat messages.",
+      "Multiplayer: games as cards or a list, with search, filters and sorting. Click a game to see its map, armies, options and mods before you join.",
+      "The lobby shows the armies by team with their colours, factions and ratings, the map with every start, and the options and mods as a list.",
+      "Every list says when it is loading, when it is empty and what to do next, and when the game server can't be reached.",
+      "No two armies can have the same colour, in skirmish and online: a colour that is taken can't be picked.",
+    ] },
+    { date: "2026-12-09", title: "Game ui-50", items: [
+      "No rush holds: until its timer ends, units refuse orders outside their army's circle and weapons ignore targets outside it.",
+      "Opening the minimap no longer crashes the game, and games with AI players run smoother.",
+      "Hotkey presets in Options, Interface: Original, Reforged (Alt) or Reforged (single key); any action can go on any key.",
+    ] },
+    { date: "2026-12-09", title: "Game ui-49", items: [
+      "Fixes a crash that could close the game in long battles.",
+    ] },
+    { date: "2026-12-08", title: "Game ui-48 · launcher 0.16.5", items: [
+      "The UEF Fatboy model by mochegonni, in the game and on the home page.",
+      "The Reforged AI is out for now; the original game's AIs play in its place.",
+      "Fixes from players' reports.",
+    ] },
+  ],
+
+  // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
+  // the changes from the original game and the engine listed by area: engine, quality of life,
+  // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
+  version: "Launcher 0.17.0",
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
-      ["A new 64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. No 4 GB memory limit, so no out-of-memory crashes in long or huge games."],
-      ["Battles of 50,000 units", "Measured on our test PC: a 50,000-unit battle holds normal game speed, at about 22 frames a second in a 1600x900 window."],
-      ["Every processor core", "The simulation spreads big battles over all your cores, and every player's game stays exactly the same. Classic (one core) is still an option."],
+      ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
+      ["Multi-core simulation", "The simulation can use several processor cores, and every player's game stays exactly the same. Classic (one core) is still an option."],
       ["Bigger armies", "Unit cap up to 8,000 per army."],
-      ["A modern renderer", "Direct3D 12 or Vulkan. The game's own graphics settings still apply, and Upscaling (FSR 1 and 3), Render Scale and frame-rate caps are added."],
+      ["Renderer", "Direct3D 12 or Vulkan. The game's own graphics settings still apply, and Upscaling (FSR 1 and 3), Render Scale and frame-rate caps are added."],
       ["Your own copy of the game", "Reforged reads your Supreme Commander: Forged Alliance install and never copies or changes it."],
     ] },
     { area: "Graphics and world", who: "FA Remastered", items: [
@@ -154,7 +191,7 @@ window.LAUNCHER_DATA = {
       ["Weather", "Clouds, rain, storms with lightning, fog and snow, the same for every player. Rain wets the ground; snow settles and melts."],
       ["Beyond the map's edge", "The land and sea go on past the edge of the map, instead of the machinery frame (still a choice)."],
       ["Remastered effects", "Remade effects, hot shell tracers, and light from shots and explosions in the dark."],
-      ["Your choice", "Every new look can be switched back to the original in Options, under Remastered."],
+      ["Your choice", "Every new look can be switched back to the original in Options, under Remastered. Birds and Grass have rows of their own there."],
     ] },
     { area: "Quality of life", who: "FA Remastered and ours", items: [
       ["Attack-move", "A button in the orders panel, or Alt and a right click on the ground: your units move there and fight whatever they meet on the way. Hold Shift to queue it."],
@@ -175,25 +212,26 @@ window.LAUNCHER_DATA = {
       ["Stall warning", "A sound and a note when you run out of mass or energy while more is wanted."],
       ["Notify", "A note when an ally's commander starts or finishes an upgrade (/notify off turns it off)."],
       ["Map painting", "Hold Ctrl and Alt and drag with the right mouse button to draw on the map for your allies; replays keep it."],
-      ["Hotkey labels and upgrades on one bar", "Order buttons show their keys, and a commander's upgrades of every slot show together."],
+      ["Hotkey labels and upgrades on one bar", "Order buttons show their keys. A commander's upgrades of every slot can show together on one bar (Options, Interface; off unless you choose it)."],
+      ["The Fatboy's model", "Options, Video, Fatboy Model: the original game's model (the default) or the community model by mochegonni. Only your own picture changes; the Fatboy fights the same for everyone."],
       ["Range rings for any unit", "Hover an enemy to see its weapon and intel ranges. Strategic icons can be made up to twice as big, mass markers three times."],
       ["Hotbuild keys", "Alt and a letter places a building family (Alt+E extractor, Alt+R power, Alt+F land factory...): press again for the next tier. Every build icon shows its key; change them in Key Bindings."],
       ["Chat tools", "/mute, /unmute, /report and /help in the game's chat; nobody can flood it (5 lines in 10 seconds, a taunt in 15)."],
     ] },
     { area: "AI", who: "Ours", items: [
-      ["The Reforged AI is out for now", "It could crash long games, so this update takes it out until it is fixed. The original game's AIs play in the meantime (Easy, Normal, Adaptive, Rush, Turtle, Tech and the cheating ones), also in any setup or rehost that names the Reforged AI."],
+      ["Reforged AI", "Our own AI, in four levels: Novice, Apprentice, Intermediate and Advanced, beside the original game's AIs. It also takes over a player who leaves an online game."],
       ["Advanced", "Reclaims whole fields of wrecks, rocks and trees with crews of engineers and sends a few after the big wrecks; takes every mass point on its half of the map and guards the outer ones; sends its commander forward with an escort against the engineers and extractors that come onto its side; flies bombers behind its scouts over your outer mass points, away from your main base; builds shields and experimentals, and goes for your commander once it is far ahead."],
     ] },
     { area: "Multiplayer", who: "Ours", items: [
-      ["Online play", "Make an account with an invite code and host a lobby open to everyone or locked with a code. No port forwarding: games connect through our server."],
+      ["Online play", "Make an account and host a lobby open to everyone or locked with a code. No port forwarding: games connect through the game server."],
       ["The lobby in the launcher", "Set up an online game like a skirmish: map, options, AIs, every player's start, faction, team and colour, with chat and Ready. The battle starts straight away."],
-      ["A player who leaves", "A player who quits or loses their connection no longer stops the game for the others. Their army is defeated by the game's own rule, and with Share on Defeat their units go to a teammate. (The AI takeover comes back with the Reforged AI.)"],
+      ["A player who leaves", "A player who quits or loses their connection no longer stops the game for the others. An AI takes over their army (a lobby option), or their army is defeated by the game's own rule, and with the Share on defeat option their units go to a teammate."],
       ["Share on defeat", "A lobby option: a defeated player's units (all but the commander) go to a teammate still in the game, instead of being destroyed."],
       ["Engineering drones for every faction", "A lobby option: every commander may have two helper drones like the UEF commander's, bought with a Drone button in the orders panel."],
       ["Saves online", "Save an online game, then Resume online from a lobby: everyone takes their seat back."],
       ["Replay vault", "Every online game's replay goes to the vault. Search it by words, player, map, date or length, watch any game, or Rehost it: a battle set up as that one was."],
       ["Ratings", "Rated games move a rating for every player: two sides of players, no AI, no sim mods, three minutes at least, and both sides' games agreeing on who won. Team games and free-for-alls count too."],
-      ["Players and match history", "A page for every player: their rating, record, factions and last games, each with its replay. The best rated on the Players page."],
+      ["Players and match history", "A page for every player: their rating, record, factions and last games, each with its replay. The leaderboard on the Players page."],
       ["Live games", "Watch an online game while it's played, a few minutes behind so nobody learns what the other side is doing now."],
       ["The real game speed", "The clock on the score panel says the speed you asked for and the one the game really keeps, as 12:34 (+20, real +13)."],
       ["Reports and moderation", "Report a player from their page, with the lobby's last chat lines. Mute anyone's chat for yourself. The server's admins can mute, ban and read reports."],
@@ -205,7 +243,7 @@ window.LAUNCHER_DATA = {
       ["Decapitation", "A victory condition: a team plays on until every commander on it is dead."],
       ["Overflow to allies", "A lobby option: share the resources you can't store with your allies, or lose them."],
       ["Reconnect window", "A player whose connection drops gets up to five minutes (a lobby option) to come back before the game goes on without them."],
-      ["Rejoin a battle", "Left a battle, or crashed? Rejoin from the Multiplayer page: your game catches up while the others play on. For now a player who leaves loses their army (above), so rejoining comes into its own again with the Reforged AI."],
+      ["Rejoin a battle", "Left a battle, or crashed? Rejoin from the Multiplayer page: your game catches up while the others play on, they wait a few seconds, and the AI hands your army back."],
       ["In-battle notices", "The server's warning before maintenance shows in a running game too."],
     ] },
     { area: "Launcher", who: "Ours", items: [
@@ -214,6 +252,9 @@ window.LAUNCHER_DATA = {
       ["Faction logos", "Each faction's own logo as a hologram on its button, lit in the faction's colour when picked. The logos come from your own game."],
       ["Fatboy hologram", "mochegonni's new model of the UEF's Fatboy turns as a hologram on the home page."],
       ["Twenty colours", "The original game's ten army colours and ten more of ours."],
+      ["One colour per army", "No two armies can have the same colour, in Skirmish, online lobbies, saved setups and resumed games. A colour another army has shows as taken; a setup that comes with two the same is mended to the first free colours."],
+      ["Side bar", "Every page in a bar on the left, grouped, with the open games, friends online and unread chat counted. Your name, rating and state at its foot."],
+      ["Games list", "The Multiplayer page shows open games as cards or as a list: search by name, map or host; hide full, modded, other-build or running games; sort by players, newest or rating. A click shows a game's armies, options and mods beside the list; a double click joins it."],
       ["Unit restrictions", "Forbid experimentals, nukes, artillery, air, navy or whole tech tiers, in Skirmish and online lobbies."],
       ["Maps, mods and replays", "Your maps with previews, mods in a window, and your replays and saves in one place."],
       ["Map vault", "Community maps shared by their makers, or with their leave; never the original game's. Get one in a click, or share your own: an admin looks at each first."],
@@ -228,14 +269,14 @@ window.LAUNCHER_DATA = {
     ] },
   ],
 
-  // The Credits page (the user, 2026-12-01: "make a credits section"). Whose work each part is, and its licence.
-  // The Credits page's first and largest panel (the user, 2026-12-06: "the credits page [must] thank invictus-1 and his
-  // work on fa-remastered ... a huge creditation ... since the project wouldn't be possible without it")
+  // The Credits page (requested). Whose work each part is, and its licence.
+  // The Credits page's first and largest panel (requested: a large thank-you to invictus-1
+  // for FA Remastered, without which the project would not exist)
   tribute: {
     title: "Built on FA Remastered, by invictus-1",
     lead: "Reforged would not exist without FA Remastered, the open-source 64-bit engine for Supreme Commander: Forged Alliance made by invictus-1 and contributors.",
     paragraphs: [
-      "Its engine is the heart of ours: the 64-bit simulation that plays the original game faithfully, beat for beat; the modern renderer; and the simulation that uses many cores, which is what makes battles of tens of thousands of units possible. In our own tests on the same PC, it was the only engine of four that held real time at 50,000 units.",
+      "Its engine is the base of ours: the 64-bit simulation that plays the original game beat for beat, the Direct3D 12 and Vulkan renderer, and the multi-core simulation.",
       "invictus-1 shared all of it under the MIT licence, so that anyone could take it and build on it. Reforged is built on that generosity.",
     ],
     thanks: "Thank you, invictus-1.",
@@ -254,18 +295,18 @@ window.LAUNCHER_DATA = {
     { title: "The engine", lines: [
       ["FA Remastered", "invictus-1 and contributors, MIT licence. Reforged's engine is our fork of it."],
     ] },
-    // (2026-12-08, the user: the Fatboy model's maker "said its fine to post and give credit to mochegonni for it")
+    // (2026-12-08: the Fatboy model's maker agreed to its publication with credit to mochegonni)
     { title: "Art", lines: [
-      ["The Fatboy model", "mochegonni: the new model of the UEF's Fatboy, in the game and as the hologram on the home page. Thank you!"],
+      ["The Fatboy model", "mochegonni: the new model of the UEF's Fatboy, in the game (Options, Video, Fatboy Model) and as the hologram on the home page. Thank you!"],
     ] },
     { title: "AI", lines: [
-      ["Reforged AI", "Ours, in four levels. Out for now while we fix a crash; back in a later update."],
+      ["Reforged AI", "Ours, in four levels."],
       ["The original game's AIs", "Gas Powered Games, from your own install."],
     ] },
     { title: "Ratings", lines: [
       ["The method", "Ruby C. Weng and Chih-Jen Lin, “A Bayesian Approximation Method for Online Ranking” (Journal of Machine Learning Research, 2011). Our own code, written from the paper."],
     ] },
-    // (2026-12-05, the user's review: every library compiled into the game named; the licence texts ship in the game
+    // (2026-12-05, the review: every library compiled into the game named; the licence texts ship in the game
     // build's licenses folder, tools/release_licenses.py, and the launcher's in licenses/THIRD-PARTY-NOTICES.txt)
     { title: "Open-source software in the game", lines: [
       ["Lua 5.0", "Tecgraf, PUC-Rio (MIT-style licence)"],
@@ -285,17 +326,17 @@ window.LAUNCHER_DATA = {
     ] },
   ],
 
-  // The About page (the user, 2026-12-01: "an about section of how I loved the game growing up and reforged is an
-  // extension of Supreme Commander Forged Alliance"). In the creator's own voice: edit freely.
+  // The About page (requested: an About page on what the game means to its creator and how Reforged
+  // extends Supreme Commander: Forged Alliance). In the creator's own voice: edit freely.
   about: {
     title: "About Reforged",
     paragraphs: [
       "I grew up playing Supreme Commander: Forged Alliance, and I loved it. Huge armies, experimentals, and battles you could zoom out to see whole. Few games ever gave me that feeling, and I never stopped coming back to it.",
-      "Reforged is my extension of Supreme Commander: Forged Alliance. It is not a new game and not a replacement: it plays the game you already own on a modern 64-bit engine, so battles can be far bigger than the original could ever handle, with online play, saved games, a new AI and a launcher that ties it all together.",
+      "Reforged is my extension of Supreme Commander: Forged Alliance. It is not a new game and not a replacement: it plays the game you already own on a 64-bit engine, with online play, saved games and this launcher.",
       "You need your own copy of Supreme Commander: Forged Alliance to play. Reforged reads it from your install and never changes it.",
     ],
     signature: "Drexila",
-    // (the user, 2026-12-06: "put them in the about page asking for tips to support the project")
+    // (requested: the links on the About page with a request for tips to support the project)
     support: {
       title: "Support Reforged",
       paragraphs: [
@@ -305,7 +346,7 @@ window.LAUNCHER_DATA = {
     },
   },
 
-  // The project's pages (2026-12-06, the user's links). The launcher opens only these: the Rust side reads the same keys'
+  // The project's pages (2026-12-06). The launcher opens only these: the Rust side reads the same keys'
   // addresses from launcher/online.json ("links"), so a change goes in both places. `url` is for a browser preview.
   links: [
     { key: "kofi", name: "Ko-fi", label: "Leave a tip on Ko-fi", url: "https://ko-fi.com/reforgedprojects" },

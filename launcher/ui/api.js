@@ -76,7 +76,7 @@ window.Api = (() => {
     engineRemove: (id) => invoke("engine_remove", { id }),
     replays: () => invoke("replays").then(dated),
     saves: () => invoke("saves").then(dated),
-    // (2026-12-08, Robogear and the user: "nothing happens when I click" the Campaign buttons: the session file is a
+    // (2026-12-08, a reported fault: nothing happened on a click of the Campaign buttons: the session file is a
     // battle's, made from its players; a launch without players (the campaign, a replay, a saved game) has none and
     // the app writes none for it, so it is sent empty. Until 0.16.2 its making threw on the missing players and
     // nothing started.)
@@ -96,6 +96,9 @@ window.Api = (() => {
     onlineSignin: (name, password) => invoke("online_signin", { name, password }),
     onlineSignout: () => invoke("online_signout"),
     onlineLobbies: () => invoke("online_lobbies"),
+    // (launcher 0.17 with server 0.7.1: one open game as a player sees it before joining: its starts, ratings, options and
+    // mods; an older server has no such call and the page shows the list's part)
+    onlineLobbyView: (id) => invoke("online_lobby_view", { id }),
     onlineHost: (config) => invoke("online_host", { config }),
     onlineJoin: (config) => invoke("online_join", { config }),
     onlineLeave: () => invoke("online_leave"),
@@ -211,6 +214,18 @@ window.Session = (() => {
           Ready: true,
         };
       });
+    // (launcher 0.17; requested: no two armies may share a colour, a taken one is locked out: the pages and
+    // the server already keep one colour per army; this is the last guard, so that no battle starts with two. A later army
+    // that repeats a colour takes the first one in the game's own order that nobody holds.)
+    const order = [3, 1, 2, 4, 10, 9, 5, 8, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].filter((c) => c <= D.colors.length);
+    const used = [];
+    players.forEach((p) => {
+      if (used.includes(p.ArmyColor)) {
+        const all = players.map((q) => q.ArmyColor);
+        p.ArmyColor = p.PlayerColor = order.find((c) => !used.includes(c) && !all.includes(c)) || order.find((c) => !used.includes(c)) || p.ArmyColor;
+      }
+      used.push(p.ArmyColor);
+    });
     // As the game's lobby launches: every option at its default (lobby-defaults.js: the original game's own lobby
     // options), then what this launcher fixes, then the player's choices.
     const options = Object.assign(

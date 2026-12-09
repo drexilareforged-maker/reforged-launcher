@@ -1,4 +1,4 @@
-// The factions' logos for the faction buttons (launcher 0.16.3, 2026-12-08; a player's suggestion the user passed on:
+// The factions' logos for the faction buttons (launcher 0.16.3, 2026-12-08; a player's suggestion:
 // "represent the factions using logos instead of letters"). They come from the player's own game, the way the map
 // previews do: gamedata/textures.scd (a zip) holds textures/ui/common/faction_icon-lg/<faction>_ico.dds, 60x60 DXT5
 // with the shape in its alpha, made here into <cache>/factions/<faction>.png once. The game's folder is only read and

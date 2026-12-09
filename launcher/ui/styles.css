@@ -1,5 +1,5 @@
-/* Supreme Commander Reforged launcher: our own look (2026-11-30; the user: "an actual games launcher").
-   Colours since 2026-11-30 (the user: "change the color scheme to UEF blue and Seraph yellow"): near-black navy; UEF
+/* Supreme Commander Reforged launcher: our own look (2026-11-30; requested: the look of a real game's launcher).
+   Colours since 2026-11-30 (requested: a colour scheme of UEF blue and Seraphim yellow): near-black navy; UEF
    blue for what can be pressed, Seraphim yellow for the brand and what is active.
    Cut corners, HUD brackets, faint scanlines. Fonts are Windows' own (Bahnschrift, Segoe UI, Cascadia Mono), so
    nothing is downloaded. (The variables keep their first names: --cyan holds the blue, --mag the yellow.) */
@@ -66,8 +66,10 @@ h1, h2, h3 { font-family: var(--font-head); margin: 0; letter-spacing: 0.04em; }
 ::selection { background: var(--mag); color: #04070d; }
 a { color: var(--cyan); }
 
-/* ---- the frame: title bar, page, dock ---- */
-.app { display: grid; grid-template-rows: 58px minmax(0, 1fr) 76px; height: 100vh; position: relative; }
+/* ---- the frame (launcher 0.17): the side bar on the left, full height; a thin title bar, the page and the dock beside it ---- */
+.app { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 40px minmax(0, 1fr) 76px; height: 100vh; position: relative; }
+.app > .sidebar { grid-column: 1; grid-row: 1 / span 3; }
+.app > .titlebar, .app > .view, .app > .dock { grid-column: 2; }
 
 .titlebar {
   display: flex; align-items: stretch; position: relative; z-index: 5; user-select: none;
@@ -105,6 +107,7 @@ a { color: var(--cyan); }
   97% { clip-path: inset(40% 0 35% 0); transform: translate(2px, 0); }
 }
 
+.tb-page { display: flex; align-items: center; padding: 0 20px; font-family: var(--font-head); font-size: 12px; font-weight: 600; letter-spacing: 0.24em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tabs { display: flex; align-items: stretch; gap: 2px; }
 .tabs .nav {
   border: 0; background: none; padding: 0 15px; cursor: pointer; position: relative;
@@ -144,7 +147,7 @@ a { color: var(--cyan); }
 .winctl button:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
 .winctl button.close:hover { background: #e81123; color: #fff; }
 
-.view { overflow: auto; padding: 26px 34px 34px; position: relative; }
+.view { overflow: auto; padding: 24px 28px 30px; position: relative; }
 .view::-webkit-scrollbar { width: 10px; }
 .view::-webkit-scrollbar-thumb { background: var(--line-2); }
 .view::-webkit-scrollbar-thumb:hover { background: var(--cyan-2); }
@@ -288,7 +291,6 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .hero h1 { font-size: 52px; line-height: 0.98; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
 .hero h1 em { font-style: normal; color: var(--cyan); text-shadow: 0 0 24px var(--cyan-glow); }
 .hero h1 .glitch::before, .hero h1 .glitch::after { animation-duration: 7.5s; }
-.hero .h1-sub { font-family: var(--font-head); font-size: 26px; font-weight: 300; letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-2); margin-top: 8px; }
 .hero p { color: var(--text-2); font-size: 15.5px; margin: 16px 0 24px; max-width: 520px; line-height: 1.55; }
 .hero-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 
@@ -300,7 +302,7 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .holo { position: relative; display: grid; justify-items: center; gap: 8px; }
 .uh-stage { position: relative; width: min(100%, 440px); aspect-ratio: 552 / 312; margin: 6px 0 14px; }
 .uh-stage > * { position: absolute; display: block; pointer-events: none; }
-/* (the user, 2026-12-08: the hologram covers what is behind it as it turns: a solid picture with its own transparency
+/* (requested: the hologram covers what is behind it as it turns: a solid picture with its own transparency
    (VP9 with alpha), its scanlines in the picture, drawn as it is; the flicker dims it, never shows through) */
 .uh-video {
   inset: 0; width: 100%; height: 100%; z-index: 3;
@@ -312,7 +314,7 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .uh-ring { z-index: 2; border-radius: 50%; border: 1px solid rgba(63, 140, 255, 0.8); box-shadow: 0 0 16px rgba(63, 140, 255, 0.45), inset 0 0 18px rgba(63, 140, 255, 0.28); }
 .uh-ring.r12 { left: 22.16%; top: 24.13%; width: 55.69%; height: 51.35%; border-color: rgba(63, 140, 255, 0.38); box-shadow: none; }
 .uh-ticks { z-index: 2; left: 9.93%; top: 17.02%; width: 80.14%; height: 75.06%; }
-.uh-ticks b { /* a circle of ticks, squashed to the ring's ellipse; the pad stands still, only the hologram turns (the user, 2026-12-08) */
+.uh-ticks b { /* a circle of ticks, squashed to the ring's ellipse; the pad stands still, only the hologram turns (by request) */
   position: absolute; left: 0; top: 50%; width: 100%; aspect-ratio: 1; margin-top: -50%; border-radius: 50%;
   background: repeating-conic-gradient(rgba(255, 197, 51, 0.85) 0 1.2deg, transparent 1.2deg 7.5deg);
   -webkit-mask-image: radial-gradient(closest-side, transparent 93%, #000 94%, #000 99%, transparent 100%);
@@ -345,7 +347,7 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .side-stack { display: grid; gap: 14px; }
 
 /* ---- skirmish ---- */
-.play { display: grid; grid-template-columns: minmax(330px, 0.9fr) minmax(460px, 1.3fr); gap: 16px; align-items: start; }
+.play { display: grid; grid-template-columns: minmax(300px, 0.8fr) minmax(460px, 1.35fr); gap: 16px; align-items: start; }
 .play > .panel:first-child { position: sticky; top: 0; z-index: 1; }  /* (the maps stay in view while the options scroll) */
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .filters input { flex: 1 1 160px; }
@@ -501,7 +503,11 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 @media (prefers-reduced-motion: reduce) { .fac-logo, .fac-holo { animation: none !important; } }
 .swatch { width: 30px; height: 30px; border: 1px solid rgba(255, 255, 255, 0.25); cursor: pointer; }
 .color-pop { position: fixed; z-index: 1000; display: grid; grid-template-columns: repeat(10, 22px); gap: 4px; padding: 8px; background: var(--bg-2); border: 1px solid var(--line-2); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); }
-.color-pop button { width: 22px; height: 22px; border: 1px solid rgba(255, 255, 255, 0.2); cursor: pointer; }
+.color-pop button { width: 22px; height: 22px; border: 1px solid rgba(255, 255, 255, 0.2); cursor: pointer; background: var(--c); position: relative; padding: 0; }
+.color-pop button:hover:not(:disabled), .color-pop button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.color-pop button.mine { box-shadow: 0 0 0 2px #fff; }
+/* (launcher 0.17: another army's colour, taken: dimmed and crossed, not to be picked) */
+.color-pop button.taken { cursor: not-allowed; opacity: 0.32; background: linear-gradient(to top right, transparent calc(50% - 1.5px), #fff calc(50% - 1.5px) calc(50% + 1.5px), transparent calc(50% + 1.5px)), var(--c); }
 
 .opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; }
 .opt select { width: 100%; }
@@ -560,14 +566,14 @@ dialog::backdrop { background: rgba(3, 5, 10, 0.72); backdrop-filter: blur(4px);
 }
 /* (the window not looked at, as while a game is played: no animation at all, so nothing is drawn again; app.js calm) */
 body.calm *, body.calm *::before, body.calm *::after { animation-play-state: paused !important; }
-@media (max-width: 1180px) {
+/* (since launcher 0.17 by the page's own width, not the window's: the side bar takes its part) */
+@container page (max-width: 900px) {
   .play { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-grid { grid-template-columns: 1fr; }
   .opts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero { grid-template-columns: 1fr; }
   .holo { display: none; }
-  .tabs .nav { padding: 0 10px; letter-spacing: 0.1em; }
 }
 
 /* The patch notes and credits pages (2026-12-01) */
@@ -581,7 +587,7 @@ body.calm *, body.calm *::before, body.calm *::after { animation-play-state: pau
 .credit-list { display: grid; grid-template-columns: 200px 1fr; gap: 8px 16px; margin: 0; }
 .credit-list dt { font-family: var(--font-head); font-size: 14px; letter-spacing: 0.04em; color: var(--cyan); }
 .credit-list dd { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.5; }
-@media (max-width: 1100px) {
+@container page (max-width: 860px) {
   .patch-grid, .credits { grid-template-columns: 1fr; }
   .change-list li, .credit-list { grid-template-columns: 150px 1fr; }
 }
@@ -678,16 +684,11 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .chat-menu button:hover { background: rgba(63, 140, 255, 0.12); color: var(--text); }
 .chat-menu button.warn { color: var(--warn); }
 .btn.warn { border-color: var(--warn); color: var(--warn); }
-@media (max-width: 1250px) { .chat-page { grid-template-columns: 220px minmax(0, 1fr); } .chat-side { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; } }
+@container page (max-width: 1080px) { .chat-page { grid-template-columns: 220px minmax(0, 1fr); } .chat-side { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; } }
 /* ---- the title bar fits the window (launcher 0.15.0): at the default 1320 px its maximise and close buttons were off its
    right edge, and the frame grew wider than the window (the pages' right-hand columns cut). The frame is never wider
    than the window; the tabs give way before the window's own buttons; the logo keeps its mark only when the room runs out ---- */
-.app { grid-template-columns: minmax(0, 1fr); }
-.titlebar > .tabs { min-width: 0; overflow: hidden; }
-.logo, .tb-right { flex: none; }
-.tabs .nav { padding: 0 12px; letter-spacing: 0.12em; }
-@media (max-width: 1480px) { .logo-text { display: none; } .logo { padding-right: 12px; } }
-@media (max-width: 1250px) { .tabs .nav { padding: 0 8px; font-size: 12px; letter-spacing: 0.08em; } .tabs .nav.active::after { left: 6px; right: 6px; } }
+.tb-right { flex: none; }
 .chat-lines::-webkit-scrollbar, .chat-online::-webkit-scrollbar, .chat-rooms .panel-body::-webkit-scrollbar { width: 8px; }
 .chat-lines::-webkit-scrollbar-thumb, .chat-online::-webkit-scrollbar-thumb, .chat-rooms .panel-body::-webkit-scrollbar-thumb { background: var(--line-2); }
 .chat-lines::-webkit-scrollbar-thumb:hover { background: var(--cyan-2); }
@@ -702,7 +703,7 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .support-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .support-links .btn { display: inline-flex; align-items: center; gap: 8px; }
 .support-links .btn svg { width: 17px; height: 17px; }
-.support-drop { position: absolute; top: 66px; left: 50%; z-index: 40; opacity: 0; pointer-events: none; transform: translate(-50%, -24px); transition: transform 0.35s ease, opacity 0.35s ease; }
+.support-drop { position: absolute; top: 48px; left: 50%; z-index: 40; opacity: 0; pointer-events: none; transform: translate(-50%, -24px); transition: transform 0.35s ease, opacity 0.35s ease; }
 .support-drop.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
 .support-drop-body { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; background: rgba(8, 16, 28, 0.97); border: 1px solid rgba(255, 197, 51, 0.45); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), inset 3px 0 0 var(--mag); }
 .support-drop-icon { color: var(--mag); display: grid; }
@@ -721,3 +722,400 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .tribute .panel-body p { margin: 0 0 12px; color: var(--text-2); font-size: 14.5px; line-height: 1.6; max-width: 980px; }
 .tribute .tribute-lead { font-size: 19px !important; color: var(--text) !important; font-family: var(--font-head); }
 .tribute .tribute-thanks { font-size: 17px !important; color: var(--mag) !important; font-weight: 700; font-family: var(--font-head); }
+
+/* ---- the side bar (launcher 0.17; requested: a side bar menu): the pages by group, their
+   counts, the player and the build numbers at its foot. Folded to its icons below 1240 px of page (a small window or
+   Windows' scaling): the names stay for screen readers and in each item's tooltip. ---- */
+.sidebar {
+  --sb-w: 200px;
+  width: var(--sb-w); display: flex; flex-direction: column; min-height: 0; position: relative; z-index: 6; user-select: none;
+  background: linear-gradient(180deg, rgba(10, 19, 33, 0.98), rgba(5, 9, 16, 0.97));
+  border-right: 1px solid var(--line);
+}
+.sidebar::after { /* a lit edge, yellow at the top, blue at the foot */
+  content: ""; position: absolute; top: 0; bottom: 0; right: -1px; width: 1px; pointer-events: none;
+  background: linear-gradient(180deg, var(--mag) 0%, rgba(255, 197, 51, 0) 30%, rgba(63, 140, 255, 0) 70%, var(--cyan) 100%);
+}
+.sb-logo { display: flex; align-items: center; gap: 11px; height: 64px; flex: none; padding: 0 16px; cursor: default; border-bottom: 1px solid var(--line); }
+.sb-nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 0 8px; }
+.sb-nav::-webkit-scrollbar { width: 6px; }
+.sb-nav::-webkit-scrollbar-thumb { background: var(--line-2); }
+.sb-group { padding-top: 8px; }
+.sb-group-name { padding: 6px 20px 5px; font-family: var(--font-head); font-size: 10.5px; font-weight: 600; letter-spacing: 0.26em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.sb-item {
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 38px; padding: 0 14px 0 18px; border: 0; background: none; cursor: pointer; text-align: left;
+  font-family: var(--font-head); font-size: 13.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-2);
+  transition: color 0.15s, background 0.15s;
+}
+.sb-item:hover { color: var(--text); background: rgba(63, 140, 255, 0.06); }
+.sb-item.active { color: var(--cyan); background: linear-gradient(90deg, rgba(63, 140, 255, 0.16), rgba(63, 140, 255, 0.02)); text-shadow: 0 0 12px var(--cyan-glow); }
+.sb-item.active::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: var(--mag); box-shadow: 0 0 10px var(--mag); }
+.sb-item:focus-visible, .sb-user:focus-visible, .mp-tab:focus-visible, .gcard:focus-visible { outline: 2px solid var(--mag); outline-offset: -2px; }
+.sb-ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sb-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-count, .sb-item .nav-badge { margin-left: auto; flex: none; }
+.sb-count { min-width: 20px; height: 18px; padding: 0 6px; border: 1px solid rgba(63, 140, 255, 0.5); color: var(--cyan); font: 700 11px/16px var(--font); letter-spacing: 0; text-align: center; text-shadow: none; }
+.sb-count.ok { border-color: rgba(56, 255, 176, 0.45); color: var(--ok); }
+.sb-item .nav-badge { margin-left: auto; vertical-align: 0; }
+.sb-bottom { flex: none; border-top: 1px solid var(--line); padding: 6px 0 10px; }
+.sb-user { display: flex; align-items: center; gap: 10px; width: calc(100% - 20px); margin: 6px 10px 4px; padding: 8px 10px; border: 1px solid var(--line-2); background: rgba(13, 24, 41, 0.85); color: var(--text); cursor: pointer; text-align: left;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); transition: border-color 0.15s; }
+.sb-user:hover { border-color: var(--cyan); }
+.sb-user .avatar { width: 30px; height: 30px; font-size: 14px; }
+.sb-user-text { display: grid; min-width: 0; line-height: 1.25; }
+.sb-user-text b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-user-state { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.sb-user-state .pdot { width: 7px; height: 7px; }
+.sb-rating { margin-left: auto; padding-left: 6px; color: var(--mag); font-weight: 600; }
+.sb-build { display: grid; gap: 1px; padding: 2px 20px 0; font-family: var(--mono); font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.sb-build .test { color: var(--mag); }
+.sb-build b { font-family: var(--font-head); font-size: 9.5px; letter-spacing: 0.12em; padding: 0 4px; border: 1px solid rgba(255, 197, 51, 0.6); }
+/* (folded: icons only, the counts as small marks on them) */
+@media (max-width: 1239px) {
+  .sidebar { --sb-w: 64px; }
+  .sb-logo { padding: 0; justify-content: center; }
+  .sb-logo .logo-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sb-group { padding-top: 4px; }
+  .sb-group-name { height: 1px; padding: 0; margin: 4px 14px; background: var(--line); overflow: hidden; color: transparent; }
+  .sb-group:first-child .sb-group-name { display: none; }
+  .sb-item { justify-content: center; padding: 0; height: 40px; }
+  .sb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sb-count, .sb-item .nav-badge { position: absolute; top: 3px; right: 8px; margin: 0; min-width: 16px; height: 15px; padding: 0 3px; font-size: 10px; line-height: 13px; background: var(--bg-0); }
+  .sb-item .nav-badge { background: var(--mag); line-height: 15px; }
+  .sb-item .nav-badge.dot { min-width: 8px; width: 8px; height: 8px; top: 8px; right: 14px; padding: 0; }
+  .sb-user { width: 44px; margin: 6px auto 4px; padding: 6px; justify-content: center; }
+  .sb-user-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  /* (folded, the build numbers are in the line's tooltip; a test build's mark stays) */
+  .sb-build { padding: 2px 4px 0; justify-items: center; }
+  .sb-build span { font-size: 0; }
+  .sb-build b { font-size: 8.5px; padding: 0 3px; }
+}
+/* (0.17.0-test.2: at 720 high every item fits without the side bar scrolling, which also cut "Multiplayer" short) */
+@media (max-height: 800px) { .sb-item { height: 34px; } .sb-group { padding-top: 4px; } .sb-group-name { padding-top: 5px; padding-bottom: 4px; } }
+@media (max-height: 620px) { .sb-logo { height: 48px; } .sb-item { height: 30px; } .sb-group-name { padding-top: 3px; padding-bottom: 2px; }
+  .sb-nav { padding: 2px 0 4px; } .sb-group { padding-top: 2px; } .sb-bottom { padding: 2px 0 6px; } .sb-user { margin-top: 3px; margin-bottom: 2px; padding-top: 5px; padding-bottom: 5px; } }
+/* (the support reminder drops in under the title bar over the page's middle, not the whole window's: the side bar is
+   200 px, 64 folded) */
+.support-drop { left: calc(50% + 100px); }
+@media (max-width: 1239px) { .support-drop { left: calc(50% + 32px); } }
+
+/* ---- home (launcher 0.17): the game's name and the ways to play, the state of this copy and the server, the news ---- */
+.home-hero { min-height: 300px; }
+.home-hero h1 { font-size: 64px; letter-spacing: 0.08em; }
+.home-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
+.home-tile { padding: 14px 18px 13px; min-width: 0; }
+.home-tile .k { font-family: var(--font-head); font-size: 11px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-3); }
+.home-tile .v { font-family: var(--font-head); font-size: 20px; font-weight: 700; letter-spacing: 0.04em; margin: 6px 0 2px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-tile .v.accent { color: var(--cyan); } .home-tile .v.gold { color: var(--mag); } .home-tile .v.warn { color: var(--warn); } .home-tile .v.soon { color: var(--warn); }
+.home-tile .s { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.news-list { margin: 4px 0 0; padding-left: 16px; color: var(--text-2); font-size: 13.5px; line-height: 1.5; }
+.news-list li { margin: 2px 0; }
+
+/* ---- the Multiplayer page (launcher 0.17): tabs with counts, the toolbar, the games as cards or a list, the pane ---- */
+.view { container-type: inline-size; container-name: page; }
+.mp-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.mp-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.mp-tabs::-webkit-scrollbar { display: none; }
+.mp-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px; border: 0; background: none; cursor: pointer; white-space: nowrap;
+  font-family: var(--font-head); font-size: 14px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3);
+}
+.mp-tab:hover { color: var(--text); }
+.mp-tab.on { color: var(--cyan); text-shadow: 0 0 12px var(--cyan-glow); }
+.mp-tab.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; background: var(--mag); box-shadow: 0 0 10px var(--mag); }
+.mp-count { min-width: 20px; height: 18px; padding: 0 6px; border: 1px solid var(--line-2); font: 700 11px/16px var(--font); letter-spacing: 0; color: var(--text-2); text-align: center; text-shadow: none; }
+.mp-tab.on .mp-count { border-color: rgba(63, 140, 255, 0.55); color: var(--cyan); }
+.mp-head-right { display: flex; align-items: center; gap: 14px; padding-bottom: 6px; flex: none; }
+.mp-who { font-size: 12.5px; white-space: nowrap; }
+.mp-who a { color: var(--cyan); }
+.mp-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; padding: 9px 14px; font-size: 13px; color: var(--text-2); border: 1px solid var(--line-2); background: rgba(63, 140, 255, 0.05); box-shadow: inset 3px 0 0 var(--cyan); }
+.mp-banner b { color: var(--text); }
+.mp-banner.warn { border-color: rgba(255, 157, 60, 0.5); background: rgba(255, 157, 60, 0.07); box-shadow: inset 3px 0 0 var(--warn); }
+.mp-banner.warn b { color: var(--warn); }
+.mp-banner .faint { font-size: 11.5px; flex-basis: 100%; }
+#mpBanner .rejoin-card { margin-bottom: 12px; }
+.mp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.mp-toolbar #mpSearch { flex: 1 1 220px; min-width: 180px; }
+.mp-filters { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.mp-filter { white-space: nowrap; }
+.mp-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.mp-sort select { padding: 6px 8px; }
+.mp-layout button { display: grid; place-items: center; padding: 6px 9px; }
+.mp-layout svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.mp-code { display: inline-flex; gap: 6px; margin-left: auto; }
+.mp-code input { width: 96px; text-transform: uppercase; font-family: var(--mono); }
+.mp-main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.mp-games { min-width: 0; }
+.mp-hint { font-size: 12px; margin-top: 8px; }
+.mp-note { font-size: 12.5px; margin: 0 0 10px; }
+.mp-list.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); gap: 12px; }
+.mp-list.list { display: grid; gap: 4px; }
+.mp-empty { grid-column: 1 / -1; padding: 44px 20px; text-align: center; color: var(--text-2); border: 1px dashed var(--line-2); background: rgba(4, 7, 13, 0.35); }
+.mp-empty h3 { font-size: 17px; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 6px; color: var(--text); }
+.mp-empty p { margin: 0 0 14px; }
+.mp-spin { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border: 2px solid var(--line-2); border-top-color: var(--cyan); border-radius: 50%; animation: mp-spin 0.9s linear infinite; }
+@keyframes mp-spin { to { transform: rotate(360deg); } }
+/* a game's card: its map's picture and name, its title, host, marks, starts as dots, average rating, age */
+.gcard {
+  display: flex; flex-direction: column; min-width: 0; padding: 0; border: 1px solid var(--line); background: var(--bg-1); color: var(--text); cursor: pointer; text-align: left; overflow: hidden; position: relative;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); transition: border-color 0.12s, transform 0.12s, background 0.12s;
+}
+.gcard:hover { border-color: var(--cyan-2); transform: translateY(-2px); }
+.gcard.sel { border-color: var(--cyan); box-shadow: inset 0 0 0 1px var(--cyan), 0 0 22px -8px var(--cyan-glow); background: linear-gradient(180deg, rgba(63, 140, 255, 0.12), var(--bg-1)); }
+.gcard.playing .gc-map img { filter: saturate(0.55) brightness(0.8); }
+.gcard.live { cursor: default; }
+.gcard.live:hover { transform: none; }
+.gc-map { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; background: var(--bg-3); border-bottom: 1px solid var(--line); }
+.gc-map img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gc-noimg { display: block; width: 100%; height: 100%; min-height: 40px; background: repeating-linear-gradient(135deg, rgba(63, 140, 255, 0.06) 0 8px, transparent 8px 16px), var(--bg-2); }
+.gc-mapname { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 10px 5px; font-size: 11.5px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: linear-gradient(0deg, rgba(4, 7, 13, 0.92), transparent); text-shadow: 0 1px 3px #000; }
+.gc-body { display: grid; gap: 4px; padding: 8px 10px 9px; min-width: 0; }
+.gc-title { font-family: var(--font-head); font-size: 15px; font-weight: 600; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-host { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-tags { display: flex; flex-wrap: wrap; gap: 4px; min-height: 0; }
+.gc-tags .tag { font-size: 9.5px; padding: 1px 6px; }
+.gc-foot { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+.gc-dots { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.gc-dots b { margin-left: 4px; color: var(--text); font-weight: 600; font-size: 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--text-3); flex: none; }
+.dot.p { background: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 5px var(--cyan-glow); }
+.dot.a { background: var(--text-3); border-color: var(--text-3); border-radius: 1px; transform: rotate(45deg) scale(0.85); }
+.gc-rating { color: var(--mag); font-weight: 600; white-space: nowrap; }
+.gc-age { margin-left: auto; white-space: nowrap; }
+/* the list: one row a game */
+.mp-list.list .gcard { flex-direction: row; align-items: center; clip-path: none; min-height: 58px; }
+.mp-list.list .gcard:hover { transform: none; }
+.mp-list.list .gc-map { flex: none; width: 92px; aspect-ratio: auto; height: 58px; border-bottom: 0; border-right: 1px solid var(--line); }
+.mp-list.list .gc-mapname { display: none; }
+.mp-list.list .gc-body { flex: 1; grid-template-columns: minmax(140px, 1.3fr) minmax(90px, 0.8fr) minmax(0, 1.2fr) auto; align-items: center; gap: 4px 14px; padding: 6px 12px; }
+.mp-list.list .gc-title { font-size: 14px; }
+.mp-list.list .gc-foot { margin: 0; }
+/* the pane: the picked game's map with its armies' starts, who is in it by team, the changed options, the mods */
+.mp-pane { position: sticky; top: 0; max-height: calc(100vh - 210px); overflow-y: auto; min-height: 260px; }
+.mp-pane::-webkit-scrollbar { width: 8px; }
+.mp-pane::-webkit-scrollbar-thumb { background: var(--line-2); }
+.mp-pane-empty { padding: 48px 22px; text-align: center; color: var(--text-2); }
+.mp-pane-empty svg { width: 44px; height: 44px; fill: none; stroke: var(--mag); stroke-width: 1.4; margin-bottom: 10px; filter: drop-shadow(0 0 8px var(--mag-glow)); }
+.mp-pane-empty h3 { font-size: 16px; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 6px; color: var(--text); }
+.mp-pane-empty p { margin: 0 0 14px; }
+.pane-map { position: relative; aspect-ratio: 1; max-height: 300px; margin: 0 auto; background: var(--bg-3); border-bottom: 1px solid var(--line); overflow: hidden; }
+.pane-map img { width: 100%; height: 100%; object-fit: fill; display: block; }
+.pane-map.noimg { aspect-ratio: auto; height: 120px; display: grid; place-items: center; text-align: center; color: var(--text-2); font-size: 13px;
+  background: repeating-linear-gradient(135deg, rgba(63, 140, 255, 0.06) 0 8px, transparent 8px 16px), var(--bg-2); }
+.pane-map.noimg small { color: var(--text-3); font-size: 11.5px; }
+.pane-map .spot-mark { width: 20px; height: 20px; font-size: 11px; cursor: default; font-style: normal; }
+.pane-map .spot-mark:hover { transform: translate(-50%, -50%); }
+.pane-body { padding: 14px 16px 16px; }
+.pane-title { font-size: 20px; letter-spacing: 0.05em; text-transform: uppercase; overflow-wrap: anywhere; }
+.pane-sub { font-size: 12.5px; color: var(--text-2); margin: 4px 0 8px; }
+.pane-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; font-size: 12px; color: var(--text-3); }
+.pane-facts b { color: var(--text); }
+.pane-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0 4px; font-size: 12.5px; }
+.pane-lbl { margin: 16px 0 6px; }
+.pane-p { margin: 0; font-size: 13px; }
+.pane-kv { grid-template-columns: minmax(110px, auto) 1fr; gap: 4px 12px; font-size: 12.5px; }
+.pane-kv dd { word-break: normal; }
+.pane-mod { font-size: 13px; padding: 3px 0; }
+.pt-team { margin-bottom: 8px; }
+.pt-head { font-family: var(--font-head); font-size: 10.5px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: var(--mag); margin: 6px 0 3px; }
+.pt-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid rgba(26, 43, 71, 0.6); font-size: 13px; min-width: 0; }
+.pt-row.open { border-top-style: dashed; }
+.pt-color { width: 12px; height: 12px; flex: none; border: 1px solid rgba(255, 255, 255, 0.35); }
+.pt-fac { position: relative; width: 20px; height: 20px; flex: none; display: grid; place-items: center; font: 700 10.5px var(--font-head); color: var(--fc); border: 1px solid color-mix(in srgb, var(--fc) 55%, transparent); background: rgba(4, 7, 13, 0.6); }
+.pt-fac .fac-logo { inset: 2px; background: linear-gradient(180deg, color-mix(in srgb, var(--fc) 40%, #fff), var(--fc)); }
+.pt-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-name .tag { font-size: 9px; padding: 0 5px; }
+.pt-rating { flex: none; font-size: 12.5px; color: var(--text-2); }
+.pt-rating b { color: var(--mag); }
+.host-form { display: grid; gap: 4px; }
+.host-form .lbl { margin-top: 8px; }
+.host-form input[type="text"] { width: 100%; }
+.host-form .seg { justify-self: start; }
+.host-form #onHost { justify-self: start; margin: 12px 0 8px; padding-left: 28px; padding-right: 28px; }
+.host-form .net-card { margin-top: 6px; }
+.host-map { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; margin-top: 10px; }
+.host-map img, .host-map .gc-noimg { width: 64px; height: 64px; object-fit: cover; border: 1px solid var(--line-2); }
+.host-map .lbl { margin: 0 0 2px; }
+#mpRanked, #mpLive { max-width: 1100px; }
+/* (narrow pages, as the window's smallest size or Windows' scaling gives: the pane under the list, the toolbar wrapped) */
+@container page (max-width: 900px) {
+  .mp-main { grid-template-columns: minmax(0, 1fr); }
+  .mp-pane { position: static; max-height: none; }
+  .pane-map { max-width: 300px; }
+  .mp-code { margin-left: 0; }
+  .mp-list.list .gc-body { grid-template-columns: minmax(0, 1fr) auto; }
+  .mp-list.list .gc-tags { grid-column: 1 / -1; }
+  .home-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container page (max-width: 1060px) {
+  .mp-main { grid-template-columns: minmax(0, 1fr) 300px; }
+  .mp-head { flex-wrap: wrap; }
+}
+@container page (max-width: 900px) { .mp-main { grid-template-columns: minmax(0, 1fr); } }
+@container page (max-width: 760px) {
+  .mp-head-right { width: 100%; justify-content: space-between; }
+  .mp-tab { padding: 0 10px; letter-spacing: 0.08em; font-size: 13px; }
+  .play { grid-template-columns: 1fr; }
+  .opts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chat-page { grid-template-columns: minmax(0, 1fr); }
+  .settings .wide { grid-column: auto; }
+}
+
+/* ---- launcher 0.17.0-test.2: one look on every page ---- */
+/* a page's head: the Multiplayer page's tab row, the page's name marked as the tab in view is, its actions on the right */
+.ph { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; border-bottom: 1px solid var(--line); min-width: 0; }
+.ph-title { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; height: 42px; padding: 0 16px; }
+.ph-title::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; background: var(--mag); box-shadow: 0 0 10px var(--mag); }
+.ph h1 {
+  margin: 0; min-width: 0; font-family: var(--font-head); font-size: 15px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--cyan); text-shadow: 0 0 12px var(--cyan-glow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ph-title .mp-count { flex: none; border-color: rgba(63, 140, 255, 0.55); color: var(--cyan); }
+.ph-title .tag { flex: none; font-size: 9.5px; padding: 1px 6px; }
+.ph-right { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 10px; padding-bottom: 6px; min-width: 0; }
+.ph-right .tag { font-size: 10px; }
+.ph-right .code-box.small { margin: 0; }
+.ph-meta { font-size: 12.5px; white-space: nowrap; }
+.ph-note { margin: -2px 0 14px; max-width: 860px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.ph-note button.link { font-weight: 600; }
+.mp-head + .ph-note { margin-top: -4px; }
+.mp-tab .mp-count:empty { display: none; }
+@container page (max-width: 760px) {
+  .ph { flex-wrap: wrap; }
+  .ph-right { width: 100%; justify-content: flex-start; }
+}
+
+/* a list's state: looking (a line with the spinner, the room of a short list kept), nothing yet and what to do, out of reach */
+.list-state { display: grid; justify-items: center; gap: 6px; padding: 20px 16px; text-align: center; font-size: 13px; color: var(--text-2); border: 1px dashed var(--line-2); background: rgba(4, 7, 13, 0.35); }
+.list-state b { font-family: var(--font-head); font-size: 13.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text); }
+.list-state .btn { margin-top: 4px; }
+.list-state[data-liststate="loading"] { display: flex; justify-content: center; align-items: center; min-height: 82px; color: var(--text-3); }
+.list-state.warn { border-style: solid; border-color: rgba(255, 157, 60, 0.45); background: rgba(255, 157, 60, 0.06); }
+.list-state.warn b { color: var(--warn); }
+.chat-state { padding: 12px; }
+.map-grid > .list-state { grid-column: 1 / -1; }
+
+/* Home: the fan-project line as small print under the name */
+.hero .hero-small { margin-top: 10px; font-size: 12px; letter-spacing: 0.04em; color: var(--text-3); }
+
+/* the lobby: its bar (the host's controls, where it stands), the armies by team, the chat, the map and the options */
+.lobby-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--line-2); background: rgba(4, 7, 13, 0.45); box-shadow: inset 3px 0 0 var(--mag); }
+.lobby-bar-do { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.lobby-bar-lbl { font-family: var(--font-head); font-size: 11px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--mag); margin-right: 2px; }
+.lobby-bar select { padding: 8px 10px; }
+.lobby-bar-state { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; color: var(--text-2); }
+.lobby-bar-state > span:first-of-type { color: var(--text); }
+.lobby-bar-state.wait > span:first-of-type { color: var(--warn); }
+.lobby-bar-state .led { width: 8px; height: 8px; }
+.lobby-bar-state .faint { white-space: nowrap; }
+.lobby { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.lobby-main, .lobby-side { display: grid; gap: 16px; min-width: 0; align-content: start; }
+.lobby-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
+.lt-col { display: grid; gap: 6px; align-content: start; min-width: 0; }
+/* (one group, a free for all: its starts side by side where there is room, not one long row each) */
+.lobby-teams > .lt-col:only-child { grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); column-gap: 16px; }
+.lobby-teams > .lt-col:only-child > .pt-head { grid-column: 1 / -1; }
+.lt-col .pt-head, .lt-open .pt-head { margin: 0 0 2px; }
+.lt-open { margin-top: 14px; }
+.lt-open-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; }
+.lt-watch { margin-top: 12px; font-size: 12.5px; }
+.ls { min-width: 0; padding: 6px 9px; border: 1px solid var(--line); background: rgba(4, 7, 13, 0.45); transition: border-color 0.12s, background 0.12s; }
+.ls:hover { border-color: var(--line-2); background: rgba(63, 140, 255, 0.04); }
+.ls.you { border-color: rgba(63, 140, 255, 0.55); box-shadow: inset 3px 0 0 var(--cyan); }
+.ls.open { border-style: dashed; background: none; }
+.ls-top { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; }
+.ls-spot { flex: none; width: 14px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); text-align: center; }
+.ls .swatch { flex: none; width: 22px; height: 22px; padding: 0; }
+.swatch.still { display: inline-block; cursor: default; }
+.swatch.none { display: inline-block; visibility: hidden; border: 0; }
+.ls .pt-fac { width: 24px; height: 24px; }
+.ls-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; font-weight: 600; }
+.ls-name select { width: 100%; padding: 5px 8px; font-weight: 400; }
+.ls-who { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ls-who button.link { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; color: var(--text); font-weight: 600; }
+.ls-rating { flex: none; font-size: 12.5px; color: var(--text-2); }
+.ls-rating b { color: var(--mag); }
+.ls-top .tag { flex: none; font-size: 9.5px; padding: 1px 6px; }
+.ls-top .btn.tiny { flex: none; }
+.ls-ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0 2px 22px; }
+.ls-ctl .fac { width: 28px; height: 28px; }
+.ls-ctl select { flex: 1; min-width: 92px; padding: 5px 8px; }
+.lobby-members { display: grid; gap: 4px; margin-bottom: 10px; }
+.lobby-members .lm { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.lobby-members .lm > * { flex: none; }
+.lobby-members .lm .lm-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lobby-chat .chat-log { height: 200px; }
+.lobby-say { gap: 8px; margin-top: 10px; flex-wrap: nowrap; }
+.lobby-say input { flex: 1; min-width: 0; }
+.lobby-map { overflow: hidden; }
+.lobby-spots { width: 100%; height: auto; aspect-ratio: 1; max-width: 340px; margin: 0 auto; border-bottom: 1px solid var(--line); }
+.lobby-spots img { width: 100%; height: 100%; display: block; object-fit: fill; border: 0; }
+.lobby-desc { margin-top: 8px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lobby-map .spot-hint { margin-top: 8px; }
+.lobby-opts .opt-group { margin: 12px 0 4px; }
+.lobby-opts .lo-list > .opt-group:first-child { margin-top: 0; }
+.lo-list { display: grid; }
+.lo-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: center; gap: 10px; padding: 3px 0; font-size: 12.5px; border-top: 1px solid rgba(26, 43, 71, 0.6); }
+.lo-k { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-2); }
+.lo-v { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: var(--text); }
+.lo-wide { grid-column: 1 / -1; text-align: left; white-space: normal; }
+.lo-row.changed .lo-k { color: var(--text); }
+.lo-row.changed .lo-v { color: var(--cyan); font-weight: 600; }
+.lo-row select { width: 100%; padding: 4px 6px; font-size: 12.5px; }
+.lo-row.changed select { border-color: rgba(63, 140, 255, 0.55); }
+.lobby-maps, .lobby-starting { margin-bottom: 12px; }
+.lobby-map-grid { max-height: 300px; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+@container page (max-width: 900px) {
+  .lobby { grid-template-columns: minmax(0, 1fr); }
+  .lobby-side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@container page (max-width: 640px) { .lobby-side { grid-template-columns: minmax(0, 1fr); } }
+
+/* names and titles cut cleanly, never two lines or out of their box */
+td.cut { max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.settings .kv { grid-template-columns: minmax(0, 150px) minmax(0, 1fr); }
+.settings .kv dd { word-break: normal; overflow-wrap: anywhere; }
+
+/* hover, pressed, focus and disabled on every control (the keyboard's focus in the yellow of the marks; inside the cut
+   corners, which clip an outline drawn outside) */
+.btn:focus-visible { outline: 2px solid var(--mag); outline-offset: -4px; }
+.btn.primary:focus-visible, .btn.mag:focus-visible { outline-color: #04070d; }
+.play-btn:focus-visible { outline: 2px solid #04070d; outline-offset: -7px; }
+.fac:focus-visible, .map-card:focus-visible { outline: 2px solid var(--mag); outline-offset: -3px; }
+.seg button:focus-visible, .chip:focus-visible, .swatch:focus-visible, button.link:focus-visible, .chat-room:focus-visible, .chat-name:focus-visible,
+.dock-link:focus-visible, .spot-mark:focus-visible, .winctl button:focus-visible, .support-drop button:focus-visible, details > summary:focus-visible,
+a:focus-visible, label.check input:focus-visible, .code-box:focus-visible { outline: 2px solid var(--mag); outline-offset: 2px; }
+.seg button:active:not(:disabled), .chip:active:not(:disabled), .dock-link:active { transform: translateY(1px); }
+.seg button:disabled { opacity: 0.4; cursor: not-allowed; }
+.restrict .chip:hover:not(:disabled) { border-color: var(--cyan-2); color: var(--text); }
+select:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
+.swatch:hover:not(:disabled):not(.still) { border-color: #fff; }
+.swatch:disabled { cursor: default; }
+.mods-list:focus { outline: none; }
+.mods-list:focus-visible { outline: 2px solid var(--mag); outline-offset: -2px; }
+
+/* (0.17.0-test.2) every other scrolling part in the same thin bar as the page's: the mods window's list, the lobby's
+   chat, the logs, a dialog's text; the page's own and the side bar's are set above and win */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-2); }
+::-webkit-scrollbar-thumb:hover { background: var(--cyan-2); }
+
+/* ---- launcher 0.17.0-test.3 ---- */
+/* the side bar's wordmark with room to its right at every size (it ran into the side bar's edge): smaller and less
+   spaced than the old top bar's, the mark and its gap a little closer */
+.sb-logo { gap: 10px; padding: 0 14px; overflow: hidden; }
+.sb-logo .logo-main { font-size: 18.5px; letter-spacing: 0.2em; }
+@media (max-width: 1239px) { .sb-logo { padding: 0; } }
+/* the support reminder: a row of its own under the title bar that pushes the page down, never over the page's head */
+.app { grid-template-rows: 40px auto minmax(0, 1fr) 76px; }
+.app > .sidebar { grid-row: 1 / -1; }
+.app > .titlebar { grid-row: 1; }
+.app > .support-drop { grid-row: 2; grid-column: 2; }
+.app > .view { grid-row: 3; }
+.app > .dock { grid-row: 4; }
+.support-drop, .support-drop.show { position: static; top: auto; left: auto; z-index: auto; opacity: 1; pointer-events: auto; transform: none; transition: none; }
+.support-drop-body { gap: 12px; padding: 7px 18px 7px 28px; background: rgba(255, 197, 51, 0.06); border: 0; border-bottom: 1px solid rgba(255, 197, 51, 0.35); box-shadow: inset 3px 0 0 var(--mag); }
+.support-drop-text { flex: 1; min-width: 0; display: block; font-size: 13px; line-height: 1.4; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.support-drop-close { width: 26px; height: 26px; }

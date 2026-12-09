@@ -1,6 +1,6 @@
-// Launcher 0.15.0 (2026-12-05, the user: "We need a chat page at the top, once on the page there will be Reforged chat
-// where everyone can type something in, and a private chat where it can be anyone friend or not and you can even invite
-// multiple people into the chat ... friends list option that has a green or orange dot telling you if someone is online"):
+// Launcher 0.15.0 (requested: a Chat page with the Reforged chat open to everyone,
+// private chats with anyone, friend or not, to which several people can be
+// invited, and on the friends list a green or orange dot for who is online):
 // the Chat page's calls to the server (server 0.7.0, its src/chat.rs: the Reforged chat, private chats, blocks) and to
 // its friends list. One command for them, kept to those paths; run off the window's threads, since the chat's lines are
 // waited for (up to 25 seconds a call).
