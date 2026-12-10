@@ -504,7 +504,7 @@
         <div class="panel"><div class="panel-head"><span class="panel-title">Display</span></div><div class="panel-body">
           <div class="row"><div class="seg" id="modeSeg"><button data-mode="window" class="${S.fullscreen ? "" : "on"}">Window</button><button data-mode="full" class="${S.fullscreen ? "on" : ""}">Full screen</button></div>
           <select id="sizeSel" ${S.fullscreen ? "disabled" : ""}>${["1600x900", "1920x1080", "2304x1253", "2560x1440", "3440x1440", "3840x2160"].map((s) => `<option ${s === S.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-          <p class="faint" style="font-size:12.5px; margin:10px 0 0">Graphics options (upscaling, frame rate, the remastered looks) are in the game's own Options menu.</p></div></div>
+          <p class="faint" style="font-size:12.5px; margin:10px 0 0">Graphics options (upscaling, frame rate, the remastered looks) are in the game's own Options menu. The units' icons: Options, Interface tab, Strategic Icon Size.</p></div></div>
         <div class="panel wide"><div class="panel-head"><span class="panel-title">Your game</span><span class="tag ${i.ok ? "accent" : "soon"}">${i.ok ? "Found" : "Not found"}</span></div><div class="panel-body">
           <dl class="kv"><dt>Game folder</dt><dd>${esc(i.gameDir || "Not found")}</dd>${i.gameVersion ? `<dt>Game version</dt><dd>${esc(i.gameVersion)}</dd>` : ""}
           ${Api.setGameDir ? `<dt>Your own folder</dt><dd><div class="row" style="gap:8px; flex-wrap:wrap">
@@ -805,7 +805,7 @@
       return { led: "warn", title: "Server unreachable", sub: "Hosting and joining wait until the game server answers. Skirmish and LAN games still work.", button: { label: "Play", go: "play" } };
     }
     if (S.view === "play") {
-      return { led: "ok", title: "Ready", sub: `${armies} armies · ${nAi} AI${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
+      return { led: "ok", title: "Ready", sub: `${armies} armies · ${nAi} AI${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${skirmishOptions().CheatsEnabled === "true" ? " · cheats on" : ""}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
         button: { label: launchKind(e) === "menu" ? "Open" : "Launch", id: "launch", disabled: !launchKind(e) || (launchKind(e) === "skirmish" && armies < 2) } };
     }
     return { led: "ok", title: "Ready to play", sub: `${esc((mapOf(S.map) || {}).name || "")}${mapOf(S.map) ? " · " : ""}${S.fullscreen ? "Full screen" : "Window " + esc(S.size)}`, button: { label: "Play", go: "play" } };
@@ -1441,7 +1441,21 @@
         <div class="panel card"><span class="tag">Maps</span><h3>Share your maps</h3>
           <p>While on, players on this network can fetch the maps in your own maps folder from this launcher (port 16012). The game's own maps are never passed on: every player has them.</p>
           <div style="margin-top:12px"><button class="btn ${S.sharing ? "primary" : ""}" id="mapShare">${S.sharing ? "Sharing your maps: on" : "Share your maps: off"}</button></div></div>
+        <div class="panel card" id="lanHelp"><span class="tag">Help</span><h3>If a LAN game doesn't work</h3>${lanHelpHtml(port)}</div>
       </div></details>`;
+  }
+  // (2026-12-10, a player's report: hosting showed the game's menu for a second, then only its background) What goes
+  // wrong with LAN games on a player's PC, and what to try. The game itself says so too from game build ui-54 on:
+  // the maps it can't read are left out of its lists (its log names them), a LAN screen that can't open leaves a box
+  // with the reason, and a port another program holds gets a box over Connecting…
+  function lanHelpHtml(port) {
+    return `<p><b>The LAN screen doesn't open, only the menu's background shows:</b> a map you added yourself can stop it, in
+        Documents\\My Games\\Gas Powered Games\\Supreme Commander Forged Alliance\\maps or in the game's own maps folder. Move the newest out and try again.</p>
+      <p style="margin-top:8px"><b>Your friend doesn't see your game:</b> both PCs need the same network, and Windows' firewall must allow the game (moho64ui.exe).
+        A VPN or a second network adapter can send the game's search to the wrong network: join by address instead.</p>
+      <p style="margin-top:8px"><b>The lobby stays on Connecting…:</b> another program uses the port (${port} with Auto Port unticked).
+        Press Abort Connect, then host again with Auto Port ticked.</p>
+      <p class="faint" style="margin-top:8px">Still stuck? Report a Problem on the game's main menu (Ctrl+F1) saves the details in a zip on your Desktop that you can send us.</p>`;
   }
   // The games the network's hosts answered with (lan_games, every 4 s while the page is open): only that list is
   // drawn again, so that typing in the address field goes on

@@ -93,9 +93,12 @@ window.LAUNCHER_DATA = {
     // our fixes' aibrain.lua hook)
     // (out: not offered while the Reforged AI is out, launcher 0.16.5; the game build then lets no AI take over.
     // Launcher 0.17.0: offered again from game ui-51, which has the AI back)
+    // (2026-12-10, requested by a player: a teammate takes over a player who leaves. Game ui-54: our fixes' aibrain.lua
+    // gives the army to a human ally still in the game, who commands it beside their own; with no such ally left an AI
+    // takes over as with "on"; a player who rejoins gets it back. Reforged only, as the option)
     { key: "SC64AITakeover", label: "When a player leaves", group: "Game", def: "on", online: true, reforged: true, since: 51,
-      help: "An AI takes over the army of a player who leaves or loses their connection, or their army is defeated (the game's own rule).",
-      values: [["on", "An AI takes over"], ["off", "Their army is defeated"]] },
+      help: "An AI takes over the army of a player who leaves or loses their connection. A teammate takes over: a teammate still in the game commands it beside their own army (buttons at the top of the screen, or a click on its line in the score board, switch between the armies); with no teammate left an AI takes over. Either way a player who rejoins gets their army back. Or their army is defeated (the game's own rule).",
+      values: [["on", "An AI takes over"], ["teammate", "A teammate takes over", 54, "reforged"], ["off", "Their army is defeated"]] },
     // (ours, 2026-12-01: the fork's data/fixes-stock aibrain.lua hook)
     { key: "ReforgedShare", label: "Share on defeat", group: "Game", def: "allies", reforged: true,
       help: "What becomes of a defeated player's units: given to a teammate still in the game (all but the commander), or destroyed as in the original game.",
@@ -115,6 +118,15 @@ window.LAUNCHER_DATA = {
       values: [["10", "10 seconds (original)"], ["30", "30 seconds"], ["60", "1 minute"], ["120", "2 minutes"], ["300", "5 minutes"]] },
     { key: "NoRushOption", label: "No rush", group: "Game", def: "Off",
       values: [["Off", "Off"], ["5", "5 min"], ["10", "10 min"], ["20", "20 min"]] },
+    // (2026-12-10, requested by a player: "can you enable cheat-menu in lobby setting? This setting is available by
+    // default in the game itself. I just wanted to spawn some experimental units for footage") The original game's own
+    // option (its LAN lobby's "Cheating"; the engine reads it: sim/session.cpp). `skirmishOnly`: an online lobby, the
+    // host's setup and a lobby's battle never show or send it (api.js fromLobby deletes it, so an online battle always
+    // has lobby-defaults.js' "false"). Not `reforged`: Vanilla has the game's own cheats too. Since 54: game ui-54 maps
+    // the cheat keys in a game the launcher starts and builds the create-unit menu's command.
+    { key: "CheatsEnabled", label: "Cheats", group: "Game", def: "false", since: 54, skirmishOnly: true,
+      help: "On: the game's own cheat tools, in this Skirmish only. Alt+F2 opens the create-unit menu: tick units and press Create, or double-click one, and they appear where the mouse was (click an army's name in it to choose whose they are). Alt+T teleports the selection to the mouse, Ctrl+Alt+B gives 10,000 mass and energy, Alt+Delete removes the selection, Alt+N stops all damage to units, Ctrl+Alt+Z reveals the map; more typed in the command palette (Ctrl+Shift+P): ai_InstaBuild, ai_FreeBuild, KillAll. With the Reforged (Alt) key preset, the debug keys replace its Alt+T, N, D, B, V, A, Q and W orders in this game. Online games never have cheats.",
+      values: [["false", "Off"], ["true", "On"]] },
     { key: "RemasterDayStart", label: "Time of day", group: "World", def: "morning",
       values: [["map", "Map's own light"], ["dawn", "Dawn"], ["morning", "Morning"], ["noon", "Noon"], ["afternoon", "Afternoon"],
                ["dusk", "Dusk"], ["night", "Night"], ["random", "Random"]] },
@@ -144,12 +156,23 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-53", build: "40980a7f", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-55", build: "3db56b8b", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
+    // (2026-12-10: game ui-55 and launcher 0.18.2, fixes from players' reports)
+    { date: "2026-12-10", title: "Game ui-55 · launcher 0.18.2", items: [
+      "Cheats in Skirmish: a Game option, Off by default. Alt+F2 opens the game's create-unit menu, and the game's other cheat keys work. Online games never have cheats.",
+      "When a player leaves has a new choice, A teammate takes over: a teammate still in the game commands that army beside their own. A player who rejoins gets their army back.",
+      "Strategic icons grow with the screen on big screens, and Strategic Icon Size (Options, Interface) goes up to 300%. Icons no longer flicker at 125% and 175%.",
+      "A fourth hotkey preset, Hotbuild: the classic hotbuild keyboard. The Stop key now stops units in every preset.",
+      "SACUs assist a factory or a building you right-click, alone or in a group.",
+      "Aeon buildings rise out of their pool while they are built.",
+      "LAN games open again when a maps folder holds a map the game can't read: that map is left out. When the LAN screen can't open, or its port is in use, a box says why.",
+      "LAN: players with different versions of the game can no longer start a game together; the joiner is told. The LAN tab has a help card for when a LAN game doesn't work.",
+    ] },
     // (2026-12-09 night: game ui-53 and launcher 0.18.0, the mod vault)
     { date: "2026-12-10", title: "Game ui-53 · launcher 0.18.0", items: [
       "Mods from the vault: the Mods window lists the mods published for Reforged, starting with Total Mayhem (Reforged edition) by Burnie22. Install, update or remove one with a click; each download is checked before it is unpacked.",
@@ -196,7 +219,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.18.0",  // (2026-12-09 night: 0.18.0, the mod vault)
+  version: "Launcher 0.18.2",  // (2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -233,8 +256,9 @@ window.LAUNCHER_DATA = {
       ["Map painting", "Hold Ctrl and Alt and drag with the right mouse button to draw on the map for your allies; replays keep it."],
       ["Hotkey labels and upgrades on one bar", "Order buttons show their keys. A commander's upgrades of every slot can show together on one bar (Options, Interface; off unless you choose it)."],
       ["The Fatboy's model", "Options, Video, Fatboy Model: the original game's model (the default) or the community model by mochegonni. Only your own picture changes; the Fatboy fights the same for everyone."],
-      ["Range rings for any unit", "Hover an enemy to see its weapon and intel ranges. Strategic icons can be made up to twice as big, mass markers three times."],
-      ["Hotbuild keys", "Alt and a letter places a building family (Alt+E extractor, Alt+R power, Alt+F land factory...): press again for the next tier. Every build icon shows its key; change them in Key Bindings."],
+      ["Range rings for any unit", "Hover an enemy to see its weapon and intel ranges. Strategic icons grow with the screen on big screens and can be made up to three times as big; mass markers up to three times."],
+      ["Hotbuild keys", "Alt and a letter places a building family (Alt+E extractor, Alt+R power, Alt+F land factory...): press again for the next tier. Every build icon shows its key; change them in Key Bindings. Four presets in Options, Interface: Original, Reforged (Alt), Reforged (single key) and Hotbuild, the classic hotbuild keyboard."],
+      ["Cheats in Skirmish", "A Skirmish option, Off by default: the game's own cheat keys, and its create-unit menu (Alt+F2) to place any unit. Online games never have cheats."],
       ["Chat tools", "/mute, /unmute, /report and /help in the game's chat; nobody can flood it (5 lines in 10 seconds, a taunt in 15)."],
     ] },
     { area: "AI", who: "Ours", items: [
@@ -244,7 +268,7 @@ window.LAUNCHER_DATA = {
     { area: "Multiplayer", who: "Ours", items: [
       ["Online play", "Make an account and host a lobby open to everyone or locked with a code. No port forwarding: games connect through the game server."],
       ["The lobby in the launcher", "Set up an online game like a skirmish: map, options, AIs, every player's start, faction, team and colour, with chat and Ready. The battle starts straight away."],
-      ["A player who leaves", "A player who quits or loses their connection no longer stops the game for the others. An AI takes over their army (a lobby option), or their army is defeated by the game's own rule, and with the Share on defeat option their units go to a teammate."],
+      ["A player who leaves", "A player who quits or loses their connection no longer stops the game for the others. An AI or a teammate takes over their army until they rejoin (a lobby option), or their army is defeated by the game's own rule, and with the Share on defeat option their units go to a teammate."],
       ["Share on defeat", "A lobby option: a defeated player's units (all but the commander) go to a teammate still in the game, instead of being destroyed."],
       ["Engineering drones for every faction", "A lobby option: every commander may have two helper drones like the UEF commander's, bought with a Drone button in the orders panel."],
       ["Saves online", "Save an online game, then Resume online from a lobby: everyone takes their seat back."],
