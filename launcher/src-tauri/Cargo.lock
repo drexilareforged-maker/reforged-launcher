@@ -3020,7 +3020,7 @@ dependencies = [
 
 [[package]]
 name = "sc64-launcher"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "regex",
@@ -3039,6 +3039,7 @@ name = "sc64-online"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "flate2",
  "rustls",
  "sc64-replay",
  "serde_json",

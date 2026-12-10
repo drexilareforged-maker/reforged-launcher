@@ -2,7 +2,7 @@
 # Build: cargo build --release   (from this folder; the UI is embedded, so the exe runs on its own)
 [package]
 name = "sc64-launcher"
-version = "0.17.1"  # (flow fields, 2026-12-09: 0.17.1, the Skirmish-only Pathfinding option)
+version = "0.18.0"  # (2026-12-09 night: 0.18.0, the mod vault in the Mods window and the lobby)
 description = "Supreme Commander Reforged launcher"
 edition = "2021"
 publish = false

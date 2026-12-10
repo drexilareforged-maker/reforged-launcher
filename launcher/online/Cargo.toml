@@ -23,6 +23,8 @@ serde_json = "1"
 sha2 = "0.10"
 # the updates' signatures (verified here; made by sc64-server sign)
 ed25519-dalek = "2"
+# the mod vault (launcher 0.18.0): our own reading of a vault mod's zip (deflate) and its files' CRC-32 (src/vault.rs)
+flate2 = "1"
 # the replay files (a game's length for its result; shared with the server)
 sc64-replay = { path = "../../shared/sc64-replay" }
 

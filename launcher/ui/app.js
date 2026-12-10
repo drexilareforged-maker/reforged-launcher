@@ -94,6 +94,8 @@
     // lobby list's last error, when the server can't be reached; the 1v1 queue's size)
     mp: Object.assign({ tab: "custom", q: "", sort: "players", layout: "grid", hideFull: false, hideOther: false, hidePlaying: false, friendsOnly: false }, store.get("mp", {})),
     mpSel: null, mpViews: {}, mpViewOld: false, mpHost: false, mpBrowse: false, lobbiesError: "", queueInfo: null,
+    // (launcher 0.18.0: the mod vault's list, and its one download's state)
+    modVault: null, modJob: null,
   };
 
   // (a catalog's own path under launcher/cache; the desktop app gives a whole address, its sc64cache scheme)
@@ -754,6 +756,8 @@
     const nAi = (S.slots || []).filter((s) => s.kind === "ai").length;
     if (S.updating) return { led: "busy", title: S.updating === "game" ? "Downloading the game" : "Updating the launcher", sub: `<span id="updateProgress">Downloading…</span>`, bar: true, banner: true, button: { label: "Working", disabled: true } };
     if (S.contentBusy) return { led: "busy", title: "Downloading", sub: esc(S.contentBusy), bar: true, button: { label: "Working", disabled: true } };
+    // (launcher 0.18.0: a mod coming from the vault)
+    if (S.modJob && S.modJob.running) return { led: "busy", title: `Getting ${S.modJob.name || "a mod"} from the vault`, sub: `<span class="vault-job-text">${esc(vaultJobText(S.modJob))}</span>`, bar: true, button: { label: "Cancel", id: "vaultModCancel" } };
     // (an online lobby: the host's Launch, or the player's Ready; the game's steps once it starts)
     if (inLobby()) {
       const l = S.online.lobby, st = l.setup;
@@ -770,8 +774,12 @@
       }
       const me = lobbyMe();
       const missing = lobbyMissing();
+      // (launcher 0.18.0: a missing mod the vault has: fetched from there with one press)
+      const fromVault = lobbyVaultMissing()[0];
+      const button = fromVault && !me.ready ? { label: "Get it from the vault", vault: fromVault.folder }
+        : { label: me.ready ? "Not ready" : "Ready", id: "lobbyReady", disabled: missing.length > 0 && !me.ready };
       return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? (mapOf(st.map) ? "Missing a mod" : "Missing the map") : me.ready ? "You're ready" : "Not ready",
-        sub: missing.length ? esc(missing.join(" ")) : me.ready ? `Waiting for the host to launch · ${sub}` : `Press Ready when you're set · ${sub}`, button: { label: me.ready ? "Not ready" : "Ready", id: "lobbyReady", disabled: missing.length > 0 && !me.ready } };
+        sub: missing.length ? esc(missing.join(" ")) : me.ready ? `Waiting for the host to launch · ${sub}` : `Press Ready when you're set · ${sub}`, button };
     }
     if (u && (u.game || u.launcher)) {
       const kind = u.game ? "game" : "launcher";
@@ -805,7 +813,8 @@
   function drawDock() {
     const d = dockState();
     const b = d.button;
-    const attrs = [b.id ? `id="${b.id}"` : "", b.update ? `data-update="${b.update}"` : "", b.content ? `data-content="${b.content}"` : "", b.go ? `data-go="${b.go}"` : "", b.disabled ? "disabled" : ""].join(" ");
+    const attrs = [b.id ? `id="${b.id}"` : "", b.update ? `data-update="${b.update}"` : "", b.content ? `data-content="${b.content}"` : "", b.go ? `data-go="${b.go}"` : "",
+      b.vault ? `data-vaultget="${esc(b.vault)}"` : "", b.disabled ? "disabled" : ""].join(" ");
     const tone = d.led === "update" ? "update" : "";
     const o = S.online || {};
     const e = engineOf();
@@ -1126,6 +1135,10 @@
     if (t.id === "shSend") return shareMap();
     if (t.id === "modInstall") return installMods([($("#modPath") || {}).value || ""]);
     if (t.dataset.modremove) return removeMod(t.dataset.modremove);
+    // (launcher 0.18.0: the mod vault)
+    if (t.dataset.vaultget) return getVaultMod(t.dataset.vaultget);
+    if (t.dataset.vaultremove) return removeVaultMod(t.dataset.vaultremove, t.dataset.uid || "");
+    if (t.id === "vaultModCancel" || t.dataset.vaultcancel) return Api.vaultModCancel ? Api.vaultModCancel() : null;
     if (t.id === "discordToggle") return toggleDiscord();
     // (launcher 0.13.0)
     if (t.id === "friendAdd") return friendChange((($("#friendName") || {}).value || "").trim(), true);
@@ -1523,12 +1536,16 @@
     const state = starting ? "The game is starting." : lobbyHost() ? (problems.length ? problems[0] : "Everyone is ready. Press Launch below.")
       : !mine ? "You're watching. Take an open start to play." : missing.length ? missing[0] : me.ready ? "You're ready. Waiting for the host to launch." : "Press Ready below when you're set.";
     const ok = starting || (lobbyHost() ? !problems.length : !!me.ready && !missing.length);
+    // (launcher 0.18.0: a missing mod the vault has: one press, and its progress here while it comes)
+    const vJob = S.modJob && S.modJob.running ? S.modJob : null, vMiss = !lobbyHost() && mine ? lobbyVaultMissing()[0] : null;
+    const vaultHere = vJob ? `<span class="vault-inline"><span class="vault-job-text">${esc(vaultJobText(vJob))}</span><span class="vault-bar" data-vaultbar="${esc(vJob.folder)}"><i style="width:${vaultPct(vJob)}%"></i></span><button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button></span>`
+      : vMiss ? `<button type="button" class="btn primary tiny" data-vaultget="${esc(vMiss.folder)}" title="${esc(vMiss.name)}: ${esc(mbOf(vMiss.bytes))} to download">Get it from the vault</button>` : "";
     const modsN = (st.mods || []).length;
     const bar = `<div class="lobby-bar" id="lobbyBar">
         <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}` : ""}
           <button type="button" class="btn ${host && !starting ? "" : "ghost"}" id="openMods" data-for="lobby" title="${host && !starting ? "The mods in this battle: you pick, every player needs them" : "The mods the host picked"}">Mods${modsN ? ` · ${modsN} on` : ""}</button>
           ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
-        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
+        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
       </div>`;
     const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></div>
         <div class="panel-body"><div class="filters"><input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
@@ -3256,10 +3273,73 @@
         if (r.ok) toast("You don't have this map: asking the host's launcher for it…", 5000);
       }
     }
-    for (const x of (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid))) {
+    const lacking = (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid));
+    // (launcher 0.18.0: a mod the vault has is fetched from there, by the player's press: not asked of the host's launcher)
+    if (lacking.length && Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
+    for (const x of lacking) {
+      if (vaultModOf(x.uid)) continue;
       const folder = ((x.info || {}).location || "").split("/").filter(Boolean).pop();
       if (folder) await Api.onlineWant("mod", folder);
     }
+  }
+
+  // --- the mod vault (launcher 0.18.0): mods too large to pass on in a lobby, published once, each checked before it is
+  // unpacked (src-tauri/src/vaultmods.rs); one download at a time, its state asked for twice a second while it runs ---
+  const vaultModOf = (uid) => ((S.modVault && S.modVault.ok && S.modVault.mods) || []).find((v) => v.uid === uid);
+  // (the lobby's mods this PC lacks that the vault has)
+  const lobbyVaultMissing = () => (inLobby() ? (S.online.lobby.setup.mods || []) : []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).map((x) => vaultModOf(x.uid)).filter(Boolean);
+  const vaultJobText = (j) => (j.phase === "download" ? `Downloading: ${mbOf(j.done || 0)} of ${mbOf(j.total || 0)}` : j.phase === "check" ? "Checking the download"
+    : j.phase === "unpack" ? `Unpacking: ${mbOf(j.done || 0)} of ${mbOf(j.total || 0)}` : "");
+  const vaultPct = (j) => (j && j.total ? Math.min(100, Math.round((j.done * 100) / j.total)) : 0);
+  // (a download that didn't come through (its server's answer, the connection) said as such: not as the game server's)
+  const vaultError = (why) => (/server answered|can't be reached|broke off|sent another part|too many times/i.test(String(why || ""))
+    ? "The download didn't come through. Try again later: what came is kept." : plainError(why, "Not installed."));
+  async function loadModVault() {
+    if (!Api.vaultMods) return;
+    S.modVault = await Api.vaultMods().catch((e) => ({ ok: false, error: String(e) }));
+    drawMods();
+    if (inLobby()) render();
+  }
+  async function getVaultMod(folder) {
+    if (!Api.vaultModGet) return;
+    const r = await Api.vaultModGet(folder);
+    if (!r.ok) return toast(plainError(r.error, "Not installed."), 9000);
+    const v = ((S.modVault && S.modVault.mods) || []).find((x) => x.folder === folder) || {};
+    S.modJob = { folder, name: v.name || folder, phase: "download", done: 0, total: v.bytes || 0, running: true };
+    drawMods();
+    render();
+    watchVaultMod();
+  }
+  // (the bars and their words changed in place while it runs; the windows drawn again when it ends)
+  function drawVaultProgress() {
+    const j = S.modJob;
+    if (!j) return;
+    document.querySelectorAll(".vault-job-text").forEach((e) => { e.textContent = vaultJobText(j); });
+    document.querySelectorAll(".vault-bar i").forEach((e) => { e.style.width = vaultPct(j) + "%"; });
+  }
+  function watchVaultMod() {
+    if (S.modJobTimer) return;
+    S.modJobTimer = setInterval(async () => {
+      const j = await Api.vaultModState().catch(() => null);
+      if (!j) return;
+      S.modJob = j;
+      if (j.running) return drawVaultProgress();
+      clearInterval(S.modJobTimer);
+      S.modJobTimer = null;
+      if (j.phase === "done") toast(`${j.name} is installed.${inLobby() ? "" : " Turn it on in your sim mods."}`, 6000);
+      else if (j.phase === "error") toast(vaultError(j.error), 10000);
+      else if (j.phase === "cancelled") toast("Stopped. What was downloaded is kept: Install takes it up from there.", 6000);
+      S.mods = await Api.mods();
+      await loadModVault();
+      render();
+    }, 500);
+  }
+  async function removeVaultMod(folder, uid) {
+    const v = ((S.modVault && S.modVault.mods) || []).find((x) => x.folder === folder) || {};
+    const r = await Api.vaultModRemove(folder, uid);
+    toast(r.ok ? `${v.name || folder} is out of your mods folder. The vault has it whenever you want it again.` : plainError(r.error, "Not removed."), 6000);
+    S.mods = await Api.mods();
+    await loadModVault();
   }
 
   // --- a replay by its number ---
@@ -3462,8 +3542,40 @@
     const st = S.online.lobby.setup;
     const out = [];
     if (!mapOf(st.map)) out.push("You don't have this map.");
-    (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => out.push(`You don't have the mod “${lobbyModName(x)}”.`));
+    (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => {
+      const v = vaultModOf(x.uid);
+      out.push(v ? `You don't have the mod “${v.name}”: get it from the vault (${mbOf(v.bytes)}).` : `You don't have the mod “${lobbyModName(x)}”.`);
+    });
     return out;
+  }
+  // (launcher 0.18.0) The Mods window's Vault part: each mod the vault has, with Install, Update or Remove, and the
+  // download's bar while it comes
+  function modVaultHtml(lobby) {
+    if (!Api.vaultMods) return "";
+    const V = S.modVault;
+    if (!V) return `<div class="lbl">From the vault</div><p class="faint">Looking at the vault…</p>`;
+    if (!V.ok) return `<div class="lbl">From the vault</div><p class="faint">The vault can't be reached now${V.error ? ` (${esc(plainError(V.error, ""))})` : ""}. Your own mods are below.</p>`;
+    if (!V.mods.length) return "";
+    const job = S.modJob && S.modJob.running ? S.modJob : null;
+    const row = (v) => {
+      const mine = job && job.folder === v.folder;
+      const remove = !lobby && (v.state === "installed" || v.state === "update") ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Out of your mods folder and deleted: the vault has it whenever you want it again">Remove</button>` : "";
+      const act = mine ? `<button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button>`
+        : v.state === "absent" ? `<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>${v.cached ? "Resume" : "Install"}</button>`
+        : v.state === "update" ? `${remove}<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>Update</button>`
+        : v.state === "installed" ? `${remove}<span class="tag accent">Installed</span>` : "";
+      const note = v.state === "in_the_way" ? `<div class="mod-warn">Your mods folder has another folder named ${esc(v.folder)}: move it out to install this one.</div>`
+        : v.state === "update" ? `<div class="mod-warn">You have an older version: Update replaces it.</div>` : "";
+      const bar = mine ? `<div class="vault-progress"><span class="vault-bar" data-vaultbar="${esc(v.folder)}"><i style="width:${vaultPct(job)}%"></i></span><span class="vault-job-text faint">${esc(vaultJobText(job))}</span></div>` : "";
+      return `<div class="mod-row vault-row" data-vaultmod="${esc(v.folder)}"><div><b>${esc(v.name)}</b> <span class="faint" style="font-size:12px">v${esc(v.version)}</span>
+        ${v.description ? `<div class="faint" style="font-size:12.5px">${esc(v.description)}</div>` : ""}
+        ${v.authors ? `<div class="faint vault-credits">${esc(v.authors)}</div>` : ""}
+        <div class="faint vault-facts">${esc(mbOf(v.bytes))} to download · ${esc(mbOf(v.unpacked))} on disk${v.licence ? ` · ${esc(v.licence)} licence` : ""}${v.source ? ` · source ${esc(v.source.replace(/^https:\/\//, ""))}` : ""}</div>
+        ${note}${bar}</div>
+        <div class="row" style="gap:6px">${act}</div></div>`;
+    };
+    return `<div class="lbl">From the vault${V.free != null ? ` <span class="faint" style="font-weight:400; text-transform:none; letter-spacing:0">· ${esc(mbOf(V.free))} free where your mods are</span>` : ""}</div>
+      ${V.mods.map(row).join("")}<div style="height:12px"></div>`;
   }
   function modsHtml() {
     const lobby = S.modsFor === "lobby" && inLobby();
@@ -3488,7 +3600,12 @@
     const uiMods = own.filter((m) => m.ui_only && m.selectable !== false);  // (0.13.0: on from here)
     const others = own.filter((m) => !sim.includes(m) && (lobby || !uiMods.includes(m)));
     const install = Api.modInstall && !lobby ? `<div class="mod-install"><div class="lbl">Install a mod</div><div class="row" style="gap:8px"><input type="text" id="modPath" placeholder="Drop a mod's .zip or folder on this window, or paste its path here" style="flex:1"><button type="button" class="btn" id="modInstall">Install</button></div></div>` : "";
-    return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b>${missing.map((x) => esc(lobbyModName(x))).join(", ")}</b>. Put ${missing.length > 1 ? "them" : "it"} in your mods folder, then press Look for new mods.</div>` : ""}
+    // (0.18.0: those the vault has are one press away, in its part below)
+    const fromVault = missing.filter((x) => vaultModOf(x.uid));
+    const where = fromVault.length === missing.length ? `Get ${missing.length > 1 ? "them" : "it"} from the vault below.`
+      : `Put ${missing.length > 1 ? "them" : "it"} in your mods folder${fromVault.length ? " (or get those the vault has, below)" : ""}, then press Look for new mods.`;
+    return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b>${missing.map((x) => esc((vaultModOf(x.uid) || {}).name || lobbyModName(x))).join(", ")}</b>. ${where}</div>` : ""}
+      ${modVaultHtml(lobby)}
       <div class="lbl">Sim mods</div>
       ${sim.length ? sim.map(row).join("") : `<p class="faint">No sim mods in your mods folder yet.${Api.openFolder ? " Open it below, put a mod's folder in it, and press Look for new mods." : ""}</p>`}
       ${!lobby && uiMods.length ? `<div class="lbl" style="margin-top:14px">UI mods</div><p class="faint" style="font-size:12.5px; margin:0 0 6px">They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.</p>${uiMods.map(row).join("")}` : ""}
@@ -3511,6 +3628,7 @@
     drawMods();
     const mods = await Api.mods();  // (mods put in the folder meanwhile)
     if (JSON.stringify(mods) !== JSON.stringify(S.mods)) { S.mods = mods; drawMods(); }
+    loadModVault();  // (0.18.0: the vault's list, asked for each time the window opens)
   }
   async function lobbyMod(uid, on) {
     const list = (S.online.lobby.setup.mods || []).filter((x) => x.uid !== uid);

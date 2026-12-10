@@ -11,7 +11,7 @@
 //   mods installed from a .zip or a folder, removed  mod_install, mod_remove
 //   a replay's setup, for Rehost                     replay_setup
 use crate::online::{api, ok, online_engine, root_of, signed_call, token};
-use crate::{documents_dir, fill, find_game, hidden, make_catalog, player_maps, sha256_hex, str_of, vault_dir, App, Base};
+use crate::{fill, find_game, hidden, make_catalog, player_maps, sha256_hex, str_of, App, Base};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::ToSocketAddrs;
@@ -421,8 +421,9 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
 
 // --- mods: installed from a .zip or a folder, removed (kept aside) ---
 
-fn player_mods_dir() -> Result<PathBuf, String> {
-    Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("mods"))
+// (0.18.0: the folder the mods list shows, launcher/content's "mods" path: main.rs player_mods_folder)
+fn player_mods_dir(root: &Path) -> Result<PathBuf, String> {
+    crate::player_mods_folder(root)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
@@ -441,10 +442,11 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 /// A mod put in the player's mods folder: a folder with a mod_info.lua, or a .zip of one (its mod_info.lua at its top,
 /// or in the one folder it holds). Nothing already there is written over.
 #[tauri::command]
-pub async fn mod_install(path: String) -> Result<Value, String> {
+pub async fn mod_install(app: tauri::State<'_, App>, path: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
     Ok(ok((|| {
         let src = PathBuf::from(path.trim().trim_matches('"'));
-        let mods = player_mods_dir()?;
+        let mods = player_mods_dir(&root)?;
         fs::create_dir_all(&mods).map_err(|e| format!("{}: {}", mods.display(), e))?;
         let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let name = if src.is_dir() {
@@ -499,7 +501,7 @@ pub async fn mod_install(path: String) -> Result<Value, String> {
 pub async fn mod_remove(app: tauri::State<'_, App>, uid: String) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok((|| {
-        let mods = player_mods_dir()?;
+        let mods = player_mods_dir(&root)?;
         let found = crate::player_mods(&crate::mods_base(&root)).into_iter().find(|m| str_of(m, "uid") == uid).ok_or("That mod isn't installed.")?;
         let folder = PathBuf::from(str_of(&found, "folder"));
         if !folder.is_dir() || folder.parent().map(|p| !p.eq(&mods)).unwrap_or(true) {

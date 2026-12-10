@@ -1,0 +1,288 @@
+// Launcher 0.18.0 (2026-12-09 night; requested: our Total Mayhem edition as a one-click download in the launcher, "go
+// ahead and drop it"): the mod vault's commands, for the Vault part of the Mods window and the lobby's "Get it from the
+// vault". The list is the update manifest's "mods" (each entry signed with the update key, as the game builds are); the
+// fetch, the checks and the unpacking are sc64_online::vault's (launcher/online/src/vault.rs), the same code the
+// command-line tool tests. One download at a time, in a thread of its own; the page polls its state.
+//   vault_mods        the vault's mods, each with where it stands on this PC: not here, here, an older version here,
+//                     or another mod's folder of that name in the way; the room on the drives
+//   vault_mod_get     one fetched (or taken from this copy's cache), its SHA-256 checked, unpacked into the player's
+//                     mods folder; after a check that both drives have the room
+//   vault_mod_state   the download's state: { folder, name, phase, done, total, error }
+//   vault_mod_cancel  stopped; what was fetched is kept and taken up again by the next Install
+//   vault_mod_remove  a vault mod taken out of the mods folder and deleted (it can be fetched again)
+use crate::online::{manifest, ok, root_of};
+use crate::App;
+use sc64_online::vault::{self, Mod};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Room kept free on a drive besides what an install takes
+const SPARE: u64 = 256 << 20;
+
+#[derive(Default)]
+struct Job {
+    folder: String,
+    name: String,
+    phase: String, // "download", "check", "unpack", "done", "error", "cancelled"
+    done: u64,
+    total: u64,
+    error: String,
+    stop: Option<Arc<AtomicBool>>,
+}
+
+static JOB: Mutex<Option<Job>> = Mutex::new(None);
+
+fn running() -> bool {
+    JOB.lock().unwrap().as_ref().map_or(false, |j| matches!(j.phase.as_str(), "download" | "check" | "unpack"))
+}
+
+fn set(folder: &str, f: impl FnOnce(&mut Job)) {
+    if let Some(j) = JOB.lock().unwrap().as_mut().filter(|j| j.folder == folder) {
+        f(j);
+    }
+}
+
+fn cache_dir(root: &Path) -> PathBuf {
+    root.join("launcher").join("cache").join("vault-mods")
+}
+
+/// Beside the mods folder, so that the unpacked copy goes in place in one rename
+fn staging_dir(mods: &Path) -> PathBuf {
+    mods.parent().unwrap_or(mods).join("mods-vault-partial")
+}
+
+/// The vault's mods, checked against this copy's update key
+fn vault_list(root: &Path) -> Result<Vec<Mod>, String> {
+    let (m, c) = manifest(root)?;
+    Ok(vault::list(&m, &c.update_key)?.0)
+}
+
+/// A mod folder's uid and version (as the vault writes it), read from its mod_info.lua
+fn installed(mods: &Path, folder: &str) -> Option<(String, String)> {
+    let text = fs::read_to_string(mods.join(folder).join("mod_info.lua")).ok()?;
+    let f = crate::mod_info_fields(&text);
+    let uid = f.get("uid").and_then(Value::as_str).unwrap_or("").to_string();
+    let version = match f.get("version") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string().trim_end_matches(".0").to_string(),
+        _ => String::new(),
+    };
+    Some((uid, version))
+}
+
+
+fn mb(n: u64) -> String {
+    format!("{:.0} MB", (n as f64 / 1048576.0).max(1.0))
+}
+
+/// What an install needs on each drive: the zip still to fetch (the cache's), and the mod unpacked (the mods
+/// folder's, while an older copy is still there). `free`: a drive's free bytes (vault::free_bytes; the tests' own).
+/// Err: a sentence for the player.
+fn room_check(cache: &Path, zip: &Path, mods: &Path, m: &Mod, free: &dyn Fn(&Path) -> Option<u64>) -> Result<(), String> {
+    let have_zip = vault::sha256_file(zip).as_deref() == Some(m.sha256.as_str());
+    let part = fs::metadata(zip.with_extension("part")).map(|x| x.len()).unwrap_or(0).min(m.bytes);
+    let need_cache = if have_zip { 0 } else { m.bytes - part };
+    let need_mods = m.unpacked;
+    let short = |need: u64, at: &Path| -> Option<String> {
+        let f = free(at)?;
+        (f < need + SPARE).then(|| format!("{} needs {} free on the drive of {} (and {} to spare); it has {}.", m.name, mb(need), at.display(), mb(SPARE), mb(f)))
+    };
+    let why = if vault::same_drive(cache, mods) {
+        short(need_cache + need_mods, mods)
+    } else {
+        short(need_cache, cache).or_else(|| short(need_mods, mods))
+    };
+    match why {
+        Some(w) => Err(format!("Not enough room: {} Free some space and press Install again.", w)),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub async fn vault_mods(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        let list = vault_list(&root)?;
+        let mods = crate::player_mods_folder(&root)?;
+        let cache = cache_dir(&root);
+        let out: Vec<Value> = list
+            .iter()
+            .map(|m| {
+                let state = match installed(&mods, &m.folder) {
+                    None if mods.join(&m.folder).exists() => "in_the_way",
+                    None => "absent",
+                    Some((uid, _)) if uid != m.uid => "in_the_way",
+                    Some((_, v)) if v != m.version => "update",
+                    Some(_) => "installed",
+                };
+                let mut v = m.to_json();
+                v["state"] = json!(state);
+                v["cached"] = json!(fs::metadata(cache.join(&m.file).with_extension("part")).map(|x| x.len()).unwrap_or(0));
+                v
+            })
+            .collect();
+        Ok(json!({ "mods": out, "folder": mods.display().to_string(), "free": vault::free_bytes(&mods) }))
+    })()))
+}
+
+#[tauri::command]
+pub async fn vault_mod_get(app: tauri::State<'_, App>, folder: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        if running() {
+            return Err("A mod is downloading already: wait for it, or cancel it.".into());
+        }
+        let m = vault_list(&root)?.into_iter().find(|m| m.folder == folder).ok_or("The vault has no such mod now.")?;
+        if !vault::plain_folder(&m.file) {
+            return Err("The vault names a file the launcher doesn't take.".into());
+        }
+        let mods = crate::player_mods_folder(&root)?;
+        if let Some((uid, _)) = installed(&mods, &m.folder) {
+            if uid != m.uid {
+                return Err(format!("Your mods folder has another mod in a folder named {}: move it out first.", m.folder));
+            }
+        } else if mods.join(&m.folder).exists() {
+            return Err(format!("Your mods folder has a folder named {} that isn't a mod: move it out first.", m.folder));
+        }
+        fs::create_dir_all(&mods).map_err(|e| format!("{}: {}", mods.display(), e))?;
+        let cache = cache_dir(&root);
+        fs::create_dir_all(&cache).map_err(|e| format!("{}: {}", cache.display(), e))?;
+        let zip = cache.join(&m.file);
+        room_check(&cache, &zip, &mods, &m, &vault::free_bytes)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        *JOB.lock().unwrap() = Some(Job { folder: m.folder.clone(), name: m.name.clone(), phase: "download".into(), total: m.bytes, stop: Some(stop.clone()), ..Default::default() });
+        let f = m.folder.clone();
+        std::thread::Builder::new()
+            .name("sc64-vault-mod".into())
+            .spawn(move || {
+                let r = (|| -> Result<(), String> {
+                    if vault::sha256_file(&zip).as_deref() != Some(m.sha256.as_str()) {
+                        vault::fetch(&m.url, m.bytes, &zip, &mut |done, total| set(&f, |j| { j.done = done; j.total = total; }), &stop)?;
+                    }
+                    set(&f, |j| { j.phase = "check".into(); j.done = 0; j.total = m.bytes; });
+                    if vault::sha256_file(&zip).as_deref() != Some(m.sha256.as_str()) {
+                        let _ = fs::remove_file(&zip);
+                        return Err("The download doesn't match what the vault published: it was deleted, and nothing was installed.".into());
+                    }
+                    set(&f, |j| { j.phase = "unpack".into(); j.done = 0; j.total = m.unpacked; });
+                    vault::unpack(&zip, &m, &mods, &staging_dir(&mods), &mut |done, total| set(&f, |j| { j.done = done; j.total = total; }), &stop)?;
+                    // (the zip isn't kept: the mod is unpacked, and the zip is fetched again only for another version)
+                    let _ = fs::remove_file(&zip);
+                    Ok(())
+                })();
+                set(&f, |j| match r {
+                    Ok(()) => { j.phase = "done".into(); j.done = j.total; }
+                    Err(e) if e == "cancelled" => j.phase = "cancelled".into(),
+                    Err(e) => { j.phase = "error".into(); j.error = e; }
+                });
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "folder": folder }))
+    })()))
+}
+
+#[tauri::command]
+pub fn vault_mod_state() -> Value {
+    match JOB.lock().unwrap().as_ref() {
+        Some(j) => json!({ "ok": true, "folder": j.folder, "name": j.name, "phase": j.phase, "done": j.done, "total": j.total, "error": j.error,
+                           "running": matches!(j.phase.as_str(), "download" | "check" | "unpack") }),
+        None => json!({ "ok": true, "folder": null, "running": false }),
+    }
+}
+
+#[tauri::command]
+pub fn vault_mod_cancel() -> Value {
+    if let Some(s) = JOB.lock().unwrap().as_ref().and_then(|j| j.stop.clone()) {
+        s.store(true, Ordering::Relaxed);
+    }
+    json!({ "ok": true })
+}
+
+/// A vault mod out of the mods folder: only the folder of that name holding that uid (a mod of the player's own
+/// in a folder of the same name stays), and off in the launcher's list; the cached download deleted too.
+#[tauri::command]
+pub async fn vault_mod_remove(app: tauri::State<'_, App>, folder: String, uid: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        if running() && JOB.lock().unwrap().as_ref().map_or(false, |j| j.folder == folder) {
+            return Err("It is downloading: cancel it first.".into());
+        }
+        if !vault::plain_folder(&folder) {
+            return Err("That isn't a mod folder's name.".into());
+        }
+        let mods = crate::player_mods_folder(&root)?;
+        match installed(&mods, &folder) {
+            Some((u, _)) if u == uid && !uid.is_empty() => {}
+            _ => return Err("That mod isn't in your mods folder.".into()),
+        }
+        vault::remove(&mods, &folder, &staging_dir(&mods))?;
+        let mut s = crate::read_settings(&root);
+        if let Some(list) = s.get_mut("mods").and_then(Value::as_array_mut) {
+            list.retain(|u| u.as_str() != Some(uid.as_str()));
+            let _ = fs::write(crate::settings_file(&root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default());
+        }
+        // (a download of it kept in the cache, whole or part: gone too)
+        for e in fs::read_dir(cache_dir(&root)).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            // (<folder>-<version>.zip or .part only: not another mod's whose folder begins the same)
+            let version = n.strip_prefix(&format!("{}-", folder)).and_then(|r| r.strip_suffix(".zip").or_else(|| r.strip_suffix(".part")));
+            if version.map_or(false, |v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+        Ok(json!({ "folder": folder }))
+    })()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(bytes: u64, unpacked: u64) -> Mod {
+        Mod { folder: "m".into(), uid: "u".into(), version: "1".into(), name: "M".into(), authors: String::new(), description: String::new(),
+              licence: String::new(), source: String::new(), page: String::new(), url: "https://github.com/x/m-1.zip".into(), file: "m-1.zip".into(),
+              sha256: "00".repeat(32), bytes, content: "00".repeat(32), unpacked, files: 1, sig: String::new() }
+    }
+
+    // the room an install needs: the zip still to fetch and the mod unpacked, with 256 MB to spare, on one drive or two
+    #[test]
+    fn room_on_the_drives() {
+        let d = std::env::temp_dir().join(format!("sc64-vaultmods-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let (cache, mods) = (d.join("cache"), d.join("mods"));
+        let zip = cache.join("m-1.zip");
+        let m = entry(100 << 20, 300 << 20);
+        let gb = |n: u64| move |_: &Path| Some(n << 30);
+        assert!(room_check(&cache, &zip, &mods, &m, &gb(1)).is_ok());
+        // (one drive: 100 + 300 + 256 MB = 656 MB; 600 MB is short)
+        let mb600 = |_: &Path| Some(600u64 << 20);
+        let why = room_check(&cache, &zip, &mods, &m, &mb600).unwrap_err();
+        assert!(why.starts_with("Not enough room: M needs 400 MB free") && why.contains("it has 600 MB"), "{}", why);
+        // (half the zip kept from a broken download: 50 MB less to fetch: 606 MB; 610 MB is enough)
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(zip.with_extension("part"), vec![0u8; 50 << 20]).unwrap();
+        assert!(room_check(&cache, &zip, &mods, &m, &|_: &Path| Some(610u64 << 20)).is_ok());
+        assert!(room_check(&cache, &zip, &mods, &m, &|_: &Path| Some(600u64 << 20)).is_err());
+        // (the system can't say: no check)
+        assert!(room_check(&cache, &zip, &mods, &m, &|_: &Path| None).is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // a mod folder's uid and version as the vault compares them (a number or a string in mod_info.lua)
+    #[test]
+    fn installed_version() {
+        let d = std::env::temp_dir().join(format!("sc64-vaultmods-test2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for (folder, text, want) in [("a", "uid = 'x-1'\nversion = 1\n", ("x-1", "1")), ("b", "uid = \"y\"\nversion = '2.1'\n", ("y", "2.1")), ("c", "uid = 'z'\n", ("z", ""))] {
+            fs::create_dir_all(d.join(folder)).unwrap();
+            fs::write(d.join(folder).join("mod_info.lua"), text).unwrap();
+            assert_eq!(installed(&d, folder), Some((want.0.to_string(), want.1.to_string())), "{}", folder);
+        }
+        assert_eq!(installed(&d, "none"), None);
+        let _ = fs::remove_dir_all(&d);
+    }
+}

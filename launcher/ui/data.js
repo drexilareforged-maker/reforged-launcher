@@ -144,12 +144,18 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-52", build: "c848a78a", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-53", build: "40980a7f", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
+    // (2026-12-09 night: game ui-53 and launcher 0.18.0, the mod vault)
+    { date: "2026-12-10", title: "Game ui-53 · launcher 0.18.0", items: [
+      "Mods from the vault: the Mods window lists the mods published for Reforged, starting with Total Mayhem (Reforged edition) by Burnie22. Install, update or remove one with a click; each download is checked before it is unpacked.",
+      "In an online lobby, a player who is missing a mod from the vault gets a Get it from the vault button.",
+      "Mods can bring their own sounds: Total Mayhem's weapons and explosions are heard now.",
+    ] },
     // (flow fields, 2026-12-09: game ui-52 and launcher 0.17.1)
     { date: "2026-12-09", title: "Game ui-52 · launcher 0.17.1", items: [
       "Pathfinding in Skirmish's Performance options: Classic, or Flow Fields (experimental), where a group move of 8 or more units shares one flow field so big armies start moving at once. Skirmish only: online and LAN games play Classic.",
@@ -190,7 +196,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.17.1",  // (flow fields, 2026-12-09: 0.17.1)
+  version: "Launcher 0.18.0",  // (2026-12-09 night: 0.18.0, the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -271,7 +277,7 @@ window.LAUNCHER_DATA = {
       ["Unit restrictions", "Forbid experimentals, nukes, artillery, air, navy or whole tech tiers, in Skirmish and online lobbies."],
       ["Maps, mods and replays", "Your maps with previews, mods in a window, and your replays and saves in one place."],
       ["Map vault", "Community maps shared by their makers, or with their leave; never the original game's. Get one in a click, or share your own: an admin looks at each first."],
-      ["Mod manager", "Install a mod by dropping its .zip or folder on the window, remove one, and see what each needs or can't be on with. Lobbies say which games have mods, and you can hide them."],
+      ["Mod manager", "Install a mod by dropping its .zip or folder on the window, or from the vault in a click; remove one, and see what each needs or can't be on with. Lobbies say which games have mods, and you can hide them; a player missing a vault mod gets it from the lobby."],
       ["Connection test", "Twenty trips to the game's server before you host: how long they take, how many were lost, and what to do about a poor connection."],
       ["Discord status", "Show your Discord friends what you're doing: in a lobby, in a battle, on which map. Off unless you turn it on."],
       ["Community links", "Ko-fi, Patreon, Discord and YouTube a click away, at the bottom of every page and on the About page."],
@@ -311,6 +317,10 @@ window.LAUNCHER_DATA = {
     // (2026-12-08: the Fatboy model's maker agreed to its publication with credit to mochegonni)
     { title: "Art", lines: [
       ["The Fatboy model", "mochegonni: the new model of the UEF's Fatboy, in the game (Options, Video, Fatboy Model) and as the hologram on the home page. Thank you!"],
+    ] },
+    // (2026-12-09 night: the mod vault's first mod, MIT; its readme's credits)
+    { title: "Mods in the vault", lines: [
+      ["Total Mayhem (Reforged edition)", "Burnie22 (author); OrangeKnight and Brandon (models, textures); adamstrange (custom sounds); Domino (scripts); with thanks to DDDX; and the community maintainers of its MIT copy. MIT licence. Our edition only makes it play on the original game's scripts: no balance changes."],
     ] },
     { title: "AI", lines: [
       ["Reforged AI", "Ours, in four levels."],

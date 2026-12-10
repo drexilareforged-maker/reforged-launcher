@@ -14,6 +14,9 @@
 //       with a session made from the lobby's setup as the launcher's Session.build makes it
 //   sc64-online join2   --server URL [--pin HEX] --token T (--code CODE | --id N) [--version V] [--faction F] [--replays DIR]
 //                       [--cwd DIR] -- <game> ...      joins, presses Ready, and starts its game when the host launches
+// The mod vault (launcher 0.18.0, 2026-12-09; see vault_cli):
+//   sc64-online vault-fetch --url URL --bytes N --to FILE [--sha256 HEX]
+//   sc64-online vault (--server URL [--pin HEX] | --manifest FILE) --key HEX [--get FOLDER --mods DIR --cache DIR]
 // Each step is a line on stdout ("sc64-online: ...").
 use sc64_online::session::{self, DirectRole, Plan, Role};
 use sc64_online::Api;
@@ -106,6 +109,76 @@ fn events(api: &Api, token: &str, id: u64, after: u64, wait: u64) -> (Vec<Value>
     }
 }
 
+/// (launcher 0.18.0) The mod vault as a launcher uses it (sc64_online::vault, the same code), without a window:
+///   vault-fetch --url URL --bytes N --to FILE [--sha256 HEX]   the download alone: HTTPS, the allowed hosts, each
+///                                                              redirect checked, taken up where a broken one stopped
+///   vault [--server URL [--pin HEX] | --manifest FILE] --key HEX [--get FOLDER --mods DIR --cache DIR]
+///       the vault's entries checked against the update key; --get fetches one (or takes the cache's), checks its
+///       SHA-256, unpacks it into DIR (through DIR's parent\mods-vault-partial) and reads the folder's content hash back
+fn vault_cli(args: &[String]) {
+    use sc64_online::vault;
+    let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
+    let need = |name: &str| opt(name).unwrap_or_else(|| fail(&format!("{} is needed", name)));
+    let say = |line: &str| println!("sc64-online: {}", line);
+    let stop = AtomicBool::new(false);
+    // (the first call shows where it starts: 0, or where a broken download stopped)
+    let mut last: Option<Instant> = None;
+    let mut shown = |done: u64, total: u64| {
+        if last.map_or(true, |l| l.elapsed() >= Duration::from_secs(5)) || done == total {
+            last = Some(Instant::now());
+            println!("sc64-online: {} of {} bytes", done, total);
+        }
+    };
+    if args[0] == "vault-fetch" {
+        let to = PathBuf::from(need("--to"));
+        let bytes: u64 = need("--bytes").parse().unwrap_or_else(|_| fail("--bytes is a number"));
+        let t = Instant::now();
+        vault::fetch(&need("--url"), bytes, &to, &mut shown, &stop).unwrap_or_else(|e| fail(&e));
+        let sha = vault::sha256_file(&to).unwrap_or_default();
+        say(&format!("fetched {} bytes in {:.1} s, SHA-256 {}", std::fs::metadata(&to).map(|m| m.len()).unwrap_or(0), t.elapsed().as_secs_f64(), sha));
+        if let Some(want) = opt("--sha256") {
+            if want.to_ascii_lowercase() != sha {
+                fail("the SHA-256 DIFFERS");
+            }
+            say("the SHA-256 matches");
+        }
+        return;
+    }
+    let manifest: Value = match opt("--manifest") {
+        Some(f) => serde_json::from_str(std::fs::read_to_string(&f).unwrap_or_else(|e| fail(&format!("{}: {}", f, e))).trim_start_matches('\u{feff}')).unwrap_or_else(|e| fail(&format!("{}: {}", f, e))),
+        None => Api::new(&need("--server"), &opt("--pin").unwrap_or_default()).unwrap_or_else(|e| fail(&e)).call("GET", "/api/v1/updates", None, None).unwrap_or_else(|e| fail(&e)),
+    };
+    let (good, bad) = vault::list(&manifest, &need("--key")).unwrap_or_else(|e| fail(&e));
+    for m in &good {
+        say(&format!("vault: {} v{} ({}), {} bytes, {} files, {} bytes unpacked, from {}: signed by the update key", m.folder, m.version, m.name, m.bytes, m.files, m.unpacked, m.url));
+    }
+    for (f, why) in &bad {
+        say(&format!("vault: {} REFUSED: {}", f, why));
+    }
+    let Some(folder) = opt("--get") else { return };
+    let m = good.iter().find(|m| m.folder == folder).unwrap_or_else(|| fail("the vault has no such mod (signed)"));
+    let (mods, cache) = (PathBuf::from(need("--mods")), PathBuf::from(need("--cache")));
+    let zip = cache.join(&m.file);
+    if vault::sha256_file(&zip).as_deref() == Some(m.sha256.as_str()) {
+        say(&format!("the cache has {} already", m.file));
+    } else {
+        let t = Instant::now();
+        vault::fetch(&m.url, m.bytes, &zip, &mut shown, &stop).unwrap_or_else(|e| fail(&e));
+        say(&format!("fetched in {:.1} s", t.elapsed().as_secs_f64()));
+    }
+    if vault::sha256_file(&zip).as_deref() != Some(m.sha256.as_str()) {
+        fail("the zip's SHA-256 differs from the vault's: not unpacked");
+    }
+    say("the zip's SHA-256 matches the signed entry");
+    std::fs::create_dir_all(&mods).unwrap_or_else(|e| fail(&e.to_string()));
+    let staging = mods.parent().unwrap_or(&mods).join("mods-vault-partial");
+    let t = Instant::now();
+    vault::unpack(&zip, m, &mods, &staging, &mut shown, &stop).unwrap_or_else(|e| fail(&e));
+    let (content, unpacked, files) = vault::content_of_folder(&mods, &m.folder).unwrap_or_else(|e| fail(&e));
+    say(&format!("unpacked in {:.1} s: {} files, {} bytes, content hash {} ({})", t.elapsed().as_secs_f64(), files, unpacked, content,
+        if content == m.content && unpacked == m.unpacked && files == m.files { "the vault's" } else { "NOT the vault's" }));
+}
+
 fn main() {
     let all: Vec<String> = std::env::args().skip(1).collect();
     let split = all.iter().position(|a| a == "--").unwrap_or(all.len());
@@ -113,6 +186,9 @@ fn main() {
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
     let has = |name: &str| args.iter().any(|a| a == name);
     let need = |name: &str| opt(name).unwrap_or_else(|| fail(&format!("{} is needed", name)));
+    if matches!(args.first().map(String::as_str), Some("vault-fetch") | Some("vault")) {
+        return vault_cli(args);
+    }
     let api = Api::new(&need("--server"), &opt("--pin").unwrap_or_default()).unwrap_or_else(|e| fail(&e));
     let say = |line: &str| println!("sc64-online: {}", line);
     let print = |v: &Value| println!("{}", serde_json::to_string_pretty(v).unwrap());

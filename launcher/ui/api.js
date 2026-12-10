@@ -138,6 +138,12 @@ window.Api = (() => {
     vaultMapShare: (o) => invoke("vault_map_share", o),
     modInstall: (path) => invoke("mod_install", { path }),
     modRemove: (uid) => invoke("mod_remove", { uid }),
+    // Launcher 0.18.0 (src-tauri/src/vaultmods.rs): the mod vault (mods too large to pass on in a lobby, published once)
+    vaultMods: () => invoke("vault_mods"),
+    vaultModGet: (folder) => invoke("vault_mod_get", { folder }),
+    vaultModState: () => invoke("vault_mod_state"),
+    vaultModCancel: () => invoke("vault_mod_cancel"),
+    vaultModRemove: (folder, uid) => invoke("vault_mod_remove", { folder, uid }),
     replaySetup: (file) => invoke("replay_setup", { file }),
     discordState: () => invoke("discord_state"),
     discordSet: (on) => invoke("discord_set", { on }),

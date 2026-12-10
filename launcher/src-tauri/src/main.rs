@@ -24,6 +24,7 @@ mod lan;
 mod mapshare;
 mod online;
 mod upnp;
+mod vaultmods;
 
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
@@ -2018,6 +2019,25 @@ fn player_mods(base: &Base) -> Vec<Value> {
     out
 }
 
+// (launcher 0.18.0) The player's own mods folder, where mods are installed and removed: the "mods" content's path
+// (launcher/content/player-mods.json: Documents\My Games\Gas Powered Games\Supreme Commander Forged Alliance\mods, the
+// folder player_mods lists and play/init_play.lua mounts), else that folder from the Documents folder. Before 0.18.0 the
+// installs went to the Documents one straight; the same folder for every player, and now the one the list shows (the
+// app tests' copies name a scratch one there, so a test never writes in the player's own Documents).
+pub(crate) fn player_mods_folder(root: &Path) -> Result<PathBuf, String> {
+    let base = Base::light(root);
+    for c in load_dir(&root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()) {
+        if str_of(&c, "kind") == "mods" {
+            if let Ok(p) = fill(str_of(&c, "path"), &base.vars()) {
+                if !p.trim().is_empty() {
+                    return Ok(PathBuf::from(p));
+                }
+            }
+        }
+    }
+    Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("mods"))
+}
+
 // (with the game's folder: the game's own mods are inside its gamedata/mods.scd)
 fn mods_base(root: &Path) -> Base {
     Base { game_dir: find_game(Some(root)).map(|(d, _)| d), ..Base::light(root) }
@@ -2181,7 +2201,9 @@ fn main() {
                                                  extras::replay_setup, discord::discord_state, discord::discord_set, discord::discord_activity,
                                                  extras2::online_password, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
-                                                 online::online_queue_poll, discord::discord_take_join, chat::chat_call])
+                                                 online::online_queue_poll, discord::discord_take_join, chat::chat_call,
+                                                 vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
+                                                 vaultmods::vault_mod_remove])
         .run(tauri::generate_context!())
         .expect("the launcher's window could not be opened");
 }

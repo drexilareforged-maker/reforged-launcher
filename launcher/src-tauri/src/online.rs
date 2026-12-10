@@ -93,10 +93,10 @@ pub struct Online {
     inner: Arc<Mutex<Inner>>,
 }
 
-struct Config {
+pub(crate) struct Config {
     server: String,
     pin: String,
-    update_key: String,
+    pub(crate) update_key: String,
 }
 
 fn config(root: &Path) -> Config {
@@ -576,13 +576,34 @@ fn lobby_file_dir(root: &Path) -> PathBuf {
     root.join("launcher").join("cache").join("lobby")
 }
 
-// Where this PC keeps a map or a mod of that folder name (the player's own folders: never the game's install)
-fn own_folder(kind: &str, name: &str) -> Option<PathBuf> {
+// Where this PC keeps a map or a mod of that folder name (the player's own folders: never the game's install; 0.18.0:
+// the mods folder the mods list shows, main.rs player_mods_folder)
+fn own_folder(root: &Path, kind: &str, name: &str) -> Option<PathBuf> {
     if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
         return None;
     }
-    let base = if kind == "map" { crate::player_maps()? } else { crate::vault_dir(&crate::documents_dir()?).join("mods") };
+    let base = if kind == "map" { crate::player_maps()? } else { crate::player_mods_folder(root).ok()? };
     Some(base.join(name))
+}
+
+// (0.18.0) A folder's files' bytes, counted until past `most` (then most + 1)
+fn folder_bytes(dir: &Path, most: u64) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                total += e.metadata().map(|m| m.len()).unwrap_or(0);
+                if total > most {
+                    return most + 1;
+                }
+            }
+        }
+    }
+    total
 }
 
 // A member lacks the lobby's map or a mod that this PC has in the player's own folder: zipped and sent to the lobby
@@ -590,7 +611,13 @@ fn share_file(root: &Path, id: u64, want: Value) {
     let (kind, name) = (str_of(&want, "kind").to_string(), str_of(&want, "name").to_string());
     let root = root.to_path_buf();
     let _ = std::thread::Builder::new().name("sc64-lobby-share".into()).spawn(move || {
-        let Some(dir) = own_folder(&kind, &name).filter(|d| d.is_dir()) else { return };
+        let Some(dir) = own_folder(&root, &kind, &name).filter(|d| d.is_dir()) else { return };
+        // (0.18.0: the server takes 64 MB zipped at most; a mod folder of more than three times that isn't zipped and
+        // sent: Total Mayhem's 720 MB took the host's PC minutes to zip, and was then refused. Such a mod comes from
+        // the mod vault, or each player puts it in place.)
+        if kind == "mod" && folder_bytes(&dir, 192 << 20) > 192 << 20 {
+            return;
+        }
         let tmp = lobby_file_dir(&root).join(format!("send-{}-{}.zip", kind, name.replace(' ', "_")));
         let _ = fs::create_dir_all(tmp.parent().unwrap());
         let _ = fs::remove_file(&tmp);
@@ -613,7 +640,7 @@ fn fetch_file(root: &Path, online: &Online, id: u64, file: Value) {
     let (kind, name) = (str_of(&file, "kind").to_string(), str_of(&file, "name").to_string());
     let (root, online) = (root.to_path_buf(), online.clone());
     let _ = std::thread::Builder::new().name("sc64-lobby-fetch".into()).spawn(move || {
-        let Some(dir) = own_folder(&kind, &name) else { return };
+        let Some(dir) = own_folder(&root, &kind, &name) else { return };
         if dir.exists() {
             return;
         }
@@ -951,7 +978,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
 
 // --- updates ---
 
-fn manifest(root: &Path) -> Result<(Value, Config), String> {
+pub(crate) fn manifest(root: &Path) -> Result<(Value, Config), String> {
     Ok((api(root)?.call("GET", "/api/v1/updates", None, None)?, config(root)))
 }
 
