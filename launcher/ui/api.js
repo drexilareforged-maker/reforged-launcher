@@ -6,7 +6,8 @@
 
 window.Api = (() => {
   const tauri = window.__TAURI__ && window.__TAURI__.core;
-  const invoke = (cmd, args) => tauri.invoke(cmd, args || {});
+  // (0.18.3: a call begun at the player's click is watched, so its error's window opens when it comes back)
+  const invoke = (cmd, args) => { const p = tauri.invoke(cmd, args || {}); return window.Problems ? Problems.track(p) : p; };
   const bridged = !tauri && window.SC64_BRIDGE === true;  // (launcher/bridge/serve.py, until Tauri is built)
   const D = window.LAUNCHER_DATA;
 
@@ -41,10 +42,13 @@ window.Api = (() => {
     },
   };
 
-  // (a replay's time, from the file's: the PC's own clock and format)
+  // (a replay's time, from the file's: the PC's own clock, in the launcher's language (0.18.3))
+  const loc = () => (window.I18N && window.I18N.lang === "ru" ? "ru-RU" : []);
   const dated = (list) =>
-    (list || []).map((r) => Object.assign({}, r, {
-      date: r.date || (r.modified ? new Date(r.modified).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""),
+    (list || []).map((r) => Object.defineProperty(Object.assign({}, r), "date", {
+      // (written each time it is shown: in the language of that moment)
+      get: () => r.date || (r.modified ? new Date(r.modified).toLocaleString(loc(), { dateStyle: "medium", timeStyle: "short" }) : ""),
+      enumerable: true, configurable: true,
     }));
   // The desktop app (launcher/src-tauri, 2026-11-28): engines are its manifests (launcher/engines/*.json: installed or
   // not, the build on disk, what each can start); mods stay the bundled list until the mod manager; map previews come
@@ -87,7 +91,9 @@ window.Api = (() => {
     logs: () => invoke("logs").then((list) => dated(list).map((l) => {
       const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/.exec(l.stamp || "");
       const started = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
-      return Object.assign(l, { started: started ? started.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : l.date });
+      return Object.defineProperty(l, "started", {
+        get: () => (started ? started.toLocaleString(loc(), { dateStyle: "medium", timeStyle: "short" }) : l.date), enumerable: true, configurable: true,
+      });
     })),
     readLog: (file) => invoke("read_log", { file }),
     // Online play and updates (step 6, 2026-11-30: src-tauri/src/online.rs)
@@ -162,6 +168,18 @@ window.Api = (() => {
     discordTakeJoin: () => invoke("discord_take_join"),
     // Launcher 0.15.0 (src-tauri/src/chat.rs): the Chat page (the Reforged chat, private chats, blocks, friends)
     chatCall: (method, path, body) => invoke("chat_call", { method, path, body: body || null }),
+    // Launcher 0.18.3 (src-tauri/src/diag.rs): a launch watched for its first seconds; this PC's facts for the problem
+    // window; an error the page showed, logged; the report collected, sent (only on Send), saved; a content's archive
+    // the player downloaded (its bytes as the raw body, or its path); the update routes' last results
+    launchWatch: () => invoke("launch_watch"),
+    pcFacts: () => invoke("pc_facts"),
+    diagNote: (code, detail, place) => invoke("diag_note", { code, detail: String(detail || ""), place: String(place || "") }),
+    reportCollect: (ctx) => invoke("report_collect", { ctx }),
+    reportSend: (report) => invoke("report_send", { report }),
+    reportSave: (id, text) => invoke("report_save", { id, text }),
+    contentFile: (id, bytes) => tauri.invoke("content_file", bytes, { headers: { "x-content-id": id } }),
+    contentFilePath: (id, path) => invoke("content_file_path", { id, path }),
+    routesInfo: () => invoke("routes_info"),
   };
 
   const get = (path) => fetch(path, { cache: "no-store" }).then((r) => r.json());

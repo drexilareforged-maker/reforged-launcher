@@ -2,7 +2,7 @@
 # Build: cargo build --release   (from this folder; the UI is embedded, so the exe runs on its own)
 [package]
 name = "sc64-launcher"
-version = "0.18.2"  # (2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+version = "0.18.3"  # (2026-12-10: 0.18.3, error codes, the problem window and the Report window, three update routes; 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
 description = "Supreme Commander Reforged launcher"
 edition = "2021"
 publish = false
@@ -27,6 +27,10 @@ sc64-online = { path = "../online" }
 tauri-plugin-notification = "2"
 # the replay files (Rehost: a replay's setup; a live replay's header)
 sc64-replay = { path = "../../shared/sc64-replay" }
+
+[dev-dependencies]
+# (0.18.3) the route tests sign their own stand-in manifest
+ed25519-dalek = "2"
 
 [profile.release]
 strip = true

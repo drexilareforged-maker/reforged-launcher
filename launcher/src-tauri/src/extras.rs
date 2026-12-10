@@ -96,13 +96,13 @@ pub async fn online_admin(app: tauri::State<'_, App>, action: String, body: Valu
 #[tauri::command]
 pub async fn online_notice(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/info", None, None))))
+    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/info", None, None)).map_err(crate::online::online_err)))
 }
 
 #[tauri::command]
 pub async fn online_status(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/status", None, None))))
+    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/status", None, None)).map_err(crate::online::online_err)))
 }
 
 // --- live replays: the games under way, one followed into a growing replay the game plays as it grows ---
@@ -257,7 +257,7 @@ pub async fn vault_maps(app: tauri::State<'_, App>, search: String) -> Result<Va
 
 // tar.exe (Windows' own bsdtar) reads and writes zips: the names in one, each checked to stay inside `top`
 pub(crate) fn zip_names(zip: &Path) -> Result<Vec<String>, String> {
-    let mut c = Command::new("tar.exe");
+    let mut c = Command::new(crate::diag::tar_exe());
     c.arg("-tf").arg(zip);
     let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
     if !o.status.success() {
@@ -272,11 +272,11 @@ pub(crate) fn safe_entry(name: &str) -> bool {
 
 pub(crate) fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
     fs::create_dir_all(into).map_err(|e| format!("{}: {}", into.display(), e))?;
-    let mut c = Command::new("tar.exe");
+    let mut c = Command::new(crate::diag::tar_exe());
     c.arg("-xf").arg(zip).arg("-C").arg(into);
     let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
     if !o.status.success() {
-        return Err(format!("The zip couldn't be unpacked: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        return Err(format!("The zip couldn't be unpacked: {}", crate::diag::text_of(&o.stderr).trim()));
     }
     Ok(())
 }
@@ -394,11 +394,11 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
         let tmp = root.join("launcher").join("cache").join("vault").join("upload.zip");
         fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&tmp);
-        let mut c = Command::new("tar.exe");
+        let mut c = Command::new(crate::diag::tar_exe());
         c.arg("-a").arg("-c").arg("-f").arg(&tmp).arg("-C").arg(&maps).arg(&folder);
         let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
         if !o.status.success() {
-            return Err(format!("The map couldn't be zipped: {}", String::from_utf8_lossy(&o.stderr).trim()));
+            return Err(format!("The map couldn't be zipped: {}", crate::diag::text_of(&o.stderr).trim()));
         }
         let bytes = fs::read(&tmp).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&tmp);

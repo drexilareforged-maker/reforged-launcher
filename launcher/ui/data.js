@@ -156,7 +156,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-55", build: "3db56b8b", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-56", build: "3db56b8b", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
@@ -272,7 +272,7 @@ window.LAUNCHER_DATA = {
       ["Share on defeat", "A lobby option: a defeated player's units (all but the commander) go to a teammate still in the game, instead of being destroyed."],
       ["Engineering drones for every faction", "A lobby option: every commander may have two helper drones like the UEF commander's, bought with a Drone button in the orders panel."],
       ["Saves online", "Save an online game, then Resume online from a lobby: everyone takes their seat back."],
-      ["Replay vault", "Every online game's replay goes to the vault. Search it by words, player, map, date or length, watch any game, or Rehost it: a battle set up as that one was."],
+      ["Replay vault", "Every online game's replay is kept on the server for the players who were in it. Search yours by words, player, map, date or length, watch it, or Rehost it: a battle set up as that one was."],
       ["Ratings", "Rated games move a rating for every player: two sides of players, no AI, no sim mods, three minutes at least, and both sides' games agreeing on who won. Team games and free-for-alls count too."],
       ["Players and match history", "A page for every player: their rating, record, factions and last games, each with its replay. The leaderboard on the Players page."],
       ["Live games", "Watch an online game while it's played, a few minutes behind so nobody learns what the other side is doing now."],
@@ -363,7 +363,7 @@ window.LAUNCHER_DATA = {
       ["The Vulkan headers", "The Khronos Group Inc. (Apache 2.0 or MIT)"],
       ["pl_mpeg", "Dominic Szablewski (MIT)"],
       ["stb_image and stb_truetype", "Sean Barrett (MIT or public domain)"],
-      ["DirectX Shader Compiler 1.9.2609", "Microsoft Corporation and the LLVM project (University of Illinois/NCSA licence and Microsoft's terms). The launcher fetches Microsoft's official release from GitHub, checks it, and keeps it beside the game."],
+      ["DirectX Shader Compiler 1.9.2609", "Microsoft Corporation and the LLVM project (University of Illinois/NCSA licence), with SPIRV-Tools (Apache 2.0), SPIRV-Headers (MIT-style), DirectX-Headers (MIT) and the HLSL standard headers (Apache 2.0 with LLVM Exceptions). Built by the Reforged project from Microsoft's open-source code; it comes with the game build."],
     ] },
     { title: "Open-source software in the launcher", lines: [
       ["Tauri", "The Tauri Programme (MIT or Apache 2.0)"],

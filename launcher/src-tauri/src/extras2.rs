@@ -20,7 +20,7 @@ pub async fn online_password(app: tauri::State<'_, App>, old: String, new: Strin
 pub async fn online_password_reset(app: tauri::State<'_, App>, name: String, code: String, new: String) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok((|| {
-        let v = api(&root)?.call("POST", "/api/v1/password/reset", None, Some(&json!({ "name": name.trim(), "code": code.trim(), "new": new })))?;
+        let v = api(&root)?.call("POST", "/api/v1/password/reset", None, Some(&json!({ "name": name.trim(), "code": code.trim(), "new": new }))).map_err(crate::online::online_err)?;
         keep_account(&root, &v)?;
         Ok(json!({ "user": v["user"]["name"] }))
     })()))

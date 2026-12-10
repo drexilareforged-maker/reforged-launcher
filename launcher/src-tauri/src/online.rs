@@ -94,12 +94,12 @@ pub struct Online {
 }
 
 pub(crate) struct Config {
-    server: String,
-    pin: String,
+    pub(crate) server: String,
+    pub(crate) pin: String,
     pub(crate) update_key: String,
 }
 
-fn config(root: &Path) -> Config {
+pub(crate) fn config(root: &Path) -> Config {
     let file: Value = fs::read_to_string(root.join("launcher").join("online.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let get = |key: &str, env: &str| std::env::var(env).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| str_of(&file, key).trim().to_string());
     Config { server: get("server", "SC64_SERVER"), pin: get("pin", "SC64_SERVER_PIN"), update_key: get("update_key", "SC64_UPDATE_KEY") }
@@ -122,6 +122,17 @@ pub(crate) fn account(root: &Path) -> Option<(String, String)> {
     Some((v["name"].as_str()?.to_string(), v["token"].as_str().filter(|t| !t.is_empty())?.to_string()))
 }
 
+/// (launcher 0.18.3) An online call's failure as the page shows it: a server out of reach is RF-601, with the
+/// connection's own code (RF-2xx) in its detail; a launcher the server finds too old is RF-603. The server's own
+/// reasons for anything else stay its words.
+pub(crate) fn online_err(e: String) -> String {
+    match sc64_online::api::code_of(&e) {
+        Some(c) if c.starts_with("RF-2") => format!("RF-601|{}", e.replacen('|', ": ", 1)),
+        _ if e.contains("too old for") => format!("RF-603|{}", e),
+        _ => e,
+    }
+}
+
 pub(crate) fn token(root: &Path) -> Result<String, String> {
     account(root).map(|a| a.1).ok_or_else(|| "Sign in first.".to_string())
 }
@@ -139,6 +150,17 @@ fn dev_checkout(root: &Path) -> bool {
 
 pub(crate) fn game_version_pub(root: &Path) -> String {
     game_version(root)
+}
+
+/// (0.18.3) A game build that brings its own shader compiler (its VERSION.json names the file's SHA-256 as
+/// "dxcompiler_sha256": game ui-56 and later, built by the Reforged project from Microsoft's open-source code) and
+/// has lost build-ui/dxcompiler.dll. A build without the field (ui-55 and older) had its compiler fetched apart, so
+/// a missing one there is not counted: offering that build again would not bring it.
+fn compiler_lost(root: &Path) -> bool {
+    let play = root.join("releases").join("play");
+    let v: Value = fs::read_to_string(play.join("VERSION.json")).ok()
+        .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or(Value::Null);
+    v["dxcompiler_sha256"].as_str().is_some() && !play.join("build-ui").join("dxcompiler.dll").is_file()
 }
 
 /// The game build this copy plays: releases/play/VERSION.json's "build".
@@ -183,7 +205,7 @@ pub fn online_info(app: tauri::State<'_, App>, online: tauri::State<'_, Online>)
 pub async fn online_signup(app: tauri::State<'_, App>, invite: String, name: String, password: String) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok((|| {
-        let v = api(&root)?.call("POST", "/api/v1/signup", None, Some(&json!({ "invite": invite, "name": name, "password": password })))?;
+        let v = api(&root)?.call("POST", "/api/v1/signup", None, Some(&json!({ "invite": invite, "name": name, "password": password }))).map_err(online_err)?;
         keep_account(&root, &v)?;
         Ok(json!({ "user": v["user"]["name"] }))
     })()))
@@ -193,7 +215,7 @@ pub async fn online_signup(app: tauri::State<'_, App>, invite: String, name: Str
 pub async fn online_signin(app: tauri::State<'_, App>, name: String, password: String) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok((|| {
-        let v = api(&root)?.call("POST", "/api/v1/signin", None, Some(&json!({ "name": name, "password": password })))?;
+        let v = api(&root)?.call("POST", "/api/v1/signin", None, Some(&json!({ "name": name, "password": password }))).map_err(online_err)?;
         keep_account(&root, &v)?;
         Ok(json!({ "user": v["user"]["name"] }))
     })()))
@@ -217,7 +239,7 @@ pub(crate) fn signed_call(root: &Path, method: &str, path: &str, body: Option<&V
             let _ = fs::remove_file(account_file(root));
         }
     }
-    r
+    r.map_err(online_err)
 }
 
 #[tauri::command]
@@ -621,7 +643,7 @@ fn share_file(root: &Path, id: u64, want: Value) {
         let tmp = lobby_file_dir(&root).join(format!("send-{}-{}.zip", kind, name.replace(' ', "_")));
         let _ = fs::create_dir_all(tmp.parent().unwrap());
         let _ = fs::remove_file(&tmp);
-        let mut c = Command::new("tar.exe");
+        let mut c = Command::new(crate::diag::tar_exe());
         c.arg("-a").arg("-c").arg("-f").arg(&tmp).arg("-C").arg(dir.parent().unwrap()).arg(&name);
         if !hidden(&mut c).output().map(|o| o.status.success()).unwrap_or(false) {
             return;
@@ -977,88 +999,108 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
 }
 
 // --- updates ---
+// (launcher 0.18.3) Over three routes in order (diag::update_routes: our server, the website, GitHub's latest
+// release), each answer checked as before: the manifest's update-key signature, each file's SHA-256 and size. Errors
+// come back coded ("RF-NNN|detail"), with every route's try, so the dock says what stopped it and what to try.
 
+/// The signed manifest, over the routes in order (the mod vault's list is in it too)
 pub(crate) fn manifest(root: &Path) -> Result<(Value, Config), String> {
-    Ok((api(root)?.call("GET", "/api/v1/updates", None, None)?, config(root)))
+    let c = config(root);
+    let (routes, _) = crate::diag::update_routes(root);
+    crate::diag::fetch_manifest(root, &routes, &c.update_key).map(|(m, _, _)| (m, c)).map_err(|(e, _)| e)
 }
 
-/// What the server has that this copy hasn't: { launcher: {have, version, bytes, notes} | null, game: ... | null }
+/// What the server has that this copy hasn't: { launcher: {have, version, bytes, notes} | null, game: ... | null,
+/// route, routes: [each try], vanished: "RF-404|..." when the game's program is gone after a good install }
 #[tauri::command]
 pub async fn update_check(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok((|| {
-        let c = config(&root);
-        if c.server.is_empty() {
-            return Ok(json!({ "configured": false }));
+    let c = config(&root);
+    if c.server.is_empty() {
+        return Ok(json!({ "ok": true, "configured": false }));
+    }
+    // (0.16.1) a game build without its exe (taken by an antivirus, or unpacked part way) isn't installed: offered
+    // again, or the dock said "Game not installed" with nothing to press
+    // (0.18.3, game ui-56) nor one that brings its own shader compiler and has lost it (an antivirus): offered again
+    let exe = crate::diag::game_exe(&root);
+    let game_have = if exe.is_file() && !compiler_lost(&root) { game_version(&root) } else { String::new() };
+    // (a copy installed before 0.18.3 gets its install marker now, while its program is there)
+    if !game_have.is_empty() && crate::diag::marker(&root).is_none() && !dev_checkout(&root) {
+        crate::diag::write_marker(&root, &game_have, "found");
+    }
+    let vanished = crate::diag::game_vanished(&root);
+    let (routes, _) = crate::diag::update_routes(&root);
+    let (m, i, tries) = match crate::diag::fetch_manifest(&root, &routes, &c.update_key) {
+        Ok(x) => x,
+        Err((e, tries)) => return Ok(json!({ "ok": false, "error": e, "routes": tries, "vanished": vanished })),
+    };
+    let mut out = json!({ "ok": true, "configured": true, "dev": dev_checkout(&root), "launcher": null, "game": null,
+                          "route": routes[i].name, "routes": tries, "vanished": vanished });
+    for (kind, have) in [("launcher", env!("CARGO_PKG_VERSION").to_string()), ("game", game_have)] {
+        match update::entry(&m, kind, &c.update_key) {
+            Ok(Some(e)) if e.version != have => out[kind] = json!({ "have": have, "version": e.version, "bytes": e.bytes, "notes": e.notes }),
+            Ok(_) => {}
+            Err(why) => out[format!("{}_error", kind)] = json!(format!("RF-206|{}", why)),
         }
-        let (m, c) = manifest(&root)?;
-        let mut out = json!({ "configured": true, "dev": dev_checkout(&root), "launcher": null, "game": null });
-        // (0.16.1) a game build without its exe (taken by an antivirus, or unpacked part way) isn't installed: offered
-        // again, or the dock said "Game not installed" with nothing to press
-        let exe = root.join("releases").join("play").join("build-ui").join("moho64ui.exe");
-        let game_have = if exe.is_file() { game_version(&root) } else { String::new() };
-        for (kind, have) in [("launcher", env!("CARGO_PKG_VERSION").to_string()), ("game", game_have)] {
-            match update::entry(&m, kind, &c.update_key) {
-                Ok(Some(e)) if e.version != have => out[kind] = json!({ "have": have, "version": e.version, "bytes": e.bytes, "notes": e.notes }),
-                Ok(_) => {}
-                Err(why) => out[format!("{}_error", kind)] = json!(why),
-            }
-        }
-        Ok(out)
-    })()))
+    }
+    Ok(out)
 }
 
-fn download_checked(root: &Path, online: &Online, e: &update::Entry) -> Result<PathBuf, String> {
+fn download_checked(root: &Path, online: &Online, routes: &[crate::diag::Route], first: usize, e: &update::Entry) -> Result<PathBuf, String> {
     let to = root.join("launcher").join("downloads").join(&e.file);
-    if sha256_hex(&to).as_deref() != Some(e.sha256.as_str()) {
-        let inner = online.inner.clone();
-        let total = e.bytes;
-        api(root)?.download(&format!("/files/{}", e.file), None, &to, &mut |done, _| {
-            inner.lock().unwrap().progress = format!("{:.0} of {:.0} MB", done as f64 / 1048576.0, total as f64 / 1048576.0);
-        })?;
-    }
+    let have = fs::metadata(to.with_extension("part")).map(|m| m.len()).unwrap_or(0);
+    crate::diag::check_space(&to, crate::diag::space_needed(&e.kind, e.bytes, have))?;
+    let inner = online.inner.clone();
+    let total = e.bytes;
+    crate::diag::download_entry(root, routes, first, e, &to, &mut |done, _| {
+        inner.lock().unwrap().progress = format!("{:.0} of {:.0} MB", done as f64 / 1048576.0, total as f64 / 1048576.0);
+    })?;
     online.inner.lock().unwrap().progress.clear();
     let got = fs::metadata(&to).map(|m| m.len()).unwrap_or(0);
     if sha256_hex(&to).as_deref() != Some(e.sha256.as_str()) || got != e.bytes {
         let _ = fs::remove_file(&to);
-        return Err("The download doesn't match what was published: it was deleted, and nothing was installed.".into());
+        return Err("RF-302|The download doesn't match what was published: it was deleted, and nothing was installed.".into());
     }
     Ok(to)
 }
 
 // The game build put in place of releases/play (the one before kept in releases/play-previous): unpacked beside it
-// first, checked, then swapped. Microsoft's shader compiler, fetched on this PC and not part of our package, is
-// carried over from the build before.
+// first, checked, then swapped. (launcher 0.18.3, game ui-56) A game build brings its own shader compiler,
+// build-ui/dxcompiler.dll, our build of Microsoft's open-source DirectX Shader Compiler: it is kept. Only a build
+// without one (ui-55 and older, whose compiler each PC fetched from Microsoft's GitHub) gets the one of the build before.
+// (0.18.3: each failure coded; after a good install, the install marker.)
 fn install_game(root: &Path, zip: &Path, e: &update::Entry) -> Result<String, String> {
+    use sc64_online::api::write_code;
     let releases = root.join("releases");
     let (play, new, previous) = (releases.join("play"), releases.join("play.new"), releases.join("play-previous"));
     let _ = fs::remove_dir_all(&new);
-    fs::create_dir_all(&new).map_err(|e| format!("Could not make {}: {}", new.display(), e))?;
-    let mut c = Command::new("tar.exe");
-    c.arg("-xf").arg(zip).arg("-C").arg(&new);
-    let out = hidden(&mut c).output().map_err(|e| format!("Windows' tar.exe could not be run: {}", e))?;
-    if !out.status.success() {
+    fs::create_dir_all(&new).map_err(|e| format!("{}|Could not make {}: {}", write_code(&e), new.display(), e))?;
+    if let Err(err) = crate::diag::untar(zip, &new) {
         let _ = fs::remove_dir_all(&new);
-        return Err(format!("The update could not be unpacked: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(err.replacen('|', "|The update could not be unpacked: ", 1));
     }
     let exe = new.join("build-ui").join("moho64ui.exe");
     let version: Value = fs::read_to_string(new.join("VERSION.json")).ok().and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or(Value::Null);
     if !exe.is_file() || !new.join("init_play.lua").is_file() || version["build"].as_str() != Some(e.version.as_str()) {
+        let what = if !exe.is_file() { "it has no build-ui\\moho64ui.exe (an antivirus may have taken it as it was unpacked)" } else if !new.join("init_play.lua").is_file() { "it has no init_play.lua" } else { "its VERSION.json names another build" };
         let _ = fs::remove_dir_all(&new);
-        return Err("The update isn't a whole game build: nothing was changed.".into());
+        return Err(format!("RF-402|The update isn't a whole game build: {}. Nothing was changed.", what));
     }
     let dxc = play.join("build-ui").join("dxcompiler.dll");
-    if dxc.is_file() {
-        let _ = fs::copy(&dxc, new.join("build-ui").join("dxcompiler.dll"));
+    let own = new.join("build-ui").join("dxcompiler.dll");
+    if dxc.is_file() && !own.is_file() {
+        let _ = fs::copy(&dxc, &own);
     }
     if play.exists() {
         let _ = fs::remove_dir_all(&previous);
-        fs::rename(&play, &previous).map_err(|e| format!("The game build in use could not be moved aside (is the game running?): {}", e))?;
+        fs::rename(&play, &previous).map_err(|e| format!("RF-403|The game build in use could not be moved aside (is the game running?): {}", e))?;
     }
     if let Err(e) = fs::rename(&new, &play) {
         let _ = fs::rename(&previous, &play); // (back as it was)
-        return Err(format!("The new game build could not be put in place: {}", e));
+        return Err(format!("RF-403|The new game build could not be put in place: {}", e));
     }
+    crate::diag::write_marker(root, &e.version, "installed");
+    crate::diag::log(root, &format!("game build {} installed", e.version));
     Ok(format!("The game is now {}.", e.version))
 }
 
@@ -1068,30 +1110,60 @@ fn install_game(root: &Path, zip: &Path, e: &update::Entry) -> Result<String, St
 pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_, Online>, handle: tauri::AppHandle, kind: String) -> Result<Value, String> {
     let root = root_of(&app)?;
     let online = online.inner().clone();
-    Ok(ok((|| {
+    let r = (|| -> Result<Value, String> {
         if dev_checkout(&root) {
-            return Err("This is the development copy: its builds change with tools/release.ps1, not from the server.".into());
+            return Err("RF-900|This is the development copy: its builds change with tools/release.ps1, not from the server.".into());
         }
         if kind != "game" && kind != "launcher" {
-            return Err("No such update.".into());
+            return Err("RF-900|No such update.".into());
         }
-        free_for_a_game(&root, &online)?;
-        let (m, c) = manifest(&root)?;
-        let e = update::entry(&m, &kind, &c.update_key)?.ok_or("The server has no update of that kind now.")?;
-        let file = download_checked(&root, &online, &e)?;
+        free_for_a_game(&root, &online).map_err(|e| format!("RF-403|{}", e))?;
+        let c = config(&root);
+        let (routes, _) = crate::diag::update_routes(&root);
+        let (m, first, _) = crate::diag::fetch_manifest(&root, &routes, &c.update_key).map_err(|(e, _)| e)?;
+        let e = update::entry(&m, &kind, &c.update_key).map_err(|e| format!("RF-206|{}", e))?.ok_or("RF-900|The server has no update of that kind now.")?;
+        let file = download_checked(&root, &online, &routes, first, &e)?;
         if !inside(&root, &file) {
-            return Err("The download landed outside this copy's folder.".into());
+            return Err("RF-900|The download landed outside this copy's folder.".into());
         }
         if kind == "game" {
             return Ok(json!({ "said": install_game(&root, &file, &e)?, "version": e.version }));
         }
         // the launcher: its own installer, passive (a progress bar, no questions), and it opens the new launcher
-        Command::new(&file).args(["/P", "/R"]).spawn().map_err(|e| format!("The installer could not be started: {}", e))?;
+        Command::new(&file).args(["/P", "/R"]).spawn().map_err(|e| format!("{}|The installer could not be started: {}", if e.raw_os_error() == Some(225) || e.raw_os_error() == Some(5) { "RF-304" } else { "RF-900" }, e))?;
+        crate::diag::log(&root, &format!("launcher {} installer started", e.version));
         let h = handle.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(1500));
             h.exit(0);
         });
         Ok(json!({ "said": format!("Installing launcher {}: this window closes and the new one opens.", e.version), "version": e.version }))
-    })()))
+    })();
+    if let Err(e) = &r {
+        online.inner.lock().unwrap().progress.clear();
+        crate::diag::log(&root, &format!("{} update failed: {}", kind, crate::diag::mask(e)));
+    }
+    Ok(ok(r))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // (0.18.3, game ui-56) a build that brings its own shader compiler and has lost it is offered again; one from
+    // before (no dxcompiler_sha256 in its VERSION.json) is not, as the same build again would not bring one
+    #[test]
+    fn compiler_lost_only_for_builds_that_bring_one() {
+        let root = std::env::temp_dir().join(format!("sc64-compiler-lost-{}", std::process::id()));
+        let play = root.join("releases").join("play");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(play.join("build-ui")).unwrap();
+        fs::write(play.join("VERSION.json"), r#"{ "build": "ui-55", "exe_sha256": "ab" }"#).unwrap();
+        assert!(!compiler_lost(&root), "ui-55 and older: their compiler came apart");
+        fs::write(play.join("VERSION.json"), "\u{feff}{ \"build\": \"ui-56\", \"exe_sha256\": \"ab\", \"dxcompiler_sha256\": \"cd\" }").unwrap();
+        assert!(compiler_lost(&root), "ui-56 brings build-ui/dxcompiler.dll: without it the build isn't whole");
+        fs::write(play.join("build-ui").join("dxcompiler.dll"), b"x").unwrap();
+        assert!(!compiler_lost(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
 }

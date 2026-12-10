@@ -17,10 +17,12 @@ In this install
   AMD FidelityFX Super Resolution 1 and 3 (AMD; MIT), the Vulkan headers (Khronos Group; Apache 2.0 or MIT),
   pl_mpeg (Dominic Szablewski; MIT) and stb_image and stb_truetype (Sean Barrett; MIT or public domain). The game
   build carries every one of those notices in its own licenses folder (releases/play/licenses, README.txt first).
-- The shader compiler (releases/play/build-ui/dxcompiler.dll): Microsoft's DirectX Shader Compiler 1.9.2609, the
-  official release, which the launcher fetches from github.com/microsoft/DirectXShaderCompiler, checks by its SHA-256
-  and puts beside the game. Under its own terms (the University of Illinois/NCSA Open Source Licence and Microsoft's):
-  their texts are in the game build's licenses folder (DirectXShaderCompiler-LICENSE-*.txt).
+- The shader compiler (releases/play/build-ui/dxcompiler.dll), part of the game build: the DirectX Shader Compiler
+  1.9.2609, built by the Reforged project from Microsoft's open-source code (github.com/microsoft/DirectXShaderCompiler,
+  tag v1.9.2609, unmodified). Microsoft Corporation and the LLVM project, University of Illinois/NCSA Open Source
+  Licence; it compiles in SPIRV-Tools (Apache 2.0), SPIRV-Headers (MIT-style) and DirectX-Headers (MIT), and carries
+  the HLSL standard headers (the LLVM Project; Apache 2.0 with LLVM Exceptions). Their texts are in the game build's
+  licenses folder (DirectXShaderCompiler-*.txt, SPIRV-*-LICENSE.txt, DirectX-Headers-LICENSE.txt).
 - The engine and content manifests (launcher/engines, launcher/content) and play/init_play.lua: ours.
 
 Not in this install

@@ -16,6 +16,7 @@
 
 mod catalog;
 mod chat;
+mod diag;
 mod discord;
 mod extras;
 mod extras2;
@@ -77,12 +78,14 @@ fn local_app_data() -> String {
     std::env::var("LOCALAPPDATA").unwrap_or_default()
 }
 
-// --- programs run hidden (reg, tasklist) ---
+// --- programs run hidden (reg, tasklist, tar, curl, powershell) ---
 
+// (launcher 0.18.3: their error output is read now, not thrown away: a download or an unpacking that failed said
+// nothing after its colon. Every caller reads them with .output(), diag::run gives them as text.)
 fn hidden(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.stdin(Stdio::null()).stderr(Stdio::null())
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
 }
 
 fn reg_query(args: &[&str]) -> Option<String> {
@@ -578,7 +581,7 @@ fn fill(t: &str, v: &Vars) -> Result<String, String> {
         let j = after.find('}').ok_or_else(|| format!("an unclosed {{ in \"{}\"", t))?;
         let name = &after[..j];
         let val = v.s.get(name).ok_or_else(|| match name {
-            "game_dir" => "Forged Alliance was not found: set your own folder on the Settings page.".to_string(),
+            "game_dir" => "RF-101|Forged Alliance was not found: set your own folder on the Settings page.".to_string(),
             "steam_exe" | "steam_dir" => "Steam was not found on this PC.".to_string(),
             _ => format!("nothing for {{{}}} in \"{}\"", name, t),
         })?;
@@ -725,7 +728,7 @@ fn engine_vars(base: &Base, m: &Value) -> Result<Vars, String> {
             let mut missing: Vec<String> = list("files").into_iter().filter(|f| !file_there(Path::new(&dir), f)).collect();
             missing.extend(list("folders").into_iter().filter(|f| !Path::new(&dir).join(f).is_dir()).map(|f| f + "/"));
             if !missing.is_empty() {
-                return Err(format!("{} needs {}, and {} {} missing from {}: {}. {}", name, str_of(&content, "name"), missing.len(),
+                return Err(format!("RF-102|{} needs {}, and {} {} missing from {}: {}. {}", name, str_of(&content, "name"), missing.len(),
                                    if missing.len() == 1 { "is" } else { "are" }, dir, missing.join(", "), str_of(&content, "repair")).trim().to_string());
             }
             v.set(&format!("content:{}", c), dir);
@@ -1050,7 +1053,17 @@ fn install(app: tauri::State<'_, App>) -> Value {
     let found = find_game(root);
     let dir = found.as_ref().map(|(d, _)| d.clone());
     let set = root.map(read_settings).and_then(|s| s.get("gameDir").and_then(Value::as_str).map(str::to_string));
+    // (launcher 0.18.3) why it wasn't found: RF-103 a folder set in Settings that is there but can't be read, else RF-101
+    let code = match (&dir, set.as_deref().filter(|s| !s.is_empty())) {
+        (Some(_), _) => String::new(),
+        (None, Some(s)) if Path::new(s).exists() => match fs::read_dir(s) {
+            Err(e) => format!("RF-103|{}: {}", s, e),
+            Ok(_) => format!("RF-101|{} has no bin\\SupremeCommander.exe", s),
+        },
+        (None, _) => "RF-101|no setting, and no Steam or GOG install of Forged Alliance was found".to_string(),
+    };
     json!({
+        "error": code,
         "gameDir": dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
         "source": found.as_ref().map(|(_, s)| *s).unwrap_or("not found"),
         "gameVersion": dir.as_ref().and_then(|d| file_version(&d.join("bin").join("SupremeCommander.exe"))).unwrap_or_default(),
@@ -1381,10 +1394,10 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     };
     let exe = engine_vars(&base, &m).ok().and_then(|v| v.s.get("exe").cloned()).unwrap_or_default();
     if !Path::new(&exe).is_file() {
-        return fail(format!("{} is not installed: {}", name, exe));
+        return fail(format!("RF-501|{} is not installed: {}", name, exe));
     }
     if !p.program.is_file() {
-        return fail(format!("The program to start is not there: {}", p.program.display()));
+        return fail(format!("RF-501|The program to start is not there: {}", p.program.display()));
     }
     if p.session_file.is_some() && !session_ok(&session) {
         return fail("The session is not a plain game configuration.");
@@ -1414,11 +1427,17 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     #[cfg(windows)]
     cmd.creation_flags(DETACHED_PROCESS);
     match cmd.spawn() {
-        Ok(child) => json!({
-            "ok": true, "pid": child.id(), "engine": id, "notes": p.notes, "command": shown_command(&p),
-            "session": p.session_file.map(|s| s.display().to_string()), "log": p.log.map(|l| l.display().to_string()),
-        }),
-        Err(e) => fail(format!("{} did not start: {}", name, e)),
+        Ok(child) => {
+            // (launcher 0.18.3: watched for a few seconds, launch_watch: a game that ends at once says why)
+            let pid = child.id();
+            diag::log(&root, &format!("{} started ({}), pid {}", name, kind_of(&config), pid));
+            diag::keep_launch(child, p.log.clone());
+            json!({
+                "ok": true, "pid": pid, "engine": id, "notes": p.notes, "command": shown_command(&p),
+                "session": p.session_file.map(|s| s.display().to_string()), "log": p.log.map(|l| l.display().to_string()),
+            })
+        }
+        Err(e) => fail(format!("RF-502|{} did not start: {}", name, e)),
     }
 }
 
@@ -1530,7 +1549,7 @@ fn install_engine(base: &Base, m: &Value) -> Result<String, String> {
     if exe.as_ref().map(|e| e.is_file()).unwrap_or(false) {
         return Ok(format!("{} is installed already.", name));
     }
-    let downloaded = fetch_and_unpack(&name, &src)?;
+    let downloaded = fetch_and_unpack(&name, &src, "RF-900")?;
     match exe {
         Some(e) if e.is_file() => Ok(format!("{} installed{}.", name, if downloaded { "" } else { " from the archive kept from before" })),
         Some(e) => Err(format!("{} was unpacked, but its program isn't where its manifest says: {}", name, e.display())),
@@ -1538,9 +1557,9 @@ fn install_engine(base: &Base, m: &Value) -> Result<String, String> {
     }
 }
 
-// Content with a source (FAF's game code, Microsoft's shader compiler): installed when its `path` is there. Its
-// `place` steps copy a file of what was unpacked to where a program looks for it (the compiler beside our fork's exe),
-// inside the project folder only.
+// Content with a source (FAF's game code; until 0.18.3 also Microsoft's shader compiler, which game builds bring
+// themselves since ui-56): installed when its `path` is there. Its `place` steps copy a file of what was unpacked to
+// where a program looks for it, inside the project folder only.
 fn install_content(base: &Base, c: &Value) -> Result<String, String> {
     let name = str_of(c, "name").to_string();
     let src = source_of(base, c)?;
@@ -1548,7 +1567,7 @@ fn install_content(base: &Base, c: &Value) -> Result<String, String> {
     if target.exists() {
         return Ok(format!("{} is there already.", name));
     }
-    let downloaded = fetch_and_unpack(&name, &src)?;
+    let downloaded = fetch_and_unpack(&name, &src, "RF-405")?;
     for step in c.get("place").and_then(Value::as_array).cloned().unwrap_or_default() {
         let from = PathBuf::from(fill(str_of(&step, "from"), &base.vars())?);
         let to = PathBuf::from(fill(str_of(&step, "to"), &base.vars())?);
@@ -1558,39 +1577,54 @@ fn install_content(base: &Base, c: &Value) -> Result<String, String> {
         if let Some(dir) = to.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        fs::copy(&from, &to).map_err(|e| format!("Could not put {} in place: {}", to.display(), e))?;
+        fs::copy(&from, &to).map_err(|e| format!("{}|Could not put {} in place: {}", sc64_online::api::write_code(&e), to.display(), e))?;
     }
     if target.exists() {
         Ok(format!("{} installed{}.", name, if downloaded { "" } else { " from the archive kept from before" }))
     } else {
-        Err(format!("{} was unpacked, but isn't where its manifest says: {}", name, target.display()))
+        Err(format!("RF-405|{} was unpacked, but isn't where its manifest says: {}", name, target.display()))
     }
 }
 
 // The archive (the one kept from before when its SHA-256 is still the manifest's, else downloaded), unpacked into
-// its folder: true when it was downloaded
-fn fetch_and_unpack(name: &str, src: &Source) -> Result<bool, String> {
-    fs::create_dir_all(src.archive.parent().unwrap_or(&src.folder)).map_err(|e| format!("Could not make {}: {}", src.folder.display(), e))?;
+// its folder: true when it was downloaded.
+// (launcher 0.18.3) Errors are coded (`code` for a download that failed: RF-405 the shader compiler); curl.exe gets
+// Windows' revocation check made best-effort (a network that can't reach the certificate authority's servers failed
+// every download: the archive's SHA-256 is pinned anyway), retries and a connect timeout, and its own words and exit
+// code are kept; when it fails, the launcher's own HTTP client tries once more (public certificates, the system's
+// proxy). The archive can also be one the player downloaded themselves (diag::place_manual).
+fn fetch_and_unpack(name: &str, src: &Source, code: &str) -> Result<bool, String> {
+    use sc64_online::api::write_code;
+    let dir = src.archive.parent().unwrap_or(&src.folder).to_path_buf();
+    fs::create_dir_all(&dir).map_err(|e| format!("{}|Could not make {}: {}", write_code(&e), dir.display(), e))?;
     // the archive: the one kept from before when its SHA-256 is still the manifest's, else downloaded
     let mut downloaded = false;
     if sha256_hex(&src.archive).as_deref() != Some(src.sha256.as_str()) {
+        if let Some(b) = src.bytes {
+            diag::check_space(&dir, b * 3)?;
+        }
         let partial = src.archive.with_extension("partial");
         let _ = fs::remove_file(&partial);
-        let mut c = Command::new("curl.exe");
-        c.args(["-L", "--fail", "--silent", "--show-error", "--proto", "=https,file", "-o"]).arg(&partial).arg(&src.url);
-        let out = hidden(&mut c).output().map_err(|e| format!("Windows' curl.exe could not be run: {}", e))?;
-        if !out.status.success() {
+        if let Err(curl) = diag::curl_fetch(&src.url, &partial) {
             let _ = fs::remove_file(&partial);
-            return Err(format!("{} could not be downloaded: {}", name, String::from_utf8_lossy(&out.stderr).trim()));
+            // the second try, the launcher's own (https only: a file:/// address is the tests')
+            let own = if src.url.starts_with("https://") { diag::own_fetch(&src.url, &partial) } else { Err("not tried".into()) };
+            if let Err(own) = own {
+                let _ = fs::remove_file(&partial);
+                let own_code = sc64_online::api::code_of(&own).unwrap_or("");
+                let c = if own_code == "RF-303" || own_code == "RF-304" { own_code } else { code };
+                return Err(format!("{}|{} could not be downloaded from {}. {}. The launcher's own download: {}", c, name,
+                                   src.url.split('/').take(3).collect::<Vec<_>>().join("/"), curl, own.replace('|', " ")));
+            }
         }
         let got = fs::metadata(&partial).map(|x| x.len()).unwrap_or(0);
         let hash = sha256_hex(&partial).unwrap_or_default();
         if hash != src.sha256 || src.bytes.map(|b| b != got).unwrap_or(false) {
             let _ = fs::remove_file(&partial);
-            return Err(format!("{}'s download doesn't match its manifest (SHA-256 {}, {} bytes): it was deleted, nothing was unpacked.", name, hash, got));
+            return Err(format!("RF-302|{}'s download doesn't match its manifest (SHA-256 {}, {} bytes): it was deleted, nothing was unpacked.", name, hash, got));
         }
         let _ = fs::remove_file(&src.archive);
-        fs::rename(&partial, &src.archive).map_err(|e| format!("Could not keep the download: {}", e))?;
+        fs::rename(&partial, &src.archive).map_err(|e| format!("{}|Could not keep the download: {}", write_code(&e), e))?;
         // (the digest written beside it, as every download in engines/ has: SHA256.txt)
         let line = format!("{}  {}  (matched its manifest's SHA-256 when the launcher downloaded it, {})\n", src.sha256,
                            src.archive.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), stamp());
@@ -1602,18 +1636,15 @@ fn fetch_and_unpack(name: &str, src: &Source) -> Result<bool, String> {
     // unpacked into a folder of its own first, then put in place
     let partial = src.unpacked.with_extension("partial");
     let _ = fs::remove_dir_all(&partial);
-    fs::create_dir_all(&partial).map_err(|e| format!("Could not make {}: {}", partial.display(), e))?;
-    let mut c = Command::new("tar.exe");
-    c.arg("-xf").arg(&src.archive).arg("-C").arg(&partial);
-    let out = hidden(&mut c).output().map_err(|e| format!("Windows' tar.exe could not be run: {}", e))?;
-    if !out.status.success() {
+    fs::create_dir_all(&partial).map_err(|e| format!("{}|Could not make {}: {}", write_code(&e), partial.display(), e))?;
+    if let Err(e) = diag::untar(&src.archive, &partial) {
         let _ = fs::remove_dir_all(&partial);
-        return Err(format!("{}'s archive could not be unpacked: {}", name, String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(e.replacen('|', &format!("|{}'s archive could not be unpacked: ", name), 1));
     }
     if src.unpacked.exists() {
-        fs::remove_dir_all(&src.unpacked).map_err(|e| format!("Could not replace {}: {}", src.unpacked.display(), e))?;
+        fs::remove_dir_all(&src.unpacked).map_err(|e| format!("RF-403|Could not replace {}: {}", src.unpacked.display(), e))?;
     }
-    fs::rename(&partial, &src.unpacked).map_err(|e| format!("Could not put {} in place: {}", src.unpacked.display(), e))?;
+    fs::rename(&partial, &src.unpacked).map_err(|e| format!("RF-403|Could not put {} in place: {}", src.unpacked.display(), e))?;
     Ok(downloaded)
 }
 
@@ -1958,7 +1989,7 @@ fn player_mods(base: &Base) -> Vec<Value> {
                     continue;
                 }
                 let inside = str_of(&c, "inside").trim_matches('/').to_string();
-                let mut list = Command::new("tar.exe");
+                let mut list = Command::new(diag::tar_exe());
                 list.arg("-tf").arg(&archive);
                 let Ok(o) = hidden(&mut list).output() else { continue };
                 let mut entries: Vec<String> = String::from_utf8_lossy(&o.stdout)
@@ -1972,7 +2003,7 @@ fn player_mods(base: &Base) -> Vec<Value> {
                     .collect();
                 entries.sort();
                 for e in entries {
-                    let mut read = Command::new("tar.exe");
+                    let mut read = Command::new(diag::tar_exe());
                     read.arg("-xOf").arg(&archive).arg(&e);
                     if let Ok(r) = hidden(&mut read).output() {
                         let folder = e.split('/').nth(1).unwrap_or("").to_string();
@@ -2068,6 +2099,56 @@ fn set_mod(app: tauri::State<'_, App>, uid: String, on: bool) -> Value {
         list.push(uid);
     }
     s.insert("mods".into(), json!(list));
+    match fs::write(settings_file(root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default()) {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => fail(format!("Could not save the setting: {}", e)),
+    }
+}
+
+// (0.18.3) The launcher's language (Settings, Language: English or Russian; ui/i18n.js): launcher/settings.json "lang",
+// "en" or "ru", none until the player picks one; and Windows' own display language, which a launcher without a choice
+// follows (ru-* gives Russian). SC64_UI_LANG stands in for Windows' language in the app tests.
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetUserDefaultUILanguage() -> u16;
+    fn LCIDToLocaleName(lcid: u32, name: *mut u16, len: i32, flags: u32) -> i32;
+}
+
+fn windows_ui_language() -> String {
+    if let Some(v) = std::env::var_os("SC64_UI_LANG") {
+        return v.to_string_lossy().into_owned();
+    }
+    #[cfg(windows)]
+    unsafe {
+        let id = GetUserDefaultUILanguage();
+        let mut buf = [0u16; 85];
+        let n = LCIDToLocaleName(id as u32, buf.as_mut_ptr(), buf.len() as i32, 0);
+        if n > 1 {
+            return String::from_utf16_lossy(&buf[..(n - 1) as usize]);
+        }
+        // (no name for it: the primary language alone; Russian's is 0x19)
+        if id & 0x3ff == 0x19 {
+            return "ru".into();
+        }
+    }
+    String::new()
+}
+
+#[tauri::command]
+fn ui_lang(app: tauri::State<'_, App>) -> Value {
+    let saved = app.root.as_deref().map(read_settings).and_then(|s| s.get("lang").and_then(Value::as_str).map(str::to_string));
+    json!({ "lang": saved.unwrap_or_default(), "system": windows_ui_language() })
+}
+
+#[tauri::command]
+fn set_lang(app: tauri::State<'_, App>, lang: String) -> Value {
+    let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
+    if lang != "en" && lang != "ru" {
+        return fail("The launcher has no such language.");
+    }
+    let mut s = read_settings(root);
+    s.insert("lang".into(), json!(lang));
     match fs::write(settings_file(root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default()) {
         Ok(()) => json!({ "ok": true }),
         Err(e) => fail(format!("Could not save the setting: {}", e)),
@@ -2185,7 +2266,7 @@ fn main() {
         .manage(online::Online::default())
         .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
         .invoke_handler(tauri::generate_handler![install, set_game_dir, engines, maps, replays, launch, launch_preview, logs, read_log,
-                                                 mods, set_mod, set_muted, open_folder, open_link, refresh_maps, faction_logos, engine_install, engine_remove, content, content_install,
+                                                 mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, faction_logos, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
                                                  online::online_info, online::online_signup, online::online_signin, online::online_signout,
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
@@ -2203,7 +2284,9 @@ fn main() {
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
-                                                 vaultmods::vault_mod_remove])
+                                                 vaultmods::vault_mod_remove,
+                                                 diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,
+                                                 diag::report_save, diag::content_file, diag::content_file_path, diag::routes_info])
         .run(tauri::generate_context!())
         .expect("the launcher's window could not be opened");
 }
@@ -2363,8 +2446,8 @@ mod tests {
         c["path"] = json!(faf.display().to_string());
         fs::write(root.join("launcher/content/faf-3841.json"), c.to_string()).unwrap();
         fs::write(root.join("launcher").join("settings.json"), settings).unwrap();
-        // (the shader compiler our fork needs beside it: launcher/content/dxc.json's path; beside the playable build's
-        // program since step 6, as an installed copy has no fork/ folder)
+        // (the shader compiler our fork needs beside it, as a game build brings it since ui-56: beside the playable
+        // build's program)
         let build = root.join("releases").join("play").join("build-ui");
         fs::create_dir_all(&build).unwrap();
         fs::write(build.join("dxcompiler.dll"), b"").unwrap();

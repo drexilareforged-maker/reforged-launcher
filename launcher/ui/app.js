@@ -101,6 +101,8 @@
   // (a catalog's own path under launcher/cache; the desktop app gives a whole address, its sc64cache scheme)
   const preview = (m) => (m && m.preview ? (/^[a-z][a-z0-9+.-]*:/i.test(m.preview) ? m.preview : "../cache/" + m.preview) : "");
   const mapOf = (folder) => S.maps.find((m) => m.folder === folder);
+  // (launcher 0.18.3: words shown outside the page, in the launcher's language; i18n.js does the page itself)
+  const tr = (s, v) => (window.I18N ? window.I18N.t(s, v) : s);
   const toast = (msg, ms = 2600) => { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms); };
   // (2026-12-08: a button's work that fails says so. The Campaign buttons' launch threw in the page, unseen, and the
   // player saw nothing happen: an error the page does not catch is now a line on the screen, and in the console.)
@@ -153,13 +155,15 @@
   const ours = (list) => (list || []).filter((r) => !r.engine || r.engine === S.engine);  // (this engine's replays, saves, logs)
   const modsOn = () => S.mods.filter((m) => !m.builtin && m.enabled && !m.ui_only);  // (the player's sim mods turned on)
   const mb = (bytes) => (bytes ? `${Math.round(bytes / 1048576)} MB` : "a download");
+  const loc = () => (window.I18N && window.I18N.lang === "ru" ? "ru-RU" : []);  // (0.18.3: dates in the launcher's language)
+  window.addEventListener("sc64:lang", () => render());  // (0.18.3: the page drawn again in the new language, its dates too)
   const mbOf = (bytes) => (bytes >= 1048576 ? `${Math.round(bytes / 1048576)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
   const fileSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
   // A page's head (0.17.0-test.2: the Multiplayer page's on every page): its name, or its tabs, on the left, marked as
   // the Multiplayer page's tab is, a count or a mark beside it (`after`), its actions on the right, a line under it; one
   // short line under that only where the page needs one (`note`, HTML). The side bar and the title bar say where it is,
   // so there is no eyebrow over it.
-  const pageHead = (title, note = "", right = "", after = "") => `<div class="ph"><div class="ph-title"><h1>${esc(title)}</h1>${after}</div>${right ? `<div class="ph-right">${right}</div>` : ""}</div>${note ? `<p class="ph-note">${note}</p>` : ""}`;
+  const pageHead = (title, note = "", right = "", after = "", own = false) => `<div class="ph"><div class="ph-title"><h1${own ? " data-no-i18n" : ""}>${esc(title)}</h1>${after}</div>${right ? `<div class="ph-right">${right}</div>` : ""}</div>${note ? `<p class="ph-note">${note}</p>` : ""}`;
   const phCount = (n) => (n == null ? "" : `<span class="mp-count">${n}</span>`);
   const noMapHtml = () => listState("empty", "No map matches", "Try another name, or All.", `<button type="button" class="btn tiny" data-mapclear="1">Clear the search</button>`);
   // A list's state when it has nothing to show (0.17.0-test.2: every list): looking, nothing yet and what to do next, or
@@ -169,16 +173,26 @@
     : `<div class="list-state ${kind === "unreachable" ? "warn" : ""}" data-liststate="${kind}"${kind === "unreachable" ? ` role="alert"` : ""}><b>${esc(title)}</b>${text ? `<span>${text}</span>` : ""}${action}</div>`;
   const UNREACHABLE = "The game server can't be reached";
   // (an answer's error as a player reads it: a server out of reach said so, the server's own words kept, a program's not)
-  const isNetError = (why) => /can't be reached|cannot be reached|error sending request|connection refused|connection reset|timed out|timeout|dns|tcp connect|os error|failed to fetch|network|unreachable|no answer|could not connect/i.test(String(why || ""));
+  // (launcher 0.18.3: an error with a code (errors.js) is said as "RF-NNN · title. what to try", and its window opens the
+  // first time when it answers the player's own click; a server out of reach is RF-2xx or RF-601)
+  const coded = (why) => /^RF-\d{3}\|/.test(String(why || ""));
+  const isNetError = (why) => /^RF-(2\d\d|601)\|/.test(String(why || "")) || /can't be reached|cannot be reached|error sending request|connection refused|connection reset|timed out|timeout|dns|tcp connect|os error|failed to fetch|network|unreachable|no answer|could not connect/i.test(String(why || ""));
   const plainError = (why, fallback = "That didn't work.") => {
     const s = String(why || "");
     if (!s) return fallback;
+    if (coded(s)) {
+      const p = RF.parse(s);
+      if (window.Problems) Problems.raise(s, S.view, { auto: true });
+      return `${p.code} · ${RF.title(p.code)}. ${RF.tryit(p.code, RF.facts(p.code, p.detail, window.Problems && Problems.factsNow()))}`;
+    }
     if (isNetError(s)) return UNREACHABLE + ". Try again in a moment.";
     if (/^[\w:]+Error\b|panicked|invalid type|expected .* at line|\bat line \d+ column\b|unknown variant|missing field|\bHTTP\b|status code|answered \d{3}|^\d{3}\b|[{}[\]]/i.test(s)) return fallback;
     return s;
   };
   // (a list that could not be had: the server out of reach, or its own words; Try again calls for it once more)
-  const failState = (why, what, retry) => listState("unreachable", isNetError(why) || !why ? UNREACHABLE : "That list could not be loaded",
+  const failState = (why, what, retry) => coded(why) ? listState("unreachable", Problems.errLine(why), esc(RF.tryit(RF.parse(why).code)),
+    (retry ? `<button type="button" class="btn tiny" data-retry="${retry}">${esc(RF.w("tryAgain"))}</button>` : "") + `<button type="button" class="btn tiny ghost" data-dockact="help" data-code="${RF.parse(why).code}">${esc(RF.w("help"))}</button>`)
+    : listState("unreachable", isNetError(why) || !why ? UNREACHABLE : "That list could not be loaded",
     isNetError(why) || !why ? `${what} show here once it answers.` : esc(plainError(why, "Try again in a moment.")),
     retry ? `<button type="button" class="btn tiny" data-retry="${retry}">Try again</button>` : "");
 
@@ -344,8 +358,8 @@
               <div class="spot-hint">Numbers are teams. Pick a player, then click a start to move them.</div></div>` : `<div></div>`}
             <div>
               <div class="panel-title">Selected map</div>
-              <h2>${esc(m ? m.name : S.map)}</h2>
-              <div class="desc">${esc(m ? m.description : "")}</div>
+              <h2 data-no-i18n>${esc(m ? m.name : S.map)}</h2>
+              <div class="desc" data-no-i18n>${esc(m ? m.description : "")}</div>
               <div class="facts">${m ? `<span class="tag accent">${m.km} km</span><span class="tag">${m.players} start spots</span>${m.source === "yours" ? `<span class="tag mag">Your map</span>` : ""}` : ""}</div>
             </div></div></div>
           <div class="panel"><div class="panel-head"><span class="panel-title">Armies</span>
@@ -418,16 +432,16 @@
         : can("continue") ? `<button class="btn primary" data-continue="${esc(r.file)}">Continue</button>` : "";
       const savesHtml = saves.length ? `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Saved games</span><span class="tag">${saves.length}</span></div>
           <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th>Profile</th><th>Saved</th><th>Size</th><th></th></tr></thead><tbody>
-          ${saves.map((r) => `<tr title="${esc(r.file || "")}"><td><b>${esc(r.name)}</b>${r.online ? `<br><span class="faint" style="font-size:12px">Online · ${esc(seatNames(r.online))}</span>` : ""}</td><td class="muted">${esc(r.profile || "")}</td>
+          ${saves.map((r) => `<tr title="${esc(r.file || "")}"><td><b data-no-i18n>${esc(r.name)}</b>${r.online ? `<br><span class="faint" style="font-size:12px">Online · ${esc(seatNames(r.online))}</span>` : ""}</td><td class="muted" data-no-i18n>${esc(r.profile || "")}</td>
             <td>${esc(r.date || "")}</td><td class="muted">${esc(fileSize(r.bytes || 0))}</td>
             <td style="text-align:right">${saveAction(r)}</td></tr>`).join("")}
           </tbody></table>
           <p class="faint" style="font-size:12.5px; margin-top:12px">Save a game from its menu (Save Game). Continue plays it back to where you saved, as fast as it goes, then it's yours again. An online game's save resumes online: its players take their seats back, and an AI plays any seat nobody takes.</p></div></div>` : "";
-      const head = pageHead("Replays", "Every game is recorded. Online games also go to the vault, for everyone who played.", "", phCount(replays.length));
+      const head = pageHead("Replays", "Every game is recorded. Your online games are also kept on the server, for the players who were in them.", "", phCount(replays.length));
       if (replays.length) {
         return head + vaultHtml() + savesHtml + `<div class="panel"><div class="panel-head"><span class="panel-title">Your replays</span><span class="tag">${replays.length}</span></div>
           <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th>Profile</th><th>Recorded</th><th>Size</th><th></th></tr></thead><tbody>
-          ${replays.map((r) => `<tr title="${esc(r.file || "")}"><td><b>${esc(r.name)}</b></td><td class="muted">${esc(r.profile || "")}</td>
+          ${replays.map((r) => `<tr title="${esc(r.file || "")}"><td><b data-no-i18n>${esc(r.name)}</b></td><td class="muted" data-no-i18n>${esc(r.profile || "")}</td>
             <td>${esc(r.date || "")}</td><td class="muted">${esc(fileSize(r.bytes || 0))}</td>
             <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-rehost="${esc(r.file)}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}${can("replay") ? `<button class="btn ghost" data-watch="${esc(r.file)}">Watch</button>` : ""}</td></tr>`).join("")}
           </tbody></table>
@@ -494,10 +508,13 @@
       const e = engineOf();
       const o = S.online || {};
       return `${pageHead("Settings")}<div class="settings">
-        ${Api.onlinePassword && o.user ? `<div class="panel"><div class="panel-head"><span class="panel-title">Your account</span><span class="faint" style="font-size:12px">${esc(o.user)}</span></div><div class="panel-body">
+        ${Api.onlinePassword && o.user ? `<div class="panel"><div class="panel-head"><span class="panel-title">Your account</span><span class="faint" style="font-size:12px" data-no-i18n>${esc(o.user)}</span></div><div class="panel-body">
           <label class="lbl">Change your password</label><div class="fields" style="display:grid; gap:8px; max-width:320px"><input type="password" id="pwOld" placeholder="Your password now" autocomplete="current-password">
           <input type="password" id="pwNew" placeholder="A new one (8 or more)" autocomplete="new-password"><input type="password" id="pwNew2" placeholder="The new one again" autocomplete="new-password"></div>
           <div style="margin-top:10px"><button class="btn" id="pwChange">Change it</button></div></div></div>` : ""}
+        <div class="panel"><div class="panel-head"><span class="panel-title">Language</span></div><div class="panel-body">
+          <div class="seg" id="langSeg" data-no-i18n>${[["en", "English"], ["ru", "Русский"]].map(([k, n]) => `<button type="button" data-setlang="${k}" lang="${k}" class="${(window.I18N ? window.I18N.lang : "en") === k ? "on" : ""}">${n}</button>`).join("")}</div>
+          <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p></div></div>
         <div class="panel"><div class="panel-head"><span class="panel-title">You</span></div><div class="panel-body">
           <label class="lbl" for="playerName">Name in skirmish and LAN games</label><input type="text" id="playerName" value="${esc(S.playerName)}" maxlength="24" style="width:260px">
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">Online, you play under your account's name.</p></div></div>
@@ -513,16 +530,21 @@
           <p class="faint" style="font-size:12.5px; margin-top:12px">You need your own copy of Supreme Commander: Forged Alliance. The launcher only reads its folder: it never changes or copies the game's files.</p></div></div>
         ${S.content.length ? `<div class="panel"><div class="panel-head"><span class="panel-title">Downloads</span></div><div class="panel-body">
           ${S.content.map((c) => `<div class="dl-item"><span><b>${esc(c.name)}</b><br><span class="faint" style="font-size:12.5px">${c.downloadBytes ? esc(mb(c.downloadBytes)) + ", once" : ""}</span></span>
-            <span>${c.installed ? `<span class="tag accent">Ready</span>` : c.installable ? `<button type="button" class="btn" data-content="${esc(c.id)}" ${S.contentBusy ? "disabled" : ""}>Get it</button>` : `<span class="tag soon">Missing</span>`}</span></div>`).join("")}
+            <span>${c.installed ? `<span class="tag accent">Ready</span>` : c.installable ? `<button type="button" class="btn" data-content="${esc(c.id)}" ${S.contentBusy ? "disabled" : ""}>Get it</button>` : `<span class="tag soon">Missing</span>`}</span></div>
+            ${!c.installed && c.installable && Api.contentFile ? Problems.fileButton(c.id) : ""}`).join("")}
           <p class="faint" style="font-size:12.5px; margin-top:10px">Each player's launcher downloads these itself, from their makers, and checks each one before it's used.</p></div></div>` : ""}
         ${Api.discordState ? `<div class="panel"><div class="panel-head"><span class="panel-title">Discord</span></div><div class="panel-body">
           ${S.discord && S.discord.configured ? `<button class="btn ${S.discord.on ? "primary" : ""}" id="discordToggle">${S.discord.on ? "Showing your game on Discord: on" : "Show your game on Discord: off"}</button>
             <p class="faint" style="font-size:12.5px; margin:10px 0 0">Your Discord profile shows what you're doing here: in a lobby, in a battle, on which map. Only while Discord's own app runs on this PC.${S.discord.on && S.discord.error ? " Now: " + esc(plainError(S.discord.error, "Discord's app isn't running.")) : ""}</p>`
           : `<p class="faint" style="font-size:12.5px; margin:0">Showing your game on Discord isn't available in this version yet.</p>`}</div></div>` : ""}
         ${S.online && S.online.configured ? `<div class="panel"><div class="panel-head"><span class="panel-title">Muted players</span></div><div class="panel-body">
-          ${S.mutedNames.length ? S.mutedNames.map((n) => `<div class="mod-row"><b>${esc(n)}</b><button class="btn ghost tiny" data-mutename="${esc(n)}">Show their chat</button></div>`).join("")
+          ${S.mutedNames.length ? S.mutedNames.map((n) => `<div class="mod-row"><b data-no-i18n>${esc(n)}</b><button class="btn ghost tiny" data-mutename="${esc(n)}">Show their chat</button></div>`).join("")
             : `<p class="faint" style="font-size:12.5px; margin:0">Nobody. Mute a player from their page (Players) to hide their lines in your lobby chat, on this PC only.</p>`}</div></div>` : ""}
         ${Api.readLog ? logsPanel() : ""}
+        ${Api.reportCollect ? `<div class="panel" data-no-i18n><div class="panel-head"><span class="panel-title">${esc(RF.w("settingsReport"))}</span></div><div class="panel-body">
+          <p class="faint" style="font-size:12.5px; margin:0 0 10px">${esc(RF.w("settingsReportNote"))}</p>
+          <button type="button" class="btn" id="reportProblem">${esc(RF.w("settingsReport"))}</button>
+          <p class="faint" style="font-size:12px; margin:10px 0 0" id="routeLine">${esc(S.routes && S.routes.lastUsed ? RF.w("routeLast", { route: RF.w("route_" + S.routes.lastUsed) }) : RF.w("routeNone"))}</p></div></div>` : ""}
         <div class="panel"><div class="panel-head"><span class="panel-title">About</span></div><div class="panel-body">
           <dl class="kv"><dt>Launcher version</dt><dd>${esc(o.launcher || D.version.replace(/^Launcher /, ""))}</dd><dt>Game version</dt><dd>${esc(gameBuild() || "Not installed")}${testing() ? ` <span class="tag gold">Test build</span>` : ""}</dd></dl>
           <p class="faint" style="font-size:12.5px; margin-top:12px; line-height:1.5">An unofficial fan project, free, and not affiliated with or endorsed by the owners of Supreme Commander. Third-party credits and licences: <b>licenses\\NOTICE.txt</b> in the install folder.</p></div></div>
@@ -603,7 +625,7 @@
   function mapCard(m, picked = S.map, attr = "data-map") {
     return `<button class="map-card ${m.folder === picked ? "sel" : ""}" ${attr}="${esc(m.folder)}" title="${esc(m.name)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<div class="noimg"></div>`}
-      <div class="mc"><div class="mn">${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}</div></div></button>`;
+      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}</div></div></button>`;
   }
   // The start positions on the map preview (the map catalog's start markers, in the order the engine hands armies
   // to the players). Row i of the armies table is start position i + 1. A map's preview is square: a map that is not
@@ -781,6 +803,10 @@
       return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? (mapOf(st.map) ? "Missing a mod" : "Missing the map") : me.ready ? "You're ready" : "Not ready",
         sub: missing.length ? esc(missing.join(" ")) : me.ready ? `Waiting for the host to launch · ${sub}` : `Press Ready when you're set · ${sub}`, button };
     }
+    // (0.18.3: an install that failed says why, with Try again; a game program that was installed and is gone now is
+    // RF-404, with its download offered again)
+    if (S.installError && u && u[S.installError.kind]) return dockError(S.installError.error, { label: RF.w("tryAgain"), update: S.installError.kind });
+    if (S.gameVanished && S.engines.length && !installed(e)) return dockError(S.gameVanished, u && u.game ? { label: RF.w("downloadAgain"), update: "game" } : { label: RF.w("tryAgain"), dockact: "retry" }, "retry");
     if (u && (u.game || u.launcher)) {
       const kind = u.game ? "game" : "launcher";
       const x = u[kind];
@@ -790,37 +816,74 @@
         sub: `${what} · ${esc(mbOf(x.bytes))}${x.notes ? ` · ${esc(x.notes)}` : ""}${u.game && u.launcher ? " · then the launcher's own" : ""}`,
         button: { label: "Continue", update: kind } };
     }
+    // (0.18.3: no game build here, and its check running or failed: that first, as the shader compiler alone plays
+    // nothing; a coded game folder problem waits for Forged Alliance's own below)
+    const noBuild = S.engines.length && !installed(e) && !coded(e.error) ? noBuildState() : null;
+    if (noBuild) return noBuild;
     const missing = S.content.filter((c) => !c.installed && c.installable && (c.neededBy || []).length);
     if (missing.length) {
+      if (S.contentError) return dockError(S.contentError, { label: RF.w("tryAgain"), content: "all" });
       const bytes = missing.reduce((t, c) => t + (c.downloadBytes || 0), 0);
       return { led: "update", title: "One more download", sub: `${esc(missing.map((c) => c.name).join(" and "))} · ${esc(mb(bytes))}, once`, button: { label: "Continue", content: "all" } };
     }
-    if (S.install && !S.install.ok) return { led: "warn", title: "Game not found", sub: "Supreme Commander: Forged Alliance wasn't found on this PC. Set its folder in Settings.", button: { label: "Settings", go: "settings" } };
-    // (0.16.1) the reason when there is one (a file missing from the game's folder, say), not only "not installed"
-    if (S.engines.length && !installed(e)) return e.error
-      ? { led: "warn", title: "Can't start yet", sub: esc(plainError(e.error, "Something it needs is missing: see Settings.")), button: { label: "Settings", go: "settings" } }
-      : { led: "warn", title: "Game not installed", sub: "This copy has no game build yet.", button: { label: "Play", disabled: true } };
+    if (S.install && !S.install.ok) return dockError(S.install.error || "RF-101|Forged Alliance was not found on this PC.", { label: RF.w("settings"), go: "settings" }, "retry");
+    // (0.16.1) the reason when there is one (a file missing from the game's folder, say), not only "not installed";
+    // (0.18.3) and no game build here: the check running, or what stopped it, never a Play button with nothing to do
+    if (S.engines.length && !installed(e)) {
+      // (a coded one is the game's folder's: RF-101/102/103; another, as a content not fetched yet, waits on the build)
+      if (coded(e.error)) return dockError(e.error, { label: RF.w("settings"), go: "settings" }, "retry");
+      return noBuildState() || dockError("RF-900|" + RF.w("noBuild"), { label: RF.w("tryAgain"), dockact: "retry" });
+    }
     // (0.17.0-test.3: on the Multiplayer page, the server out of reach is the dock's line too: Host game waits for it)
     if (S.view === "multiplayer" && S.online && S.online.user && S.lobbiesError && S.mp.tab !== "lan") {
       return { led: "warn", title: "Server unreachable", sub: "Hosting and joining wait until the game server answers. Skirmish and LAN games still work.", button: { label: "Play", go: "play" } };
     }
+    const ready = readyState(e, armies, nAi);
+    // (0.18.3: a game that didn't start, or ended at once, says why until the next start; an update check that failed
+    // says so under Ready to play, as Skirmish still works)
+    if (S.launchError) return dockError(S.launchError, ready.button, "launch");
+    if (S.updateError) {
+      const p = RF.parse(S.updateError);
+      return Object.assign({}, ready, { led: "warn", err: p, retry: "retry",
+        sub: esc(RF.w("updatesFailed", { code: p.code, title: RF.title(p.code), tryit: RF.tryit(p.code, RF.facts(p.code, p.detail, Problems.factsNow())) })) });
+    }
+    return ready;
+  }
+  // The dock with no game build here: the check for it running, or what stopped it (null: neither)
+  function noBuildState() {
+    if (S.updateChecking || !S.updateDone) return { led: "busy", title: RF.w("checking"), sub: esc(RF.w("checkingSub")), bar: true, button: { label: RF.w("working"), disabled: true } };
+    if (S.installError) return dockError(S.installError.error, { label: RF.w("tryAgain"), dockact: "retry" });
+    if (S.updateError) return dockError(S.updateError, { label: RF.w("tryAgain"), dockact: "retry" });
+    return null;
+  }
+  // The dock's Ready state, by the page
+  function readyState(e, armies, nAi) {
     if (S.view === "play") {
       return { led: "ok", title: "Ready", sub: `${armies} armies · ${nAi} AI${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${skirmishOptions().CheatsEnabled === "true" ? " · cheats on" : ""}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
         button: { label: launchKind(e) === "menu" ? "Open" : "Launch", id: "launch", disabled: !launchKind(e) || (launchKind(e) === "skirmish" && armies < 2) } };
     }
     return { led: "ok", title: "Ready to play", sub: `${esc((mapOf(S.map) || {}).name || "")}${mapOf(S.map) ? " · " : ""}${S.fullscreen ? "Full screen" : "Window " + esc(S.size)}`, button: { label: "Play", go: "play" } };
   }
+  // An error in the dock: "RF-NNN · title", what to try, its big button, and beside it Try again (`retry`: what the
+  // small Try again runs, when the big button isn't Try again already), Report and Help
+  function dockError(err, button, retry = "") {
+    const p = RF.parse(err);
+    return { led: "warn", title: `${p.code} · ${RF.title(p.code)}`, sub: esc(RF.tryit(p.code, RF.facts(p.code, p.detail, Problems.factsNow()))), button, err: p, retry };
+  }
   function drawDock() {
     const d = dockState();
     const b = d.button;
+    S.dockErr = d.err ? Object.assign({ where: d.retry === "launch" ? "launch" : "dock" }, d.err) : null;
+    const acts = d.err ? `<div class="dock-acts">${d.retry && !(b.dockact || b.update || b.content) ? `<button type="button" class="btn tiny" data-dockact="${d.retry}">${esc(RF.w("tryAgain"))}</button>` : ""}<button type="button" class="btn tiny" data-dockact="report">${esc(RF.w("report"))}</button><button type="button" class="btn tiny ghost" data-dockact="help" data-code="${d.err.code}">${esc(RF.w("help"))}</button></div>` : "";
     const attrs = [b.id ? `id="${b.id}"` : "", b.update ? `data-update="${b.update}"` : "", b.content ? `data-content="${b.content}"` : "", b.go ? `data-go="${b.go}"` : "",
+      b.dockact ? `data-dockact="${b.dockact}"` : "",
       b.vault ? `data-vaultget="${esc(b.vault)}"` : "", b.disabled ? "disabled" : ""].join(" ");
     const tone = d.led === "update" ? "update" : "";
     const o = S.online || {};
     const e = engineOf();
     // (0.17: the build numbers are at the side bar's foot now, drawBuild)
     $("#dock").innerHTML = `<div class="dock-status ${d.banner ? "update-banner" : ""}"><i class="led ${d.led}"></i>
-        <div class="dock-text"><div class="dock-title">${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}</div></div>
+        <div class="dock-text"><div class="dock-title" ${d.err ? `data-code="${d.err.code}"` : ""}>${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}${acts}</div></div>
       <div class="dock-links">${(D.links || []).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
       ${testing() ? `<div class="dock-meta"><span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span></div>` : ""}
       <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}" ${attrs}>${esc(b.label)}</button></div>`;
@@ -886,7 +949,7 @@
     const o = S.online;
     let html, title;
     if (!o || !o.configured) {
-      html = `<span class="avatar off">${esc((S.playerName || "?").slice(0, 1).toUpperCase())}</span><span class="sb-user-text"><b>${esc(S.playerName)}</b><span class="sb-user-state">Offline only</span></span>`;
+      html = `<span class="avatar off">${esc((S.playerName || "?").slice(0, 1).toUpperCase())}</span><span class="sb-user-text"><b data-no-i18n>${esc(S.playerName)}</b><span class="sb-user-state">Offline only</span></span>`;
       title = "Your name in skirmish and LAN games (Settings)";
     } else if (!o.user) {
       html = `<span class="avatar off">?</span><span class="sb-user-text"><b>Sign in</b><span class="sb-user-state">${pdot(false)} Signed out</span></span>`;
@@ -894,7 +957,7 @@
     } else {
       const r = S.me && S.me.rated ? S.me.rating : null;
       const [up, state] = S.lobbiesError ? [false, "Server unreachable"] : inLobby() ? [true, o.running || (o.lobby && o.lobby.starting) ? "In a battle" : "In a lobby"] : [true, "Online"];
-      html = `<span class="avatar">${esc(o.user.slice(0, 1).toUpperCase())}</span><span class="sb-user-text"><b>${esc(o.user)}</b><span class="sb-user-state">${pdot(up)} ${esc(state)}<span class="sb-rating">${r != null ? `Rating ${r}` : S.me ? "Unrated" : ""}</span></span></span>`;
+      html = `<span class="avatar">${esc(o.user.slice(0, 1).toUpperCase())}</span><span class="sb-user-text"><b data-no-i18n>${esc(o.user)}</b><span class="sb-user-state">${pdot(up)} ${esc(state)}<span class="sb-rating">${r != null ? `Rating ${r}` : S.me ? "Unrated" : ""}</span></span></span>`;
       title = `${o.user}: ${r != null ? "rating " + r : "not rated yet"}, ${state.toLowerCase()}. Your page.`;
     }
     if (c._html !== html) { c.innerHTML = html; c._html = html; }
@@ -968,7 +1031,7 @@
     // (the field being typed in keeps its focus and cursor when the page is drawn again: searches draw as you type)
     const a = document.activeElement;
     const typing = a && a.id && view.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) ? [a.id, a.selectionStart, a.selectionEnd] : null;
-    view.innerHTML = (S.notice ? `<div class="notice-bar"><b>Server notice</b> ${esc(S.notice.line || S.notice.text || "")}</div>` : "") + views[S.view]();
+    view.innerHTML = (S.notice ? `<div class="notice-bar"><b>Server notice</b> <span data-no-i18n>${esc(S.notice.line || S.notice.text || "")}</span></div>` : "") + views[S.view]();
     const holoSlot = view.querySelector(".uh-slot");
     if (holoSlot) holoSlot.replaceWith(holoUnit());
     holoPlay();
@@ -1017,6 +1080,13 @@
       });
     }
     // (the replays and logs again when their pages open: a game played meanwhile has added to both)
+    if (view === "settings" && Api.routesInfo) {  // (0.18.3: the route updates came over last)
+      Api.routesInfo().then((r) => {
+        const changed = JSON.stringify(r) !== JSON.stringify(S.routes);
+        S.routes = r;
+        if (changed && S.view === view) render();
+      }).catch(() => {});
+    }
     if (["home", "replays", "settings", "multiplayer"].includes(view)) {
       Promise.all([Api.replays(), Api.logs ? Api.logs() : [], Api.saves ? Api.saves() : []]).then(([replays, logs, saves]) => {
         const changed = JSON.stringify([replays, logs, saves]) !== JSON.stringify([S.replays, S.logs, S.saves]);
@@ -1082,6 +1152,15 @@
     if (t.dataset.mapclear) { S.filter.q = ""; S.filter.players = 0; return render(); }
     if (t.id === "mpBrowse") { S.mpBrowse = true; render(); if (S.mpSel != null) loadMpView(S.mpSel); return refreshOnline(true); }  // (the picked game's details fresh at once)
     if (t.dataset.preset) { applyPreset(t.dataset.preset); if (t.dataset.go) return go(t.dataset.go); return render(); }
+    // (0.18.3: the dock's Try again, Report and Help; Settings' Report a problem)
+    if (t.dataset.dockact) {
+      const k = t.dataset.dockact;
+      if (k === "help") return Problems.help(t.dataset.code || (S.dockErr && S.dockErr.code));
+      if (k === "report") return Problems.report(S.dockErr ? Object.assign({}, Problems.item(S.dockErr.code) || {}, S.dockErr) : null);
+      if (k === "launch") { S.launchError = null; drawDock(); return S.lastLaunch ? S.lastLaunch() : null; }
+      return recheckAll();
+    }
+    if (t.id === "reportProblem") return Problems.report(Problems.pending() || { code: "RF-900", detail: "", where: "settings" });
     if (t.dataset.update) return installUpdate(t.dataset.update);
     if (t.dataset.content) { e.preventDefault(); return installContent(t.dataset.content); }
     if (t.dataset.go) return go(t.dataset.go);
@@ -1466,7 +1545,7 @@
     return `<table class="slots"><thead><tr><th>Game</th><th>Host</th><th>Map</th><th>Players</th><th>Address</th><th></th></tr></thead><tbody>
       ${list.map((g) => {
         const m = S.maps.find((x) => (x.folder || "").toLowerCase() === (g.map || "").toLowerCase());
-        return `<tr><td class="cut">${esc(g.name || "Unnamed game")}</td><td>${esc(g.host || "")}</td>
+        return `<tr><td class="cut"${g.name ? " data-no-i18n" : ""}>${esc(g.name || "Unnamed game")}</td><td data-no-i18n>${esc(g.host || "")}</td>
           <td>${m ? esc(m.name) : `${esc(g.map || "?")} <span class="tag soon">You don't have it</span>
             <button class="btn ghost" data-getmap="${esc(g.map || "")}" data-from="${esc(g.address)}" title="From the host's launcher, if it shares its maps">Get it</button>`}</td>
           <td>${g.players != null ? esc(String(g.players)) : ""}</td><td class="faint">${esc(g.address)}${g.thisPc || (S.lan && S.lan.address && g.address.startsWith(S.lan.address + ":")) ? " (this PC)" : ""}</td>
@@ -1500,7 +1579,7 @@
     const list = ours(S.saves).filter((r) => r.online).slice(0, 6);
     if (!list.length) return "";
     return `<div><div class="lbl">Resume a saved online game</div>
-      <table class="slots"><tbody>${list.map((r) => `<tr><td><b>${esc(r.name)}</b><br><span class="faint" style="font-size:12px">${esc(seatNames(r.online))} · on ${esc((mapOf(r.online.map) || {}).name || r.online.map || "")} · ${esc(r.date || "")}</span></td>
+      <table class="slots"><tbody>${list.map((r) => `<tr><td><b data-no-i18n>${esc(r.name)}</b><br><span class="faint" style="font-size:12px">${esc(seatNames(r.online))} · on ${esc((mapOf(r.online.map) || {}).name || r.online.map || "")} · ${esc(r.date || "")}</span></td>
         <td style="text-align:right"><button class="btn primary" data-resume="${esc(r.file)}">Resume online</button></td></tr>`).join("")}</tbody></table>
       <div class="faint" style="font-size:12.5px; margin-top:6px">Its players take their seats back in the lobby.</div></div>`;
   }
@@ -1576,16 +1655,16 @@
           ${watchers.length ? `<div class="lt-watch faint">Watching: <b>${watchers.map((u) => esc((lobbyMember(u) || {}).name || "?")).join(", ")}</b></div>` : ""}</div></section>`;
     // (the chat, with who is here: their ping and PC's speed, Host, Ready or not; the host's Remove)
     const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${nameLink(x.name)}</span>${x.rated ? `<span class="faint" title="Rating">${x.rating}</span>` : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away">Remove</button>` : ""}</div>`).join("");
-    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" ? `<div class="cl"><b>${esc(c.name)}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
+    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${esc(c.name)}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
     const chatPanel = `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
         <div class="panel-body"><div class="lobby-members">${members}</div>
           <div class="chat-log" id="chatLog" aria-live="polite">${chatLines}</div>
           <div class="row lobby-say"><input type="text" id="lchat" placeholder="Say something to the lobby" maxlength="300" value="${esc(S.chatDraft || "")}" aria-label="Chat to the lobby"><button class="btn" id="lchatSend">Send</button></div></div></section>`;
     // (the map with its starts: an open one taken with a click)
-    const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt="">${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span>${esc(m ? m.name : st.map)}</span></div>`}
-        <div class="pane-body"><h2 class="pane-title">${esc(m ? m.name : st.map)}</h2>
+    const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt="">${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
+        <div class="pane-body"><h2 class="pane-title" data-no-i18n>${esc(m ? m.name : st.map)}</h2>
           <div class="pane-sub">${m ? `${m.km} km · ${m.players} starts` : ""}</div>
-          ${m ? `<div class="lobby-desc">${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
+          ${m ? `<div class="lobby-desc" data-no-i18n>${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
           <div class="spot-hint">Numbers are teams. Click an open start to take it.</div></div></section>`;
     // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
     const optRows = groups.map((g) => {
@@ -1603,15 +1682,15 @@
     const rc = String(options.RestrictedCategories || "").split(",").filter(Boolean);
     const restrict = host && !starting ? restrictHtml(options.RestrictedCategories, true)
       : `<div class="opt-group">Unit restrictions</div><div class="lo-row ${rc.length ? "changed" : ""}"><span class="lo-v lo-wide">${rc.length ? esc(rc.map((k) => (D.restrictions.find(([x]) => x === k) || [k, k])[1]).join(", ")) : "None: every unit can be built"}</span></div>`;
-    const modList = (st.mods || []).map((x) => `<div class="pane-mod"><b>${esc(lobbyModName(x))}</b>${S.mods.some((y) => y.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("");
+    const modList = (st.mods || []).map((x) => `<div class="pane-mod"><b data-no-i18n>${esc(lobbyModName(x))}</b>${S.mods.some((y) => y.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("");
     const optsPanel = `<section class="panel lobby-opts" aria-label="Options and mods"><div class="panel-head"><span class="panel-title">Options</span><span class="faint" style="font-size:12px">${host && !starting ? "Yours to set, as the host" : "Set by the host"}</span></div>
         <div class="panel-body"><div class="lo-list">${optRows}</div>${restrict}
           <div class="opt-group">Mods</div>${modList || `<p class="faint pane-p">None: the game as it is.</p>`}</div></section>`;
-    const notes = `${resume ? `<div class="mp-banner"><b>Resuming a saved game: ${esc(resume.name || "")}</b><span>${resume.saved ? `Saved ${esc(new Date(resume.saved * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}` : ""}${resume.saved_by ? ` by ${esc(resume.saved_by)}` : ""}. Each player takes their seat back; anyone may take an empty one. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div>` : ""}
+    const notes = `${resume ? `<div class="mp-banner"><b>Resuming a saved game: <span data-no-i18n>${esc(resume.name || "")}</span></b><span>${resume.saved ? `Saved ${esc(new Date(resume.saved * 1000).toLocaleString(loc(), { dateStyle: "medium", timeStyle: "short" }))}` : ""}${resume.saved_by ? ` by ${esc(resume.saved_by)}` : ""}. Each player takes their seat back; anyone may take an empty one. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div>` : ""}
       ${o.notice ? `<div class="mp-banner warn" role="alert"><b>The last start was called off.</b><span>${esc(plainError(o.notice, "Try again."))}</span></div>` : ""}
       ${starting ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
         <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}`;
-    return `${pageHead(l.name || "Online game", note, right, marks)}${notes}${bar}${chooser}
+    return `${pageHead(l.name || "Online game", note, right, marks, !!l.name)}${notes}${bar}${chooser}
       <div class="lobby"><div class="lobby-main">${armiesPanel}${chatPanel}</div><div class="lobby-side">${mapPanel}${optsPanel}</div></div>`;
   }
   // A start's faction as a badge (its logo in the faction's colour), where it can't be changed
@@ -1742,7 +1821,8 @@
           <button class="btn mag" id="onSignup">Sign up</button></div>
         <div class="faint" style="font-size:12.5px; grid-column:1 / -1">Your password goes only to the game's server, which keeps a scrambled form of it.
           Privacy: the server keeps your account name, your games and their replays, your friends list, chat lines (the Reforged chat's newest 1,000; a private chat's for 90 days), reports, and the
-          internet address you connect from (to stop abuse). Nothing is sold or shared. Ask the server's admin to delete your account and its data.</div></div>`;
+          internet address you connect from (to stop abuse). Nothing is sold or shared. Ask the server's admin to delete your account and its data.
+          <p id="privacyReports" data-no-i18n style="margin:8px 0 0">${esc(RF.w("privacy"))}</p></div></div>`;
   }
   // A game of this copy's that runs outside a lobby page (its steps), as before 0.17
   function runningHtml() {
@@ -1750,7 +1830,7 @@
     const lines = (o.lines || []).slice(-8);
     const lm = mapByFolder(l.map);
     return `<div class="online-lobby">
-        <div><div class="lbl">${l.locked ? "Locked lobby" : "Open lobby"}</div><h3 style="margin:2px 0 6px; font-size:22px; text-transform:uppercase; letter-spacing:.06em">${esc(l.name || "Online game")}</h3>
+        <div><div class="lbl">${l.locked ? "Locked lobby" : "Open lobby"}</div><h3 style="margin:2px 0 6px; font-size:22px; text-transform:uppercase; letter-spacing:.06em"${l.name ? " data-no-i18n" : ""}>${esc(l.name || "Online game")}</h3>
           <div class="muted">${esc(lm ? lm.name : l.map || "")} · host ${esc(l.host || "")}</div>
           ${l.code ? `<div class="code-box" title="Friends join with this code">${esc(l.code)}</div>
             <div class="faint" style="font-size:12.5px">${l.locked ? "Only players with this code can join. Give it to your friends." : "Anyone signed in can join from the games list. The code works too."}</div>` : ""}
@@ -1828,7 +1908,7 @@
   function mpBannerHtml() {
     const o = S.online || {};
     const out = [];
-    if (inLobby() && S.mpBrowse) out.push(`<div class="mp-banner"><span>You're in the lobby <b>${esc(o.lobby.name || "")}</b>.</span><button type="button" class="btn primary tiny" id="mpBackLobby">Back to your lobby</button></div>`);
+    if (inLobby() && S.mpBrowse) out.push(`<div class="mp-banner"><span>You're in the lobby <b data-no-i18n>${esc(o.lobby.name || "")}</b>.</span><button type="button" class="btn primary tiny" id="mpBackLobby">Back to your lobby</button></div>`);
     if (o.user && S.lobbiesError && S.mp.tab !== "lan") out.push(`<div class="mp-banner warn" id="mpUnreachable" role="alert"><b>The game server can't be reached.</b><span>Skirmish and LAN games still work. Trying again every few seconds.</span></div>`);
     const e = onlineEngine();
     if (o.user && S.mp.tab !== "lan" && !ready(e)) out.push(`<div class="mp-banner"><span>${!e ? "This copy can't play online." : !installed(e) ? "The game isn't installed yet: press Continue below." : "One more download first: press Continue below."}</span></div>`);
@@ -1836,7 +1916,7 @@
     if (o.user && !inLobby() && (S.rejoinable || []).length) {
       out.push(`<div class="rejoin-card"><div class="lbl">Your battle is still going</div>${S.rejoinable.map((g) => {
         const gm = mapByFolder(g.map);
-        return `<div class="row" style="gap:12px; align-items:center"><span><b>${esc(g.name)}</b> on ${esc(gm ? gm.name : g.map)} · ${g.players} still in it</span>
+        return `<div class="row" style="gap:12px; align-items:center"><span><b data-no-i18n>${esc(g.name)}</b> on ${esc(gm ? gm.name : g.map)} · ${g.players} still in it</span>
           <button class="btn primary" data-rejoin="${g.id}" ${ready(e) ? "" : "disabled"} title="Your game catches up with the battle, then you play on">Rejoin</button></div>`; }).join("")}</div>`);
     }
     return out.join("");
@@ -1915,9 +1995,9 @@
     const age = g.in_game ? (g.playing_for != null ? `Battle ${clock(g.playing_for)}` : "Battle under way") : g.age != null ? `Open ${ago(g.age)}` : "";
     const pic = m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`;
     return `<button type="button" class="gcard ${sel ? "sel" : ""} ${g.in_game ? "playing" : ""}" role="option" aria-selected="${sel}" data-gcard="${g.id}" title="${esc(g.name)}">
-        <span class="gc-map">${pic}<span class="gc-mapname">${esc(m ? m.name : g.map)}</span></span>
-        <span class="gc-body"><span class="gc-title">${esc(g.name)}</span>
-          <span class="gc-host">${esc(g.host)}${g.host_rated ? ` <span class="faint" title="The host's rating">${g.host_rating}</span>` : ""}</span>
+        <span class="gc-map">${pic}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
+        <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span>
+          <span class="gc-host"><span data-no-i18n>${esc(g.host)}</span>${g.host_rated ? ` <span class="faint" title="The host's rating">${g.host_rating}</span>` : ""}</span>
           <span class="gc-tags">${gameTags(g)}</span>
           <span class="gc-foot"><span class="gc-dots" title="${esc(d.title)}">${d.html}<b>${d.text}</b></span>
             <span class="gc-rating" title="${g.rating != null ? (g.rated_players === 0 ? "None of its players is rated yet" : "The average rating of its players") : "The host's rating"}">${r == null ? "" : g.rating != null && g.rated_players === 0 ? "Unrated" : "Avg " + r}</span><span class="gc-age">${esc(age)}</span></span></span></button>`;
@@ -1988,7 +2068,7 @@
     const list = v && Array.isArray(v.mods) ? v.mods : null;
     if (!list) return g.mods ? `<div class="lbl pane-lbl">Mods</div><p class="faint pane-p">${g.mods} sim mod${g.mods === 1 ? "" : "s"} on.</p>` : "";
     if (!list.length) return "";
-    return `<div class="lbl pane-lbl">Mods</div>${list.map((x) => `<div class="pane-mod"><b>${esc(x.name || x.uid)}</b>${x.version != null ? ` <span class="faint">v${esc(x.version)}</span>` : ""}${S.mods.some((m) => m.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("")}`;
+    return `<div class="lbl pane-lbl">Mods</div>${list.map((x) => `<div class="pane-mod"><b data-no-i18n>${esc(x.name || x.uid)}</b>${x.version != null ? ` <span class="faint">v${esc(x.version)}</span>` : ""}${S.mods.some((m) => m.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("")}`;
   }
   function mpPaneHtml() {
     if (S.mpHost) return hostFormHtml();
@@ -2009,7 +2089,7 @@
         : `<span class="faint">${buildNo() < 35 && lv ? "Watching live needs a newer game build." : "It can be watched live a few minutes after its start (the Live tab)."}</span>`;
     } else act = `<button type="button" class="btn primary" data-joinlobby="${g.id}" ${j.ok ? "" : "disabled"} title="${esc(j.why || (j.watch ? "Every start is taken: you join to watch, and take a start if one opens" : "Join the lobby"))}">${j.watch ? "Join to watch" : "Join"}</button>${j.why ? `<span class="faint">${esc(j.why)}</span>` : ""}`;
     return `${paneMapHtml(g, v, m)}<div class="pane-body">
-        <h2 class="pane-title">${esc(g.name)}</h2>
+        <h2 class="pane-title" data-no-i18n>${esc(g.name)}</h2>
         <div class="pane-sub">Host ${nameLink(g.host)}${g.host_rated ? ` <span class="faint">${g.host_rating}</span>` : ""} · ${esc(m ? m.name : g.map)}${m ? ` · ${m.km} km · ${m.players} starts` : ""}</div>
         <div class="gc-tags">${gameTags(g)}</div>
         <div class="pane-facts"><span title="${esc(d.title)}"><b>${d.text}</b> ${seats(g) ? "armies" : "players"}</span>${r == null ? "" : g.rating != null && g.rated_players === 0 ? `<span>No player rated yet</span>` : `<span><b>${r}</b> ${g.rating != null ? "average rating" : "host's rating"}</span>`}<span>${esc(g.in_game ? (g.playing_for != null ? "Battle " + clock(g.playing_for) : "Battle under way") : g.age != null ? "Open " + ago(g.age) : "")}</span>${g.version ? `<span>Game ${esc(g.version)}</span>` : ""}</div>
@@ -2047,8 +2127,8 @@
     const canWatch = buildNo() >= 35;
     return `<p class="faint mp-note">Watched ${S.liveDelay ? Math.round(S.liveDelay / 60) + " minutes" : "a few minutes"} behind, so watching tells nobody what the other side is doing now.</p>
       <div class="mp-list grid">${l.map((g) => { const m = mapByFolder(g.map); return `<div class="gcard live">
-        <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname">${esc(m ? m.name : g.map)}</span></span>
-        <span class="gc-body"><span class="gc-title">${esc(g.name)}</span><span class="gc-host">${esc((g.players || []).join(", "))}</span>
+        <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
+        <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span><span class="gc-host" data-no-i18n>${esc((g.players || []).join(", "))}</span>
           <span class="gc-foot"><span class="gc-age">${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span>
           ${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary tiny" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint">Watchable in a few minutes</span>`}</span></span></div>`; }).join("")}</div>`;
   }
@@ -2091,7 +2171,7 @@
   }
   function drawWho() {
     const who = $("#onlineWho"), o = S.online || {};
-    if (who) who.innerHTML = o.user ? `Signed in as <b>${esc(o.user)}</b> · <a href="#" id="onSignout">Sign out</a>` : "";
+    if (who) who.innerHTML = o.user ? `Signed in as <b data-no-i18n>${esc(o.user)}</b> · <a href="#" id="onSignout">Sign out</a>` : "";
   }
   // (the page just drawn whole: each part's text noted, so the next drawOnline changes only what changed, and the lists
   // keep where they were scrolled to)
@@ -2212,8 +2292,8 @@
     if (chat.length > S.chatSeen && S.chatSeen > 0) {
       for (const c of chat.slice(S.chatSeen)) {
         if (c.kind === "chat" && o.user && c.name !== o.user && new RegExp("\\b" + o.user.replace(/[^A-Za-z0-9_-]/g, "") + "\\b", "i").test(c.text) && !S.mutedNames.includes(c.name)) notify("Reforged", `${c.name}: ${c.text}`);
-        else if (c.kind === "info" && /joined$/.test(c.text) && lobbyHost()) notify("Reforged", c.text + " your lobby");
-        else if (c.kind === "info" && /launched the game/.test(c.text)) notify("Reforged", "The game is starting");
+        else if (c.kind === "info" && /joined$/.test(c.text) && lobbyHost()) notify("Reforged", tr(c.text + " your lobby"));
+        else if (c.kind === "info" && /launched the game/.test(c.text)) notify("Reforged", tr("The game is starting"));
       }
     }
     S.chatSeen = chat.length;
@@ -2294,10 +2374,10 @@
     const f = S.vaultFilter;
     const searched = !!(f.q || f.player || f.map || +f.days || +f.min_minutes);
     const body = !list ? (S.vaultError ? failState(S.vaultError, "The online games' replays", "vault") : listState("loading", "Looking for replays…"))
-      : !list.length ? (searched ? listState("empty", "No replay matches", "Try fewer words, or Any time.") : listState("empty", "No online replays yet", "When an online game ends, its replay comes here for everyone who played."))
+      : !list.length ? (searched ? listState("empty", "No replay matches", "Try fewer words, or Any time.") : listState("empty", "No online replays yet", "Games you play online show up here."))
       : `<table class="slots"><thead><tr><th>Game</th><th>Map</th><th>Length</th><th>Played</th><th></th></tr></thead><tbody>
         ${list.map((r) => { const gm = S.maps.find((x) => (x.folder || "").toLowerCase() === (r.map || "").toLowerCase());
-          return `<tr><td><b>${esc(r.title || "Online game")}</b>${r.rated ? ` <span class="tag mag">Rated</span>` : ""}</td><td>${esc(gm ? gm.name : r.map)}</td><td>${r.minutes ? esc(r.minutes + " min") : ""}</td>
+          return `<tr><td><b${r.title ? " data-no-i18n" : ""}>${esc(r.title || "Online game")}</b>${r.rated ? ` <span class="tag mag">Rated</span>` : ""}</td><td>${esc(gm ? gm.name : r.map)}</td><td>${r.minutes ? esc(r.minutes + " min") : ""}</td>
           <td style="white-space:nowrap">${esc(when(r.created))}</td>
           <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-vaultrehost="${r.id}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}<button class="btn primary" data-vault="${r.id}">Watch</button> <button class="btn ghost tiny" data-copyreplay="${r.id}" title="Copy its number, to share">#${r.id}</button></td></tr>`; }).join("")}</tbody></table>`;
     const search = Api.onlineReplaySearch ? `<div class="filters vault-filters">
@@ -2308,7 +2388,7 @@
         <select id="vfMin">${[[0, "Any length"], [5, "5 minutes or more"], [15, "15 minutes or more"], [30, "30 minutes or more"]].map(([v, t]) => `<option value="${v}" ${+f.min_minutes === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <button class="btn" id="vfGo">Search</button></div>
         <div class="row" style="gap:8px; margin:-4px 0 12px"><input type="text" id="replayNo" placeholder="Replay number, as #123" style="width:200px"><button class="btn ghost" id="replayNoWatch">Watch</button><button class="btn ghost" id="replayNoRehost">Rehost</button></div>` : "";
-    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Replay vault</span><span class="faint" style="font-size:12px">${list && list.length ? `${list.length} online game${list.length === 1 ? "" : "s"}` : "Online games, kept on the server"}</span></div>
+    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Your online replays</span><span class="faint" style="font-size:12px">${list && list.length ? `${list.length} online game${list.length === 1 ? "" : "s"}` : "Your online games, kept on the server"}</span></div>
       <div class="panel-body">${search}${liveHtml()}${body}</div></div>`;
   }
   async function loadVault() {
@@ -2337,10 +2417,10 @@
   }
   // ---- launcher 0.12.0 (2026-12-01): players and ratings, the match history, live replays, Rehost, the map vault,
   // the connection test, reports and the admins' tools, Discord status, the notice before maintenance ----
-  const when = (t) => (t ? new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
+  const when = (t) => (t ? new Date(t * 1000).toLocaleString(loc(), { dateStyle: "medium", timeStyle: "short" }) : "");
   const resultTag = (r) => r === "victory" ? `<span class="tag accent">Won</span>` : r === "defeat" ? `<span class="tag soon">Lost</span>` : r === "draw" ? `<span class="tag">Draw</span>` : `<span class="faint">—</span>`;
   const isFriend = (name) => (S.friends || []).some((f) => f.name === name);
-  const nameLink = (name) => `<button type="button" class="link" data-profile="${esc(name)}">${esc(name)}</button>`;
+  const nameLink = (name) => `<button type="button" class="link" data-no-i18n data-profile="${esc(name)}">${esc(name)}</button>`;
   // A list of online games: when, where, who (the winners starred), how this player did, rated or not, its replay
   function gameRows(games, who) {
     return games.map((g) => {
@@ -2356,7 +2436,7 @@
   }
   function profileHtml() {
     const p = S.profileData;
-    if (!S.profile) return `<div class="panel"><div class="panel-body faint" style="padding-top:14px">Click a player's name for their page: their rating, their record and their last games.</div></div>`;
+    if (!S.profile) return `<div class="panel"><div class="panel-body faint" style="padding-top:14px">Click a player's name for their page: their rating, their record and the games you played together.</div></div>`;
     if (!p) return `<div class="panel"><div class="panel-body" style="padding-top:14px">${listState("loading", `Looking for ${S.profile}…`)}</div></div>`;
     if (p.error) return `<div class="panel"><div class="panel-body" style="padding-top:14px">${isNetError(p.error) ? listState("unreachable", UNREACHABLE, `${esc(S.profile)}'s page shows once it answers.`, `<button type="button" class="btn tiny" data-retry="profile">Try again</button>`) : listState("empty", plainError(p.error, "No player has that name."))}</div></div>`;
     const facs = D.factions.map((f) => ({ f, n: (p.factions || {})[f.id] || 0 })).filter((x) => x.n);
@@ -2365,7 +2445,7 @@
     const admin = S.me && S.me.admin && !p.you;
     const report = S.reportFor === p.name ? `<div class="row" style="gap:8px; margin-top:10px"><input type="text" id="reportText" placeholder="What happened (the lobby's last chat lines go with it)" maxlength="500" value="${esc(S.reportText || "")}" style="flex:1">
       <button type="button" class="btn mag" id="reportSend">Send the report</button><button type="button" class="btn ghost" id="reportCancel">Cancel</button></div>` : "";
-    return `<div class="panel"><div class="panel-head"><span class="panel-title">${esc(p.name)}${p.you ? " (you)" : ""}</span><span class="row" style="gap:6px">${p.online ? `<span class="tag accent">Online</span>` : ""}${p.in_lobby ? `<span class="tag">In a lobby</span>` : ""}${p.admin ? `<span class="tag gold">Admin</span>` : ""}${p.banned ? `<span class="tag warn">Banned</span>` : ""}${p.muted ? `<span class="tag soon">Muted</span>` : ""}</span></div>
+    return `<div class="panel"><div class="panel-head"><span class="panel-title"><span data-no-i18n>${esc(p.name)}</span>${p.you ? " (you)" : ""}</span><span class="row" style="gap:6px">${p.online ? `<span class="tag accent">Online</span>` : ""}${p.in_lobby ? `<span class="tag">In a lobby</span>` : ""}${p.admin ? `<span class="tag gold">Admin</span>` : ""}${p.banned ? `<span class="tag warn">Banned</span>` : ""}${p.muted ? `<span class="tag soon">Muted</span>` : ""}</span></div>
       <div class="panel-body">
         <div class="profile-top"><div class="big-rating">${p.rated ? p.rating : "—"}<span>${p.rated ? `rating · ${p.rated} rated game${p.rated === 1 ? "" : "s"}` : "not rated yet"}</span></div>
           <dl class="kv"><dt>Record</dt><dd>${p.wins} won · ${p.losses} lost${p.draws ? ` · ${p.draws} drawn` : ""} (${p.games} game${p.games === 1 ? "" : "s"})</dd><dt>Joined</dt><dd>${esc(when(p.created))}</dd>${p.last_seen && !p.online ? `<dt>Last here</dt><dd>${esc(when(p.last_seen))}</dd>` : ""}</dl></div>
@@ -2375,9 +2455,14 @@
           ${admin ? `<button type="button" class="btn ghost" data-admin="mute" data-name="${esc(p.name)}" data-hours="${p.muted ? 0 : 24}">${p.muted ? "Unmute (admin)" : "Mute 24 hours (admin)"}</button>${p.banned ? `<button type="button" class="btn ghost" data-admin="unban" data-name="${esc(p.name)}">Unban</button>`
             : `<button type="button" class="btn ghost" data-admin="ban" data-name="${esc(p.name)}" data-days="7">Ban 7 days</button><button type="button" class="btn ghost" data-admin="ban" data-name="${esc(p.name)}" data-days="0">Ban for good</button>`}<button type="button" class="btn ghost" data-adminreset="${esc(p.name)}" title="A one-time code they set a new password with">Reset code</button>` : ""}</div>`}
         ${report}
-        <div class="lbl" style="margin-top:16px">Last games</div>
-        ${(p.recent || []).length ? `<table class="slots"><thead><tr><th>Played</th><th>Map</th><th>Armies</th><th>Result</th><th></th><th></th></tr></thead><tbody>${gameRows(p.recent, p.name)}</tbody></table>`
-          : listState("empty", "No online games yet", p.you ? "Your games show here, each with its replay. Find one on Multiplayer." : "Their games show here, each with its replay.", p.you ? `<button type="button" class="btn tiny" data-go="multiplayer">Find a game</button>` : "")}
+        ${(() => {
+          // (0.18.3: a player sees only the games they played in; on another player's page, the games played together; an admin sees all of theirs)
+          const rows = p.recent || [];
+          const table = `<table class="slots"><thead><tr><th>Played</th><th>Map</th><th>Armies</th><th>Result</th><th></th><th></th></tr></thead><tbody>${gameRows(rows, p.name)}</tbody></table>`;
+          if (p.you) return `<div class="lbl" style="margin-top:16px">Your games</div>${rows.length ? table
+            : listState("empty", "No online games yet", "Games you play online show up here.", `<button type="button" class="btn tiny" data-go="multiplayer">Find a game</button>`)}`;
+          return rows.length ? `<div class="lbl" style="margin-top:16px">${admin ? "Their games (admin)" : "Games together"}</div>${table}` : "";
+        })()}
       </div></div>`;
   }
   function adminHtml() {
@@ -2390,7 +2475,7 @@
         <button type="button" class="btn" id="noticeSend">Send</button><button type="button" class="btn ghost" id="noticeClear">Take it away</button></div>
       <div class="lbl" style="margin-top:14px">Reports</div>
       ${!reps ? listState("loading", "Looking for reports…") : !reps.length ? listState("empty", "No open reports", "New reports show here.")
-        : reps.map((r) => `<div class="report"><b>${esc(r.by)}</b> reported ${nameLink(r.about)} <span class="faint">${esc(when(r.created))}${r.context ? " · " + esc(r.context) : ""}</span><div>${esc(r.reason)}</div>${r.chat ? `<pre class="report-chat">${esc(r.chat)}</pre>` : ""}<button type="button" class="btn ghost tiny" data-repdone="${r.id}">Done</button></div>`).join("")}
+        : reps.map((r) => `<div class="report"><b data-no-i18n>${esc(r.by)}</b> reported ${nameLink(r.about)} <span class="faint">${esc(when(r.created))}${r.context ? " · " + esc(r.context) : ""}</span><div data-no-i18n>${esc(r.reason)}</div>${r.chat ? `<pre class="report-chat">${esc(r.chat)}</pre>` : ""}<button type="button" class="btn ghost tiny" data-repdone="${r.id}">Done</button></div>`).join("")}
       <p class="faint" style="font-size:12.5px; margin-top:10px">Maps waiting for you are on the Maps page, under Map vault.</p></div></div>`;
   }
   async function loadMe() {
@@ -2486,7 +2571,7 @@
     if (!l || !l.length) return "";
     const canWatch = buildNo() >= 35;
     return `<div style="margin-bottom:12px"><div class="lbl">Live games <span style="text-transform:none; letter-spacing:0">(${S.liveDelay ? Math.round(S.liveDelay / 60) + " minutes" : "a few minutes"} behind, so watching tells nobody what the other side is doing now)</span></div>
-      <table class="slots"><tbody>${l.map((g) => { const gm = mapOf(g.map); return `<tr><td><b>${esc(g.name)}</b><br><span class="faint" style="font-size:12px">${esc((g.players || []).join(", "))} · on ${esc(gm ? gm.name : g.map)} · ${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span></td>
+      <table class="slots"><tbody>${l.map((g) => { const gm = mapOf(g.map); return `<tr><td><b data-no-i18n>${esc(g.name)}</b><br><span class="faint" style="font-size:12px"><span data-no-i18n>${esc((g.players || []).join(", "))}</span> · on ${esc(gm ? gm.name : g.map)} · ${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span></td>
         <td style="text-align:right">${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint" style="font-size:12px">Watchable in a few minutes</span>`}</td></tr>`; }).join("")}</tbody></table></div>`;
   }
   async function refreshLive() {
@@ -2575,9 +2660,9 @@
       const have = !!mapOf(v.folder);
       const img = S.vaultPreviews[v.id];
       return `<div class="vault-map panel"><div class="vm-img">${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : `<div class="noimg"></div>`}</div>
-        <div class="vm-body"><b>${esc(v.name)}</b><div class="faint" style="font-size:12px">${esc(v.author)} · ${v.players || "?"} players${v.size ? " · " + esc(v.size) + " km" : ""} · ${fileSize(v.bytes)} · ${v.downloads} download${v.downloads === 1 ? "" : "s"}</div>
+        <div class="vm-body"><b data-no-i18n>${esc(v.name)}</b><div class="faint" style="font-size:12px"><span data-no-i18n>${esc(v.author)}</span> · ${v.players || "?"} players${v.size ? " · " + esc(v.size) + " km" : ""} · ${fileSize(v.bytes)} · ${v.downloads} download${v.downloads === 1 ? "" : "s"}</div>
           <div class="faint" style="font-size:12px">${v.permission === "author" ? `Shared by its author, ${esc(v.uploader)}` : `Shared by ${esc(v.uploader)} with its author's leave: ${esc(v.note)}`}</div>
-          ${v.description ? `<div style="font-size:12.5px; margin-top:4px">${esc(v.description)}</div>` : ""}
+          ${v.description ? `<div style="font-size:12.5px; margin-top:4px" data-no-i18n>${esc(v.description)}</div>` : ""}
           <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${v.status !== "approved" ? `<span class="tag ${v.status === "rejected" ? "warn" : "gold"}">${v.status === "pending" ? "Waiting for an admin" : "Rejected" + (v.review ? ": " + esc(v.review) : "")}</span>` : ""}
             ${have ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
@@ -2593,7 +2678,7 @@
     const own = S.maps.filter((m) => m.source === "yours");
     if (!own.length) return "";
     return `<details class="more" style="margin-bottom:14px" ${S.share ? "open" : ""}><summary>Share one of your own maps to the map vault (${own.length} in your maps folder)</summary>
-      <table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b>${esc(m.name)}</b> <span class="faint" style="font-size:12px">${esc(m.folder)} · ${m.players} players</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-share="${esc(m.folder)}">Share</button></td></tr>`).join("")}</tbody></table></details>`;
+      <table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px"><span data-no-i18n>${esc(m.folder)}</span> · ${m.players} players</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-share="${esc(m.folder)}">Share</button></td></tr>`).join("")}</tbody></table></details>`;
   }
   function shareFormHtml() {
     const f = S.share;
@@ -2734,7 +2819,7 @@
   const chatTitle = (r) => !r ? "" : r.kind === "global" ? "Reforged chat" : (r.name || r.members.filter((m) => !isMe(m.name)).map((m) => m.name).join(", ") || "Just you");
   // (green: online; orange: not)
   const pdot = (on) => `<i class="pdot ${on ? "on" : ""}" title="${on ? "Online" : "Offline"}"></i>`;
-  const chatName = (name) => `<button type="button" class="link" data-chatname="${esc(name)}">${esc(name)}</button>`;
+  const chatName = (name) => `<button type="button" class="link" data-no-i18n data-chatname="${esc(name)}">${esc(name)}</button>`;
   const chatApi = (method, path, body) => (Api.chatCall ? Api.chatCall(method, path, body) : Promise.resolve({ ok: false, error: "Chat is in the desktop launcher." }));
 
   async function chatOverview() {
@@ -2970,7 +3055,7 @@
     const m = document.createElement("div");
     m.className = "chat-menu";
     m.id = "chatMenu";
-    m.innerHTML = `<div class="chat-menu-name">${esc(name)}</div>` + (isMe(name) ? `<button type="button" data-profile="${esc(name)}">Your page</button>`
+    m.innerHTML = `<div class="chat-menu-name" data-no-i18n>${esc(name)}</div>` + (isMe(name) ? `<button type="button" data-profile="${esc(name)}">Your page</button>`
       : `<button type="button" data-chatwith="${esc(name)}">Message</button>`
         + (canInvite ? `<button type="button" data-chatinvite="${esc(name)}">Invite to this chat</button>` : "")
         + `<button type="button" data-chatfriend="${esc(name)}" data-add="${friend ? 0 : 1}">${friend ? "Remove friend" : "Add friend"}</button>`
@@ -2995,7 +3080,7 @@
       const badge = r.kind === "global" ? (c.globalNew && c.room !== 0 ? `<span class="chat-unread dot"></span>` : "") : r.unread ? `<span class="chat-unread">${r.unread > 99 ? "99+" : r.unread}</span>` : "";
       const sub = r.kind === "global" ? `everyone · ${c.onlineCount} online` : others.length > 1 ? `${others.length + 1} players · ${others.filter((m) => m.online).length} online` : others.length ? (others[0].online ? "online" : "offline") : "just you";
       const icon = r.kind === "global" ? `<i class="chat-hash">#</i>` : pdot(others.some((m) => m.online));
-      return `<button type="button" class="chat-room ${r.id === c.room ? "on" : ""}" data-chatroom="${r.id}">${icon}<span class="chat-room-name"><b>${esc(chatTitle(r))}</b><span class="faint">${esc(sub)}</span></span>${badge}</button>`;
+      return `<button type="button" class="chat-room ${r.id === c.room ? "on" : ""}" data-chatroom="${r.id}">${icon}<span class="chat-room-name"><b${r.kind === "global" ? "" : " data-no-i18n"}>${esc(chatTitle(r))}</b><span class="faint">${esc(sub)}</span></span>${badge}</button>`;
     }).join("");
   }
   function chatHeadHtml() {
@@ -3005,7 +3090,7 @@
     if (r.kind === "global") return `<div><div class="chat-title"># Reforged chat</div><div class="faint" style="font-size:12.5px">Everyone signed in · ${c.onlineCount} online now · words that aren't allowed show as stars · click a name to message, befriend, report or block</div></div>`;
     const who = r.members.map((m) => `<span class="chat-who">${pdot(m.online)}${isMe(m.name) ? "You" : chatName(m.name)}</span>`).join("");
     const armed = Date.now() - c.leaveArmed < 4000;
-    return `<div style="min-width:0"><div class="chat-title">${esc(chatTitle(r))}</div><div class="chat-whos">${who}</div></div>
+    return `<div style="min-width:0"><div class="chat-title" data-no-i18n>${esc(chatTitle(r))}</div><div class="chat-whos">${who}</div></div>
       <div class="chat-head-do"><input type="text" id="chatInvite" placeholder="Bring in a player" maxlength="20" value="${esc(c.invite)}"><button type="button" class="btn tiny" id="chatInviteGo">Invite</button>
       <button type="button" class="btn tiny ${armed ? "warn" : "ghost"}" id="chatLeave">${armed ? "Sure? Leave" : "Leave"}</button></div>`;
   }
@@ -3017,13 +3102,13 @@
     let day = "";
     return (c.more[c.room] ? `<div class="chat-older"><button type="button" class="btn tiny ghost" id="chatOlder">Older lines</button></div>` : "") + list.map((l) => {
       const d = new Date(l.at * 1000);
-      const today = d.toLocaleDateString([], { dateStyle: "medium" });
+      const today = d.toLocaleDateString(loc(), { dateStyle: "medium" });
       const sep = today !== day ? `<div class="chat-day">${esc(today)}</div>` : "";
       day = today;
-      const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const t = d.toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit" });
       if (l.info) return sep + `<div class="chat-line info"><span class="chat-time">${t}</span><span class="chat-text">${esc(l.text)}</span></div>`;
       const mine = c.me && l.user === c.me.id;
-      return sep + `<div class="chat-line ${mine ? "mine" : ""}"><span class="chat-time">${t}</span><button type="button" class="chat-name" data-chatname="${esc(l.name)}">${esc(l.name)}</button><span class="chat-text">${esc(l.text)}</span></div>`;
+      return sep + `<div class="chat-line ${mine ? "mine" : ""}" data-no-i18n><span class="chat-time">${t}</span><button type="button" class="chat-name" data-chatname="${esc(l.name)}">${esc(l.name)}</button><span class="chat-text">${esc(l.text)}</span></div>`;
     }).join("");
   }
   function chatSideHtml() {
@@ -3078,7 +3163,7 @@
     // (a friend just online: said, when the window is away)
     if (S.friends && quiet) {
       const was = Object.fromEntries(S.friends.map((x) => [x.name, x.online]));
-      r.friends.filter((x) => x.online && was[x.name] === false).forEach((x) => notify("Reforged", `${x.name} is online`));
+      r.friends.filter((x) => x.online && was[x.name] === false).forEach((x) => notify("Reforged", tr("{name} is online", { name: x.name })));
     }
     const changed = JSON.stringify(r.friends) !== JSON.stringify(S.friends);
     S.friends = r.friends;
@@ -3125,7 +3210,7 @@
       clearInterval(S.queueTimer);
       S.queue = null;
       toast("Match found: into its lobby", 5000);
-      notify("Reforged", "Match found: your ranked game is starting");
+      notify("Reforged", tr("Match found: your ranked game is starting"));
       if (S.view !== "multiplayer") go("multiplayer");
       return refreshOnline(true);
     }
@@ -3188,7 +3273,7 @@
   // --- presets: a Skirmish setup saved by name ---
   function presetsHtml() {
     const list = S.presets;
-    return `<div class="row" style="gap:6px; flex-wrap:wrap; margin-top:8px"><select id="presetSel" title="Your saved setups"><option value="">Saved setups…</option>${list.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join("")}</select>
+    return `<div class="row" style="gap:6px; flex-wrap:wrap; margin-top:8px"><select id="presetSel" title="Your saved setups"><option value="">Saved setups…</option>${list.map((p, i) => `<option value="${i}" data-no-i18n>${esc(p.name)}</option>`).join("")}</select>
       <button type="button" class="btn ghost tiny" id="presetLoad">Load</button><input type="text" id="presetName" placeholder="Name to save as" maxlength="40" value="${esc(S.presetDraft || "")}" style="width:150px"><button type="button" class="btn ghost tiny" id="presetSave">Save</button><button type="button" class="btn ghost tiny" id="presetDel">Delete</button></div>`;
   }
   function presetSave() {
@@ -3363,13 +3448,62 @@
     if (how === "rehost") return rehostVault(n);
     return watchVault(n);
   }
+  // ---- launches watched (0.18.3): a launch refused says its code (RF-501/502); a game that ends in its first seconds
+  // says why from its exit code and log (RF-502/503/504); the dock keeps it until the next start ----
+  if (Api.launchWatch) {
+    const rawLaunch = Api.launch;
+    Api.launch = async (config) => {
+      S.launchError = null;
+      const again = () => Api.launch(config);
+      const r = await rawLaunch(config).catch((e) => ({ ok: false, error: String(e) }));
+      if (r && !r.ok && !r.preview) {
+        if (coded(r.error)) { S.launchError = r.error; S.lastLaunch = again; Problems.raise(r.error, "launch", { retry: again }); drawDock(); }
+      } else if (r && r.ok && !r.preview) {
+        S.lastLaunch = again;
+        Api.launchWatch().then((w) => {
+          if (!w || !w.verdict) return;
+          S.launchError = w.verdict;
+          Problems.raise(w.verdict, "launch", { retry: again });
+          toast(plainError(w.verdict), 9000);
+          drawDock();
+        }).catch(() => {});
+      }
+      return r;
+    };
+  }
   // ---- updates for an installed copy: the dock says so, with Continue ----
-  async function checkUpdate() {
-    if (!Api.updateCheck) return;
-    const u = await Api.updateCheck();
-    const changed = JSON.stringify(u) !== JSON.stringify(S.update);
-    S.update = u.ok ? u : S.update;
-    if (changed && !S.updating) drawDock();
+  // (0.18.3: "Checking for the game…" while it runs; a failure kept in S.updateError with its code, shown in the dock
+  // and its window opened the first time; a game program gone after a good install is RF-404, S.gameVanished)
+  async function checkUpdate(byHand) {
+    if (!Api.updateCheck) { S.updateDone = true; return; }
+    const before = JSON.stringify([S.update, S.updateError, S.gameVanished]);
+    S.updateChecking = true;
+    if (byHand && !S.updating) drawDock();
+    const u = await Api.updateCheck().catch((e) => ({ ok: false, error: String(e) }));
+    S.updateChecking = false;
+    S.updateDone = true;
+    if (u.ok) { S.update = u; S.updateError = null; Problems.clear("update"); }
+    else S.updateError = coded(u.error) ? u.error : "RF-900|" + (u.error || "The update check gave no answer.");
+    S.gameVanished = u.vanished || null;
+    if (S.updateError) Problems.raise(S.updateError, "update", { retry: recheckAll });
+    if (S.gameVanished) Problems.raise(S.gameVanished, "install", { retry: recheckAll });
+    if (!S.updating && (byHand || before !== JSON.stringify([S.update, S.updateError, S.gameVanished]))) drawDock();
+  }
+  // Try again for the game's own state: the game's folder, the builds, the content, then the server's offer
+  async function recheckAll() {
+    [S.install, S.engines, S.content] = await Promise.all([Api.install(), Api.engines(), Api.content ? Api.content() : []]);
+    S.launchError = null;
+    render();
+    gameProblems();
+    await checkUpdate(true);
+    render();
+  }
+  // (the game's folder not found or not whole: said at the start and after Try again)
+  function gameProblems() {
+    const e = engineOf();
+    if (S.install && !S.install.ok) return Problems.raise(S.install.error || "RF-101|Forged Alliance was not found on this PC.", "game", { retry: recheckAll });
+    if (S.engines.length && !installed(e) && coded(e.error)) return Problems.raise(e.error, "game", { retry: recheckAll });
+    Problems.clear("game");
   }
   async function installUpdate(kind) {
     if (S.updating) return;
@@ -3380,19 +3514,25 @@
       const el = $("#updateProgress");
       if (el && o.progress) el.textContent = `Downloading… ${o.progress}`;
     }, 700);
-    const r = await Api.updateInstall(kind);
+    const r = await Api.updateInstall(kind).catch((e) => ({ ok: false, error: String(e) }));
     clearInterval(tick);
     S.updating = "";
-    toast(r.ok ? r.said : "The update wasn't installed: " + plainError(r.error, "try again in a moment."), r.ok ? 5000 : 10000);
+    // (0.18.3: a failure keeps its code, the offer stays, and the dock's Try again runs it again)
+    if (r.ok) { S.installError = null; Problems.clear("install"); }
+    else {
+      S.installError = { kind, error: coded(r.error) ? r.error : "RF-900|" + (r.error || "") };
+      Problems.raise(S.installError.error, "install", { retry: () => installUpdate(kind) });
+    }
+    toast(r.ok ? r.said : "The update wasn't installed: " + plainError(S.installError.error, "try again in a moment."), r.ok ? 5000 : 10000);
     if (r.ok && kind === "game") {
       [S.engines, S.content] = await Promise.all([Api.engines(), Api.content ? Api.content() : []]);
       S.online = await Api.onlineInfo();
     }
-    S.update = null;
+    if (r.ok) S.update = null;
     render();
     checkUpdate();
   }
-  // What the game needs once (the game's scripts, the shader compiler), each checked before use: one Continue gets
+  // What the game needs once (the game's scripts; the shader compiler comes with the game build since ui-56), each checked before use: one Continue gets
   // every one still missing, one after another ("all"), or a single one from Settings
   async function installContent(id) {
     if (S.contentBusy) return;
@@ -3400,8 +3540,16 @@
     for (const [k, c] of todo.entries()) {
       S.contentBusy = `${todo.length > 1 ? `${k + 1} of ${todo.length}: ` : ""}${c.name}, ${mb(c.downloadBytes)} and checked. A big one takes a few minutes.`;
       render();
-      const r = await Api.contentInstall(c.id);
-      if (!r.ok) { toast("Not done: " + plainError(r.error, "try again in a moment."), 9000); break; }
+      const r = await Api.contentInstall(c.id).catch((e) => ({ ok: false, error: String(e) }));
+      if (!r.ok) {
+        // (0.18.3: kept with its code for the dock; RF-405's window has "Use a file I downloaded")
+        S.contentError = coded(r.error) ? r.error : "RF-405|" + (r.error || "");
+        Problems.raise(S.contentError, "content", { retry: () => installContent(id) });
+        toast("Not done: " + plainError(S.contentError, "try again in a moment."), 9000);
+        break;
+      }
+      S.contentError = null;
+      Problems.clear("content");
       toast(r.said, 4000);
     }
     S.contentBusy = "";
@@ -3581,9 +3729,9 @@
       const note = v.state === "in_the_way" ? `<div class="mod-warn">Your mods folder has another folder named ${esc(v.folder)}: move it out to install this one.</div>`
         : v.state === "update" ? `<div class="mod-warn">You have an older version: Update replaces it.</div>` : "";
       const bar = mine ? `<div class="vault-progress"><span class="vault-bar" data-vaultbar="${esc(v.folder)}"><i style="width:${vaultPct(job)}%"></i></span><span class="vault-job-text faint">${esc(vaultJobText(job))}</span></div>` : "";
-      return `<div class="mod-row vault-row" data-vaultmod="${esc(v.folder)}"><div><b>${esc(v.name)}</b> <span class="faint" style="font-size:12px">v${esc(v.version)}</span>
-        ${v.description ? `<div class="faint" style="font-size:12.5px">${esc(v.description)}</div>` : ""}
-        ${v.authors ? `<div class="faint vault-credits">${esc(v.authors)}</div>` : ""}
+      return `<div class="mod-row vault-row" data-vaultmod="${esc(v.folder)}"><div><b data-no-i18n>${esc(v.name)}</b> <span class="faint" style="font-size:12px">v${esc(v.version)}</span>
+        ${v.description ? `<div class="faint" style="font-size:12.5px" data-no-i18n>${esc(v.description)}</div>` : ""}
+        ${v.authors ? `<div class="faint vault-credits" data-no-i18n>${esc(v.authors)}</div>` : ""}
         <div class="faint vault-facts">${esc(mbOf(v.bytes))} to download · ${esc(mbOf(v.unpacked))} on disk${v.licence ? ` · ${esc(v.licence)} licence` : ""}${v.source ? ` · source ${esc(v.source.replace(/^https:\/\//, ""))}` : ""}</div>
         ${note}${bar}</div>
         <div class="row" style="gap:6px">${act}</div></div>`;
@@ -3605,8 +3753,8 @@
       const clashes = (m.conflicts || []).filter((u) => S.mods.some((x) => x.uid === u && isOn(x)));
       const control = lobby && !host ? `<span class="tag ${on ? "accent" : ""}">${on ? "On" : "Off"}</span>`
         : `<button type="button" class="btn ${on ? "primary" : ""}" ${lobby ? "data-lmod" : "data-mod"}="${esc(m.uid)}" data-on="${on ? 0 : 1}">${on ? "On" : "Off"}</button>`;
-      return `<div class="mod-row"><div><b>${esc(m.name)}</b> <span class="faint" style="font-size:12px">v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>
-        ${m.note ? `<div class="faint" style="font-size:12.5px">${esc(m.note)}</div>` : ""}
+      return `<div class="mod-row"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>
+        ${m.note ? `<div class="faint" style="font-size:12.5px"${m.builtin ? "" : " data-no-i18n"}>${esc(m.note)}</div>` : ""}
         ${needs.length ? `<div class="mod-warn">Needs a mod you don't have (${esc(needs.join(", "))})</div>` : ""}${on && clashes.length ? `<div class="mod-warn">Can't be on with ${esc(clashes.map((u) => (S.mods.find((x) => x.uid === u) || { name: u }).name).join(", "))}</div>` : ""}</div>
         <div class="row" style="gap:6px">${m.removable && !lobby && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Out of your mods folder (kept in mods-removed beside it)">Remove</button>` : ""}${control}</div></div>`;
     };
@@ -3618,12 +3766,12 @@
     const fromVault = missing.filter((x) => vaultModOf(x.uid));
     const where = fromVault.length === missing.length ? `Get ${missing.length > 1 ? "them" : "it"} from the vault below.`
       : `Put ${missing.length > 1 ? "them" : "it"} in your mods folder${fromVault.length ? " (or get those the vault has, below)" : ""}, then press Look for new mods.`;
-    return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b>${missing.map((x) => esc((vaultModOf(x.uid) || {}).name || lobbyModName(x))).join(", ")}</b>. ${where}</div>` : ""}
+    return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b data-no-i18n>${missing.map((x) => esc((vaultModOf(x.uid) || {}).name || lobbyModName(x))).join(", ")}</b>. ${where}</div>` : ""}
       ${modVaultHtml(lobby)}
       <div class="lbl">Sim mods</div>
       ${sim.length ? sim.map(row).join("") : `<p class="faint">No sim mods in your mods folder yet.${Api.openFolder ? " Open it below, put a mod's folder in it, and press Look for new mods." : ""}</p>`}
       ${!lobby && uiMods.length ? `<div class="lbl" style="margin-top:14px">UI mods</div><p class="faint" style="font-size:12.5px; margin:0 0 6px">They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.</p>${uiMods.map(row).join("")}` : ""}
-      ${others.length ? `<div class="lbl" style="margin-top:14px">Others</div>${others.map((m) => `<div class="mod-row"><div><b>${esc(m.name)}</b><div class="faint" style="font-size:12.5px">${m.ui_only ? "A UI mod: turn it on here, outside a lobby's mods." : "The game uses it by itself: nothing to turn on."}</div></div></div>`).join("")}` : ""}
+      ${others.length ? `<div class="lbl" style="margin-top:14px">Others</div>${others.map((m) => `<div class="mod-row"><div><b data-no-i18n>${esc(m.name)}</b><div class="faint" style="font-size:12.5px">${m.ui_only ? "A UI mod: turn it on here, outside a lobby's mods." : "The game uses it by itself: nothing to turn on."}</div></div></div>`).join("")}` : ""}
       <div class="lbl" style="margin-top:14px">Built in, used when needed</div>
       ${S.mods.filter((m) => m.builtin).map((m) => `<div class="mod-row"><div><b>${esc(m.name)}</b> <span class="tag ${m.kind === "AI" ? "accent" : "gold"}">${esc(m.kind)}</span><div class="faint" style="font-size:12.5px">${esc(m.note || "")}</div></div></div>`).join("")}`;
   }
@@ -3678,6 +3826,13 @@
     if (views[fromHash] && TITLES[fromHash]) S.view = fromHash;  // (#play etc.: a view straight away)
     go(S.view);
     loadLogos();
+    // (0.18.3: the problem windows' Try again for a file given by hand, the page again in a new language; the game's
+    // folder's problems said now)
+    Problems.onContentFile((id) => installContent(id));
+    Problems.onRetry(() => recheckAll());
+    Problems.onLang(() => render());
+    Problems.onFacts(() => { if (!S.updating) drawDock(); });
+    gameProblems();
     // (an update on our server: asked at the start, then every half hour)
     checkUpdate();
     setInterval(checkUpdate, 30 * 60 * 1000);

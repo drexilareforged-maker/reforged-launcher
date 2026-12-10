@@ -104,7 +104,9 @@ fn room_check(cache: &Path, zip: &Path, mods: &Path, m: &Mod, free: &dyn Fn(&Pat
 #[tauri::command]
 pub async fn vault_mods(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok((|| {
+    // (launcher 0.18.3: the list out of reach still says where the mods folder is)
+    let folder = crate::player_mods_folder(&root).map(|m| m.display().to_string()).unwrap_or_default();
+    let mut answer = ok((|| {
         let list = vault_list(&root)?;
         let mods = crate::player_mods_folder(&root)?;
         let cache = cache_dir(&root);
@@ -125,7 +127,11 @@ pub async fn vault_mods(app: tauri::State<'_, App>) -> Result<Value, String> {
             })
             .collect();
         Ok(json!({ "mods": out, "folder": mods.display().to_string(), "free": vault::free_bytes(&mods) }))
-    })()))
+    })());
+    if answer["folder"].is_null() && !folder.is_empty() {
+        answer["folder"] = json!(folder);
+    }
+    Ok(answer)
 }
 
 #[tauri::command]

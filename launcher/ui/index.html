@@ -84,12 +84,21 @@
     </form>
   </dialog>
 
+  <!-- (launcher 0.18.3: an error's window, by itself the first time its code comes up in a session, and the Report
+       window, which shows every line of a report before anything is sent; both drawn by problems.js in the page's
+       language, so the translation pass leaves them alone) -->
+  <dialog id="problemDialog" class="problem" data-no-i18n aria-label="Problem"></dialog>
+  <dialog id="reportDialog" class="report" data-no-i18n aria-label="Report a problem"></dialog>
+
   <div class="toast" id="toast" role="status"></div>
 
   <script src="boot.js"></script>
+  <script src="i18n.js"></script>
   <script src="data.js"></script>
   <script src="lobby-defaults.js"></script>
   <script src="api.js"></script>
+  <script src="errors.js"></script>
+  <script src="problems.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
