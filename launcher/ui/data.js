@@ -65,6 +65,15 @@ window.LAUNCHER_DATA = {
     { key: "RemasterSimOrder", label: "Simulation", group: "Performance", def: "parallel",
       help: "Multi-core spreads the simulation over several processor cores. Classic runs on one core, as the original game did.",
       values: [["parallel", "Multi-core"], ["original", "Classic (one core)"]] },
+    // (flow fields, 2026-12-09) Pathfinding, Skirmish only (requested: flow fields as an experimental option in Skirmish
+    // only): game ui-52's engine reads Options.ReforgedPathing ('classic' or 'flowfield') and stamps the flow-field version
+    // into the game itself, so nothing else is sent. `skirmishOnly`: shown and sent by the Skirmish page alone; an online
+    // lobby, the host's setup, a lobby's battle and LAN never show or send it (app.js skirmishOptions / offlineOnly, api.js
+    // fromLobby). `reforged`: not offered in Vanilla, and then left out of the battle, so the game plays Classic. The engine
+    // also plays Classic in any game with more than one human player, and with Simulation set to Classic (one core).
+    { key: "ReforgedPathing", label: "Pathfinding", group: "Performance", def: "classic", since: 52, reforged: true, skirmishOnly: true,
+      help: "Flow Fields (experimental): a group move of 8 or more units shares one flow field, so big armies start moving at once and pass through crowds better. Skirmish only. Flow fields need the Multi-core simulation: with Simulation set to Classic (one core) the game plays Classic pathfinding. Classic: the original game's path searches, one unit at a time.",
+      values: [["classic", "Classic"], ["flowfield", "Flow Fields (experimental)"]] },
     { key: "UnitCap", label: "Unit cap", group: "Game", def: "1000",
       help: "The most units each army may have at once.",
       values: [["500", "500"], ["1000", "1000"], ["1500", "1500"], ["2000", "2000"], ["4000", "4000"], ["8000", "8000"]] },
@@ -135,12 +144,16 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-51", build: "4fff6661", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-52", build: "c848a78a", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
+    // (flow fields, 2026-12-09: game ui-52 and launcher 0.17.1)
+    { date: "2026-12-09", title: "Game ui-52 · launcher 0.17.1", items: [
+      "Pathfinding in Skirmish's Performance options: Classic, or Flow Fields (experimental), where a group move of 8 or more units shares one flow field so big armies start moving at once. Skirmish only: online and LAN games play Classic.",
+    ] },
     { date: "2026-12-09", title: "Game ui-51", items: [
       "The Reforged AI is back: Novice, Apprentice, Intermediate and Advanced, in Skirmish and online, beside the original game's AIs. It takes over a player who leaves an online game again.",
       "With an engineer or commander selected, the reclaim cursor shows over the wreck, tree or rock you point at, and a right click reclaims it.",
@@ -177,7 +190,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.17.0",
+  version: "Launcher 0.17.1",  // (flow fields, 2026-12-09: 0.17.1)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

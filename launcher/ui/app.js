@@ -138,6 +138,16 @@
   // (0.13.0: the game options this game build has, and of each the values it has: `since: n` / a value's third item)
   const optList = (mode) => D.options.filter((o) => !o.out && (!o.since || buildNo() >= o.since) && !(isVanilla(mode) && o.reforged));
   const optValues = (o, mode) => o.values.filter((v) => (!v[2] || buildNo() >= v[2]) && !(isVanilla(mode) && v[3] === "reforged"));
+  // (flow fields, 2026-12-09) An option marked `skirmishOnly` (Pathfinding) is the Skirmish page's alone: a battle from that
+  // page gets it only while the page offers it (this game build has it; not in Vanilla when it is `reforged`), else it is
+  // left out and the game plays as it always did; an online lobby never shows it and a host's setup never carries it.
+  const offlineOnly = (options) => { const o = Object.assign({}, options); D.options.forEach((x) => { if (x.skirmishOnly) delete o[x.key]; }); return o; };
+  const skirmishOptions = () => {
+    const offered = new Set(optList(S.options.ReforgedMode).map((x) => x.key));
+    const o = Object.assign({}, S.options);
+    D.options.forEach((x) => { if (x.skirmishOnly && !offered.has(x.key)) delete o[x.key]; });
+    return o;
+  };
   const ours = (list) => (list || []).filter((r) => !r.engine || r.engine === S.engine);  // (this engine's replays, saves, logs)
   const modsOn = () => S.mods.filter((m) => !m.builtin && m.enabled && !m.ui_only);  // (the player's sim mods turned on)
   const mb = (bytes) => (bytes ? `${Math.round(bytes / 1048576)} MB` : "a download");
@@ -1548,7 +1558,8 @@
           <div class="spot-hint">Numbers are teams. Click an open start to take it.</div></div></section>`;
     // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
     const optRows = groups.map((g) => {
-      const rows = optList(options.ReforgedMode).filter((x) => x.group === g).map((x) => {
+      // (flow fields, 2026-12-09: no Skirmish-only option in an online lobby)
+      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly).map((x) => {
         const v = String(options[x.key]);
         const changed = v !== String(x.def);
         const text = (optValues(x, options.ReforgedMode).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
@@ -1933,6 +1944,7 @@
     if (!v || !v.options) return "";
     const diff = [];
     for (const o of D.options) {
+      if (o.skirmishOnly) continue;  // (flow fields, 2026-12-09: an online game never has it)
       const val = v.options[o.key];
       if (val == null || String(val) === String(o.def)) continue;
       diff.push([o.label, (o.values.find(([k]) => k === String(val)) || [])[1] || String(val)]);
@@ -2215,7 +2227,8 @@
       // (the lobby starts as the Skirmish page is set: its map, options, mods and starts, the player in theirs)
       S.hostName = val("#onGameName"); store.set("hostName", S.hostName);
       fitSlots();
-      const setup = { options: S.options, mods: modsOn().map((m) => ({ uid: m.uid, info: m.info })),
+      // (flow fields, 2026-12-09: offlineOnly, the Skirmish page's options without the Skirmish-only ones)
+      const setup = { options: offlineOnly(S.options), mods: modsOn().map((m) => ({ uid: m.uid, info: m.info })),
         slots: S.slots.map((s) => ({ kind: s.kind, ai: s.ai, faction: s.faction, team: s.team, color: s.color })) };
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
@@ -3400,7 +3413,8 @@
   }
   async function launch() {
     const e = engineOf();
-    const config = { map: S.map, playerName: S.playerName, slots: S.slots, options: S.options, fullscreen: S.fullscreen, size: S.size,
+    // (flow fields, 2026-12-09: skirmishOptions, the options this page offers; Pathfinding left out where it is not offered)
+    const config = { map: S.map, playerName: S.playerName, slots: S.slots, options: skirmishOptions(), fullscreen: S.fullscreen, size: S.size,
       engine: S.engine, kind: launchKind(e), mods: modsOn().map((m) => ({ uid: m.uid, info: m.info })) };
     const r = await Api.launch(config);
     if (r.preview) {

@@ -265,9 +265,13 @@ window.Session = (() => {
     const D = window.LAUNCHER_DATA;
     const s = lobby.setup || {};
     const names = Object.fromEntries((lobby.members || []).map((m) => [m.id, m.name]));
+    // (flow fields, 2026-12-09: an option marked `skirmishOnly`, Pathfinding, is never in an online battle: not as a
+    // default, and not if a lobby's setup holds it)
+    const options = Object.assign(Object.fromEntries(D.options.filter((o) => !o.skirmishOnly).map((o) => [o.key, o.def])), s.options || {});
+    D.options.forEach((o) => { if (o.skirmishOnly) delete options[o.key]; });
     return {
       map: s.map,
-      options: Object.assign(Object.fromEntries(D.options.map((o) => [o.key, o.def])), s.options || {}),
+      options,
       mods: s.mods || [],
       slots: (s.slots || []).map((x) => ({
         spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: x.ai, faction: x.faction, team: x.team, color: x.color,
