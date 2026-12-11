@@ -1232,7 +1232,11 @@
   "Your games": "Ваши игры",
   "Games together": "Совместные игры",
   "Every online game's replay is kept on the server for the players who were in it. Search yours by words, player, map, date or length, watch it, or Rehost it: a battle set up as that one was.": "Реплей каждой сетевой игры хранится на сервере для тех, кто в ней играл. Ищите свои по словам, игроку, карте, дате или длительности, смотрите их или нажмите «Создать заново» — бой с теми же настройками.",
-  "Their games (admin)": "Игры игрока (админ)"
+  "Their games (admin)": "Игры игрока (админ)",
+  "Newer mod": "Мод новее",
+  "Mod out of date": "Мод устарел",
+  "The host needs to update it.": "Хосту нужно его обновить.",
+  "Update it from the vault.": "Обновите его из хранилища."
  },
  "patterns": {
   "Started {x}": "Начата {x}",
@@ -1482,7 +1486,21 @@
   "{name} can't be connected to: {x}": "Не удаётся подключиться к {name}: {x:t}",
   "{name} is coming back into the battle ({#n} s after the game started)": "{name} возвращается в бой ({n} с после начала игры)",
   "The game is now {v}.": "Установлена версия игры {v}.",
-  "{#a} of {#b} MB": "{a} из {b} МБ"
+  "{#a} of {#b} MB": "{a} из {b} МБ",
+  "“{x}”: you have version {a}; this lobby uses version {b}.": "«{x}»: у вас версия {a}, а в этом лобби — {b}.",
+  "“{x}”: you have version {a}; this lobby uses version {b}. Update it from the vault ({s}).": "«{x}»: у вас версия {a}, а в этом лобби — {b}. Обновите его из хранилища ({s:t}).",
+  "“{x}”: you have version {a}; this lobby uses version {b}. The host needs to update it.": "«{x}»: у вас версия {a}, а в этом лобби — {b}. Хосту нужно его обновить.",
+  "“{x}”: your copy differs from the host's (both version {a}).": "«{x}»: ваша копия отличается от копии хоста (у обоих версия {a}).",
+  "“{x}”: your copy differs from the host's (both version {a}). Update it from the vault.": "«{x}»: ваша копия отличается от копии хоста (у обоих версия {a}). Обновите его из хранилища.",
+  "Update it from the vault ({s}).": "Обновите его из хранилища ({s:t}).",
+  "The vault has “{x}” version {a}; you have {b}.": "В хранилище есть «{x}» версии {a}, у вас — {b}.",
+  "You have version {a}": "У вас версия {a}",
+  "{w}: mods match the lobby's now.": "{w}: моды теперь совпадают с лобби.",
+  "{w}: “{x}” version {a}; the lobby uses version {b}.": "{w}: «{x}» версии {a}, а в лобби — {b}.",
+  "{w}: “{x}” differs from the lobby's copy (both version {a}).": "{w}: «{x}» отличается от копии лобби (у обоих версия {a}).",
+  "{w}'s copy of “{x}” differs from yours (both version {a}).": "Копия «{x}» у игрока {w} отличается от вашей (у обоих версия {a}).",
+  "{w} has “{x}” version {a}, newer than yours ({b}): update yours.": "У игрока {w} «{x}» версии {a}, новее вашей ({b}): обновите свою.",
+  "{w} has “{x}” version {a}, not {b}: waiting for them to update.": "У игрока {w} «{x}» версии {a}, а не {b}: ждём, пока он обновит мод."
  },
  "mixed": {
   "<b>You're spectating.</b> You'll see the whole map. In the game, click a player's name in the score list (top right) to see only what they see; click <i>Observer</i> to see everything again. To play, pick yourself in a slot, or press Spectating ✓.": "<b>Вы наблюдаете.</b> Видна вся карта. В игре щёлкните по имени игрока в таблице счёта (справа вверху), чтобы видеть только то, что видит он; щёлкните <i>Observer</i>, чтобы снова видеть всё. Чтобы играть, выберите себя в одной из позиций или нажмите «Наблюдение ✓».",

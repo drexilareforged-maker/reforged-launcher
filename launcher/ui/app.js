@@ -798,8 +798,16 @@
       const missing = lobbyMissing();
       // (launcher 0.18.0: a missing mod the vault has: fetched from there with one press)
       const fromVault = lobbyVaultMissing()[0];
+      // (launcher 0.18.4: a mod here in another version than the lobby's: Update when the vault has the lobby's)
+      const diffs = lobbyModDiffs();
+      const upd = (diffs.find((d) => d.vault) || {}).vault;
       const button = fromVault && !me.ready ? { label: "Get it from the vault", vault: fromVault.folder }
+        : upd && !me.ready ? { label: "Update", vault: upd.folder }
         : { label: me.ready ? "Not ready" : "Ready", id: "lobbyReady", disabled: missing.length > 0 && !me.ready };
+      if (diffs.length && missing.length === diffs.length && !me.ready) {
+        const said = diffs.map((d) => d.text).join(" ");
+        return { led: "warn", title: `RF-604 · ${RF.title("RF-604")}`, sub: esc(said), button, err: { code: "RF-604", detail: said, coded: true }, retry: "" };
+      }
       return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? (mapOf(st.map) ? "Missing a mod" : "Missing the map") : me.ready ? "You're ready" : "Not ready",
         sub: missing.length ? esc(missing.join(" ")) : me.ready ? `Waiting for the host to launch · ${sub}` : `Press Ready when you're set · ${sub}`, button };
     }
@@ -1591,6 +1599,8 @@
     const st = l.setup;
     const out = [];
     if (st.slots.filter((x) => x.kind === "player" || x.kind === "ai").length < 2) out.push("A battle needs two armies: add an AI or wait for a player.");
+    // (0.18.4: a member whose copy of a lobby mod differs, as their launcher said in the lobby chat)
+    lobbyModNotes().forEach((n) => out.push(n.text));
     const waiting = l.members.filter((m) => m.id !== l.host_id && !m.ready).map((m) => m.name);
     if (waiting.length) out.push(`Waiting for ${waiting.join(", ")} to press Ready.`);
     l.members.filter((m) => l.version && m.version !== l.version).forEach((m) => out.push(`${m.name} has game version ${m.version || "unknown"}, you ${l.version}.`));
@@ -1631,8 +1641,14 @@
     const ok = starting || (lobbyHost() ? !problems.length : !!me.ready && !missing.length);
     // (launcher 0.18.0: a missing mod the vault has: one press, and its progress here while it comes)
     const vJob = S.modJob && S.modJob.running ? S.modJob : null, vMiss = !lobbyHost() && mine ? lobbyVaultMissing()[0] : null;
+    // (0.18.4: a mod here in another version than the lobby's (a member's), or older than the vault's (the host's))
+    const diffs = lobbyHost() ? [] : lobbyModDiffs();
+    const vUpd = !vMiss && !starting ? (diffs.find((d) => d.vault) || {}).vault : null;
+    const hUpd = lobbyHost() && !starting && !resume ? hostVaultNewer()[0] : null;
     const vaultHere = vJob ? `<span class="vault-inline"><span class="vault-job-text">${esc(vaultJobText(vJob))}</span><span class="vault-bar" data-vaultbar="${esc(vJob.folder)}"><i style="width:${vaultPct(vJob)}%"></i></span><button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button></span>`
-      : vMiss ? `<button type="button" class="btn primary tiny" data-vaultget="${esc(vMiss.folder)}" title="${esc(vMiss.name)}: ${esc(mbOf(vMiss.bytes))} to download">Get it from the vault</button>` : "";
+      : vMiss ? `<button type="button" class="btn primary tiny" data-vaultget="${esc(vMiss.folder)}" title="${esc(vMiss.name)}: ${esc(mbOf(vMiss.bytes))} to download">Get it from the vault</button>`
+      : vUpd ? `<button type="button" class="btn primary tiny" data-vaultget="${esc(vUpd.folder)}" title="${esc(vUpd.name)} ${esc(vUpd.version)}: ${esc(mbOf(vUpd.bytes))} to download">Update</button>`
+      : hUpd ? `<span class="faint lobby-mod-old">The vault has “${esc(hUpd.v.name)}” version ${esc(modVer(hUpd.v.version))}; you have ${esc(hUpd.have)}.</span><button type="button" class="btn primary tiny" data-vaultget="${esc(hUpd.v.folder)}" title="${esc(mbOf(hUpd.v.bytes))} to download">Update</button>` : "";
     const modsN = (st.mods || []).length;
     const bar = `<div class="lobby-bar" id="lobbyBar">
         <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}` : ""}
@@ -1654,8 +1670,8 @@
         <div class="panel-body"><div class="lobby-teams">${cols}</div>${openHtml}
           ${watchers.length ? `<div class="lt-watch faint">Watching: <b>${watchers.map((u) => esc((lobbyMember(u) || {}).name || "?")).join(", ")}</b></div>` : ""}</div></section>`;
     // (the chat, with who is here: their ping and PC's speed, Host, Ready or not; the host's Remove)
-    const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${nameLink(x.name)}</span>${x.rated ? `<span class="faint" title="Rating">${x.rating}</span>` : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away">Remove</button>` : ""}</div>`).join("");
-    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${esc(c.name)}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
+    const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${nameLink(x.name)}</span>${x.rated ? `<span class="faint" title="Rating">${x.rating}</span>` : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${modTag(x)}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away">Remove</button>` : ""}</div>`).join("");
+    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" && modChatText(c) ? `<div class="cl info">${esc(modChatText(c))}</div>` : c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${esc(c.name)}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
     const chatPanel = `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
         <div class="panel-body"><div class="lobby-members">${members}</div>
           <div class="chat-log" id="chatLog" aria-live="polite">${chatLines}</div>
@@ -1682,7 +1698,12 @@
     const rc = String(options.RestrictedCategories || "").split(",").filter(Boolean);
     const restrict = host && !starting ? restrictHtml(options.RestrictedCategories, true)
       : `<div class="opt-group">Unit restrictions</div><div class="lo-row ${rc.length ? "changed" : ""}"><span class="lo-v lo-wide">${rc.length ? esc(rc.map((k) => (D.restrictions.find(([x]) => x === k) || [k, k])[1]).join(", ")) : "None: every unit can be built"}</span></div>`;
-    const modList = (st.mods || []).map((x) => `<div class="pane-mod"><b data-no-i18n>${esc(lobbyModName(x))}</b>${S.mods.some((y) => y.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("");
+    const modList = (st.mods || []).map((x) => {
+      const d = diffs.find((y) => y.uid === x.uid), want = lobbyModVer(x);
+      const mineTag = !S.mods.some((y) => y.uid === x.uid) ? ` <span class="tag soon">You don't have it</span>`
+        : d ? ` <span class="tag soon" title="${esc(d.text)}">You have version ${esc(d.have || "?")}</span>${d.vault && !starting ? ` <button type="button" class="btn primary tiny" data-vaultget="${esc(d.vault.folder)}" ${vJob ? "disabled" : ""}>Update</button>` : ""}` : "";
+      return `<div class="pane-mod" data-lobbymod="${esc(x.uid)}"><b data-no-i18n>${esc(lobbyModName(x))}</b>${want ? ` <span class="faint">v${esc(want)}</span>` : ""}${mineTag}</div>`;
+    }).join("");
     const optsPanel = `<section class="panel lobby-opts" aria-label="Options and mods"><div class="panel-head"><span class="panel-title">Options</span><span class="faint" style="font-size:12px">${host && !starting ? "Yours to set, as the host" : "Set by the host"}</span></div>
         <div class="panel-body"><div class="lo-list">${optRows}</div>${restrict}
           <div class="opt-group">Mods</div>${modList || `<p class="faint pane-p">None: the game as it is.</p>`}</div></section>`;
@@ -1778,6 +1799,9 @@
   }
   async function lobbyReady() {
     const me = lobbyMe();
+    // (0.18.4: never Ready while the lobby's map or a mod is missing, or a mod's version differs)
+    const missing = me.ready ? [] : lobbyMissing();
+    if (missing.length) return toast(missing[0], 6000);
     const r = await Api.onlineChange({ ready: !me.ready }, true);
     if (!r.ok) toast(plainError(r.error, "That didn't work."), 5000);
     else if (r.lobby) S.online.lobby = r.lobby;
@@ -2068,7 +2092,12 @@
     const list = v && Array.isArray(v.mods) ? v.mods : null;
     if (!list) return g.mods ? `<div class="lbl pane-lbl">Mods</div><p class="faint pane-p">${g.mods} sim mod${g.mods === 1 ? "" : "s"} on.</p>` : "";
     if (!list.length) return "";
-    return `<div class="lbl pane-lbl">Mods</div>${list.map((x) => `<div class="pane-mod"><b data-no-i18n>${esc(x.name || x.uid)}</b>${x.version != null ? ` <span class="faint">v${esc(x.version)}</span>` : ""}${S.mods.some((m) => m.uid === x.uid) ? "" : ` <span class="tag soon">You don't have it</span>`}</div>`).join("")}`;
+    return `<div class="lbl pane-lbl">Mods</div>${list.map((x) => {
+      const mine = S.mods.find((m) => m.uid === x.uid), want = modVer(x.version), have = mine ? modVer(mine.version) : "";
+      // (0.18.4: this PC's copy in another version: named, as the lobby asks for the game's version)
+      const tag = !mine ? ` <span class="tag soon">You don't have it</span>` : want && have !== want ? ` <span class="tag soon">You have version ${esc(have || "?")}</span>` : "";
+      return `<div class="pane-mod"><b data-no-i18n>${esc(x.name || x.uid)}</b>${x.version != null ? ` <span class="faint">v${esc(x.version)}</span>` : ""}${tag}</div>`;
+    }).join("")}`;
   }
   function mpPaneHtml() {
     if (S.mpHost) return hostFormHtml();
@@ -2283,7 +2312,7 @@
     if (who || wasLobby || inLobby() || changed) { sbUpdate(); if (!S.updating) drawDock(); }
     discordUpdate();
     // (launcher 0.13.0)
-    if (inLobby()) { queueAutoLaunch(); fetchMissing(); }
+    if (inLobby()) { queueAutoLaunch(); fetchMissing(); lobbyModWatch(); } else S.modWatch = null;  // (0.18.4: a lobby joined again is compared afresh)
     if (o.fetched && o.fetched !== S.fetchedSeen) {
       S.fetchedSeen = o.fetched;
       Promise.all([Api.maps(), Api.mods()]).then(([m, d]) => { S.maps = m.sort((a, b) => a.name.localeCompare(b.name)); S.mods = d; render(); });
@@ -2339,7 +2368,7 @@
       S.hostName = val("#onGameName"); store.set("hostName", S.hostName);
       fitSlots();
       // (flow fields, 2026-12-09: offlineOnly, the Skirmish page's options without the Skirmish-only ones)
-      const setup = { options: offlineOnly(S.options), mods: modsOn().map((m) => ({ uid: m.uid, info: m.info })),
+      const setup = { options: offlineOnly(S.options), mods: modsOn().map(lobbyModEntry),
         slots: S.slots.map((s) => ({ kind: s.kind, ai: s.ai, faction: s.faction, team: s.team, color: s.color })) };
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
@@ -3708,7 +3737,160 @@
       const v = vaultModOf(x.uid);
       out.push(v ? `You don't have the mod “${v.name}”: get it from the vault (${mbOf(v.bytes)}).` : `You don't have the mod “${lobbyModName(x)}”.`);
     });
+    // (0.18.4) one here in another version than the lobby's
+    lobbyModDiffs().forEach((d) => out.push(d.text));
     return out;
+  }
+  // ---- (launcher 0.18.4) A lobby's sim mods checked by version, and by content hash where both sides know it, not by uid
+  // alone: two versions of a mod in one battle fall out of sync (Total Mayhem 1 and 2: a hangar's docking, three
+  // bombers' refuelling). The host's lobby lists each mod's uid, version and content (setup.mods: { uid, info, version,
+  // content }; a 0.18.3 host's has info.version, checked the same way). A member whose copy differs sees both versions,
+  // Update when the vault has the lobby's version, and Ready only once it matches; newer than the host's: the host must
+  // update (no downgrade). Each member's launcher says it once in the lobby chat ("[mods] ..."): a 0.18.3 host reads the
+  // line as it is, a 0.18.4 one turns it into its own words (lobbyModNotes, modChatText). UI mods change one screen only:
+  // not checked. ----
+  const modVer = (v) => (v == null ? "" : String(v).trim().replace(/\.0+$/, ""));
+  // (which of two versions is newer: by number, or numbers with dots; 0 when they aren't numbers)
+  function verCmp(a, b) {
+    const pa = String(a).split("."), pb = String(b).split(".");
+    if (![...pa, ...pb].every((x) => /^\d+$/.test(x))) return 0;
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (+pa[i] || 0) - (+pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
+    return 0;
+  }
+  const lobbyModVer = (x) => modVer(x.version != null ? x.version : (x.info || {}).version);
+  // (one of the host's mods as the lobby lists it)
+  const lobbyModEntry = (m) => Object.assign({ uid: m.uid, info: m.info, version: modVer(m.version) }, m.content ? { content: m.content } : {});
+  // This PC's copy of each of the lobby's sim mods that isn't the lobby's: [{ uid, name, have, want, newer, content, vault, text }]
+  function lobbyModDiffs() {
+    if (!inLobby()) return [];
+    const out = [];
+    for (const x of S.online.lobby.setup.mods || []) {
+      if ((x.info || {}).ui_only) continue;
+      const m = S.mods.find((y) => y.uid === x.uid);
+      if (!m) continue;  // (not here at all: lobbyMissing's own sentence)
+      const want = lobbyModVer(x), have = modVer(m.version);
+      const content = !!want && want === have && !!x.content && !!m.content && x.content !== m.content;
+      if ((!want || want === have) && !content) continue;
+      const v = vaultModOf(x.uid);
+      const newer = !content && verCmp(have, want) > 0;
+      // (the vault has the lobby's own version (and content): Update gets it; never an older one over a newer)
+      const vault = v && !newer && modVer(v.version) === want && (!x.content || x.content === v.content) && v.state !== "in_the_way" ? v : null;
+      const name = (v && v.name) || m.name || lobbyModName(x);
+      const text = content ? `“${name}”: your copy differs from the host's (both version ${have}).${vault ? " Update it from the vault." : ""}`
+        : newer ? `“${name}”: you have version ${have}; this lobby uses version ${want}. The host needs to update it.`
+        : `“${name}”: you have version ${have || "?"}; this lobby uses version ${want}.${vault ? ` Update it from the vault (${mbOf(vault.bytes)}).` : ""}`;
+      out.push({ uid: x.uid, name, have, want, newer, content, vault, text });
+    }
+    return out;
+  }
+  // (the host's: a lobby mod the vault has a newer version of than the host's own copy)
+  function hostVaultNewer() {
+    const out = [];
+    for (const x of (inLobby() && S.online.lobby.setup.mods) || []) {
+      const v = vaultModOf(x.uid), m = S.mods.find((y) => y.uid === x.uid);
+      if (v && m && v.state === "update" && verCmp(modVer(v.version), modVer(m.version)) > 0) out.push({ v, have: modVer(m.version) });
+    }
+    return out;
+  }
+  // A "[mods]" line of a member's launcher, read: [{ name, have, want, content }], "match" when it says all match now, or null
+  function modChatParts(text) {
+    const t = String(text || "");
+    if (!t.startsWith("[mods] ")) return null;
+    const body = t.slice(7);
+    if (body === "my mods match the lobby's now") return "match";
+    const parts = [];
+    for (const part of body.split("; ")) {
+      let r = /^(.+): I have v(\S*), the lobby has v(\S+)$/.exec(part);
+      if (r) { parts.push({ name: r[1], have: r[2], want: r[3], content: false }); continue; }
+      r = /^(.+): my copy differs from the lobby's \(v(\S+)\)$/.exec(part);
+      if (r) parts.push({ name: r[1], have: r[2], want: r[2], content: true });
+    }
+    return parts.length ? parts : null;
+  }
+  // (such a line in the lobby chat, in the reader's words; "" for any other line)
+  function modChatText(c) {
+    const p = modChatParts(c.text);
+    if (!p) return "";
+    if (p === "match") return `${c.name}: mods match the lobby's now.`;
+    return p.map((x) => x.content ? `${c.name}: “${x.name}” differs from the lobby's copy (both version ${x.want}).`
+      : `${c.name}: “${x.name}” version ${x.have || "?"}; the lobby uses version ${x.want}.`).join(" ");
+  }
+  // The members whose copy of a lobby mod differs: each one's newest "[mods]" line, while it names the lobby's version
+  // of now and they aren't Ready: [{ who, id, name, have, want, newer, content, text }]
+  function lobbyModNotes() {
+    if (!inLobby()) return [];
+    const l = S.online.lobby, st = l.setup;
+    const said = new Map();
+    for (const c of (S.online && S.online.chat) || []) {
+      const p = c.kind === "chat" ? modChatParts(c.text) : null;
+      if (p) said.set(c.name, p);
+    }
+    const same = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+    const out = [];
+    for (const m of l.members) {
+      const p = said.get(m.name);
+      if (m.id === l.host_id || m.ready || !Array.isArray(p)) continue;
+      for (const d of p) {
+        const x = (st.mods || []).find((y) => same(lobbyModName(y), d.name) || same((y.info || {}).name, d.name) || same((vaultModOf(y.uid) || {}).name, d.name));
+        if (!x || lobbyModVer(x) !== d.want) continue;  // (said of another version of the lobby's: old news)
+        const newer = !d.content && verCmp(d.have, d.want) > 0;
+        const text = d.content ? `${m.name}'s copy of “${d.name}” differs from yours (both version ${d.want}).`
+          : newer ? `${m.name} has “${d.name}” version ${d.have}, newer than yours (${d.want}): update yours.`
+          : `${m.name} has “${d.name}” version ${d.have || "?"}, not ${d.want}: waiting for them to update.`;
+        out.push({ who: m.name, id: m.id, name: d.name, have: d.have, want: d.want, newer, content: d.content, text });
+      }
+    }
+    return out;
+  }
+  // (a member's tag in the lobby's list of who is here)
+  function modTag(x) {
+    const n = lobbyModNotes().filter((d) => d.id === x.id);
+    if (!n.length) return "";
+    return `<span class="tag soon" title="${esc(n.map((d) => d.text).join(" "))}">${n.some((d) => d.newer) ? "Newer mod" : "Mod out of date"}</span>`;
+  }
+  // Each refresh in a lobby: a member's copies compared with the lobby's (said once in the chat, its problem window,
+  // Ready taken back); the host's own versions kept in the lobby's list (after an Update from the vault, say)
+  function lobbyModWatch() {
+    if (!inLobby() || S.online.running || S.online.lobby.starting) return;
+    const l = S.online.lobby;
+    if (S.modWatch && S.modWatch.lobby !== l.id) S.modWatch = null;
+    if (!S.modWatch) S.modWatch = { lobby: l.id, key: "", said: false, vaultAt: 0 };
+    const w = S.modWatch;
+    // (the vault's list, for Update: asked once, again after half a minute if it couldn't be had)
+    const want = (l.setup.mods || []).length && Api.vaultMods && !(S.modVault && S.modVault.ok) && Date.now() - w.vaultAt > 30000;
+    if (want) { w.vaultAt = Date.now(); loadModVault(); }
+    if (lobbyHost()) return hostModSync();
+    const diffs = lobbyModDiffs();
+    // (Ready taken back while a copy differs, however it was set: at most every 3 s)
+    if (diffs.length && lobbyMe().ready && Date.now() - (w.unreadyAt || 0) > 3000) {
+      w.unreadyAt = Date.now();
+      Api.onlineChange({ ready: false }, true).catch(() => {});
+    }
+    const key = diffs.map((d) => `${d.uid}:${d.have}:${d.want}:${d.content ? 1 : 0}`).join(",");
+    if (key === w.key) return;
+    w.key = key;
+    const say = (t) => (Api.onlineChat ? Api.onlineChat(t.slice(0, 300)).catch(() => {}) : null);
+    if (diffs.length) {
+      // (its Try again: the mods folder and the vault read again, for a copy put right by hand)
+      Problems.raise("RF-604|" + diffs.map((d) => d.text).join(" "), "lobby", { auto: true, retry: async () => { S.mods = await Api.mods(); await loadModVault(); render(); } });
+      say("[mods] " + diffs.map((d) => (d.content ? `${d.name}: my copy differs from the lobby's (v${d.want})` : `${d.name}: I have v${d.have || "?"}, the lobby has v${d.want}`)).join("; "));
+      w.said = true;
+    } else if (w.said) {
+      say("[mods] my mods match the lobby's now");
+      w.said = false;
+      Problems.clear("lobby");
+    }
+  }
+  // (the host's: the lobby's list of mods as the host's copies are now: a version changed by an Update is sent, so the
+  // members compare with it; at most every 5 s)
+  function hostModSync() {
+    const st = S.online.lobby.setup;
+    if (st.resume || !(st.mods || []).length) return;
+    const list = st.mods.map((x) => { const m = S.mods.find((y) => y.uid === x.uid); return m && m.info ? lobbyModEntry(m) : x; });
+    const key = (a) => JSON.stringify(a.map((x) => [x.uid, lobbyModVer(x), x.content || ""]));
+    if (key(list) === key(st.mods) || Date.now() - (S.hostModSyncAt || 0) < 5000) return;
+    S.hostModSyncAt = Date.now();
+    lobbyChange({ mods: list }, false);
   }
   // (launcher 0.18.0) The Mods window's Vault part: each mod the vault has, with Install, Update or Remove, and the
   // download's bar while it comes
@@ -3766,7 +3948,9 @@
     const fromVault = missing.filter((x) => vaultModOf(x.uid));
     const where = fromVault.length === missing.length ? `Get ${missing.length > 1 ? "them" : "it"} from the vault below.`
       : `Put ${missing.length > 1 ? "them" : "it"} in your mods folder${fromVault.length ? " (or get those the vault has, below)" : ""}, then press Look for new mods.`;
-    return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b data-no-i18n>${missing.map((x) => esc((vaultModOf(x.uid) || {}).name || lobbyModName(x))).join(", ")}</b>. ${where}</div>` : ""}
+    // (0.18.4: those here in another version than the lobby's)
+    const diffs = lobby && !lobbyHost() ? lobbyModDiffs() : [];
+    return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b data-no-i18n>${missing.map((x) => esc((vaultModOf(x.uid) || {}).name || lobbyModName(x))).join(", ")}</b>. ${where}</div>` : ""}${diffs.map((d) => `<div class="mod-missing" data-moddiff="${esc(d.uid)}">${esc(d.text)}</div>`).join("")}
       ${modVaultHtml(lobby)}
       <div class="lbl">Sim mods</div>
       ${sim.length ? sim.map(row).join("") : `<p class="faint">No sim mods in your mods folder yet.${Api.openFolder ? " Open it below, put a mod's folder in it, and press Look for new mods." : ""}</p>`}
@@ -3794,7 +3978,7 @@
   }
   async function lobbyMod(uid, on) {
     const list = (S.online.lobby.setup.mods || []).filter((x) => x.uid !== uid);
-    if (on) { const m = S.mods.find((x) => x.uid === uid); list.push(m && m.info ? { uid, info: m.info } : { uid }); }
+    if (on) { const m = S.mods.find((x) => x.uid === uid); list.push(m && m.info ? lobbyModEntry(m) : { uid }); }
     await lobbyChange({ mods: list }, false);
     drawMods();
   }

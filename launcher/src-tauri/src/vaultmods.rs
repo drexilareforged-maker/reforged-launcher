@@ -10,6 +10,9 @@
 //   vault_mod_state   the download's state: { folder, name, phase, done, total, error }
 //   vault_mod_cancel  stopped; what was fetched is kept and taken up again by the next Install
 //   vault_mod_remove  a vault mod taken out of the mods folder and deleted (it can be fetched again)
+// (launcher 0.18.4) Each install that passed its checks is recorded in launcher/state/vault-mods.json (its folder's uid,
+// version and content hash), so the mods list can name the content of a vault mod as it was unpacked, and a lobby can
+// compare it with the host's; a removed one is taken out of the record.
 use crate::online::{manifest, ok, root_of};
 use crate::App;
 use sc64_online::vault::{self, Mod};
@@ -65,14 +68,50 @@ fn installed(mods: &Path, folder: &str) -> Option<(String, String)> {
     let text = fs::read_to_string(mods.join(folder).join("mod_info.lua")).ok()?;
     let f = crate::mod_info_fields(&text);
     let uid = f.get("uid").and_then(Value::as_str).unwrap_or("").to_string();
-    let version = match f.get("version") {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string().trim_end_matches(".0").to_string(),
-        _ => String::new(),
-    };
-    Some((uid, version))
+    Some((uid, version_text(f.get("version"))))
 }
 
+
+/// launcher/state/vault-mods.json: { folder: { uid, version, content } }, one per vault mod this copy unpacked
+fn record_file(root: &Path) -> PathBuf {
+    root.join("launcher").join("state").join("vault-mods.json")
+}
+
+fn read_record(root: &Path) -> serde_json::Map<String, Value> {
+    fs::read_to_string(record_file(root)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+}
+
+/// A mod's version as text, as the vault and the record write it ("2", "2.1"; a number from mod_info.lua too)
+pub(crate) fn version_text(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string().trim_end_matches(".0").to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The record changed: `entry` Some puts that folder's in (or in place of the old), None takes it out
+fn write_record(root: &Path, folder: &str, entry: Option<Value>) {
+    let mut r = read_record(root);
+    match entry {
+        Some(e) => { r.insert(folder.to_string(), e); }
+        None => { if r.remove(folder).is_none() { return; } }
+    }
+    let f = record_file(root);
+    if let Some(d) = f.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let _ = fs::write(&f, serde_json::to_string_pretty(&Value::Object(r)).unwrap_or_default());
+}
+
+/// The content hash a vault mod in `folder` was unpacked with, if the record has that folder with this uid and
+/// version (another copy put there by hand since: its version or uid differs, and nothing is claimed)
+pub(crate) fn recorded_content(root: &Path, folder: &str, uid: &str, version: &str) -> Option<String> {
+    let r = read_record(root);
+    let e = r.get(folder)?;
+    let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    (s("uid") == uid && s("version") == version && s("content").len() == 64).then(|| s("content"))
+}
 
 fn mb(n: u64) -> String {
     format!("{:.0} MB", (n as f64 / 1048576.0).max(1.0))
@@ -161,6 +200,7 @@ pub async fn vault_mod_get(app: tauri::State<'_, App>, folder: String) -> Result
         let stop = Arc::new(AtomicBool::new(false));
         *JOB.lock().unwrap() = Some(Job { folder: m.folder.clone(), name: m.name.clone(), phase: "download".into(), total: m.bytes, stop: Some(stop.clone()), ..Default::default() });
         let f = m.folder.clone();
+        let root2 = root.clone();
         std::thread::Builder::new()
             .name("sc64-vault-mod".into())
             .spawn(move || {
@@ -175,6 +215,8 @@ pub async fn vault_mod_get(app: tauri::State<'_, App>, folder: String) -> Result
                     }
                     set(&f, |j| { j.phase = "unpack".into(); j.done = 0; j.total = m.unpacked; });
                     vault::unpack(&zip, &m, &mods, &staging_dir(&mods), &mut |done, total| set(&f, |j| { j.done = done; j.total = total; }), &stop)?;
+                    // (0.18.4: unpacked and its content hash checked: recorded, for the lobbies' check)
+                    write_record(&root2, &m.folder, Some(json!({ "uid": m.uid, "version": m.version, "content": m.content })));
                     // (the zip isn't kept: the mod is unpacked, and the zip is fetched again only for another version)
                     let _ = fs::remove_file(&zip);
                     Ok(())
@@ -225,6 +267,7 @@ pub async fn vault_mod_remove(app: tauri::State<'_, App>, folder: String, uid: S
             _ => return Err("That mod isn't in your mods folder.".into()),
         }
         vault::remove(&mods, &folder, &staging_dir(&mods))?;
+        write_record(&root, &folder, None);
         let mut s = crate::read_settings(&root);
         if let Some(list) = s.get_mut("mods").and_then(Value::as_array_mut) {
             list.retain(|u| u.as_str() != Some(uid.as_str()));
@@ -275,6 +318,28 @@ mod tests {
         assert!(room_check(&cache, &zip, &mods, &m, &|_: &Path| Some(600u64 << 20)).is_err());
         // (the system can't say: no check)
         assert!(room_check(&cache, &zip, &mods, &m, &|_: &Path| None).is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // (0.18.4) the record of what was unpacked: a folder's content claimed only while its uid and version are the record's
+    #[test]
+    fn record_of_installs() {
+        let d = std::env::temp_dir().join(format!("sc64-vaultmods-test3-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let c = "ab".repeat(32);
+        assert_eq!(recorded_content(&d, "m", "u", "2"), None, "no record yet");
+        write_record(&d, "m", Some(json!({ "uid": "u", "version": "2", "content": c })));
+        write_record(&d, "n", Some(json!({ "uid": "v", "version": "1", "content": "cd".repeat(32) })));
+        assert_eq!(recorded_content(&d, "m", "u", "2"), Some(c.clone()));
+        assert_eq!(recorded_content(&d, "m", "u", "1"), None, "another version there now");
+        assert_eq!(recorded_content(&d, "m", "x", "2"), None, "another mod there now");
+        write_record(&d, "m", None);
+        assert_eq!(recorded_content(&d, "m", "u", "2"), None, "removed");
+        assert!(recorded_content(&d, "n", "v", "1").is_some(), "the other kept");
+        assert_eq!(version_text(Some(&json!(2))), "2");
+        assert_eq!(version_text(Some(&json!(2.0))), "2");
+        assert_eq!(version_text(Some(&json!(" 2.1 "))), "2.1");
+        assert_eq!(version_text(None), "");
         let _ = fs::remove_dir_all(&d);
     }
 

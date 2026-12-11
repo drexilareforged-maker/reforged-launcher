@@ -2038,13 +2038,20 @@ fn player_mods(base: &Base) -> Vec<Value> {
                 "icon": s("icon"), "ui_only": ui_only, "selectable": b("selectable", true), "exclusive": b("exclusive", false),
                 "enabled": true,
             });
-            out.push(json!({
+            let mut entry = json!({
                 "uid": uid, "name": if s("name").is_empty() { folder.clone() } else { s("name") }, "version": version,
                 "author": s("author"), "note": s("description"), "kind": if ui_only { "UI" } else { "Sim" },
                 "ui_only": ui_only, "selectable": selectable, "enabled": selectable && on.contains(&uid),
                 "folder": place, "source": str_of(&c, "name"), "info": info, "requires": uids_of("requires"), "conflicts": uids_of("conflicts"),
                 "removable": str_of(&c, "kind") == "mods",
-            }));
+            });
+            // (launcher 0.18.4: a vault mod as this copy unpacked it: its content hash, for the lobbies' check)
+            if str_of(&c, "kind") == "mods" {
+                if let Some(h) = vaultmods::recorded_content(&base.root, &folder, &uid, &vaultmods::version_text(f.get("version"))) {
+                    entry["content"] = json!(h);
+                }
+            }
+            out.push(entry);
         }
     }
     out
@@ -2672,6 +2679,14 @@ mod tests {
                    "a UI mod is on from here too (0.13.0), the one with no uid is left out");
         assert_eq!(found[0]["info"]["location"], json!("/mods/test-sim"));
         assert_eq!(found[0]["info"]["version"], json!(3));
+        // (0.18.4) a vault mod's content hash, from the record of what was unpacked, while its uid and version match
+        assert!(found[0].get("content").is_none(), "no record: no content claimed");
+        fs::create_dir_all(root.join("launcher").join("state")).unwrap();
+        let c = "ab".repeat(32);
+        fs::write(root.join("launcher").join("state").join("vault-mods.json"), json!({ "test-sim": { "uid": "test-sim-uid", "version": "3", "content": c } }).to_string()).unwrap();
+        assert_eq!(player_mods(&b)[0]["content"], json!(c));
+        fs::write(root.join("launcher").join("state").join("vault-mods.json"), json!({ "test-sim": { "uid": "test-sim-uid", "version": "2", "content": c } }).to_string()).unwrap();
+        assert!(player_mods(&b)[0].get("content").is_none(), "another version in the folder now");
         // RTS Core: the vault and the mod; the fork: no note (its session carries them)
         let m = find_engine(&root, "rts-core-engine").unwrap();
         let p = plan(&b, &m, "skirmish", &setup()).unwrap();
