@@ -73,6 +73,21 @@
     </form>
   </dialog>
 
+  <!-- ([mapgen] launcher 0.19.0: the map generator's window, drawn by app.js drawGen: a new map from a few choices,
+       or a generated map made again from its name) -->
+  <dialog id="genDialog" aria-labelledby="genTitle">
+    <form method="dialog" class="dlg">
+      <h2 id="genTitle">Generate a map</h2>
+      <p class="muted" id="genNote"></p>
+      <div id="genBody" class="gen-body"></div>
+      <div class="dlg-actions gen-actions">
+        <span class="gen-status" id="genStatus" role="status"></span>
+        <button class="btn ghost">Close</button>
+        <button type="button" class="btn primary" id="genGo">Generate</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="logDialog">
     <form method="dialog" class="dlg">
       <h2 id="logTitle">Log</h2>

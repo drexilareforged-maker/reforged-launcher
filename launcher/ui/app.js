@@ -344,7 +344,7 @@
         <button class="btn" id="openMods" title="The mods in this battle">Mods${modsOn().length ? ` · ${modsOn().length} on` : ""}</button>`)}
       ${campaignPanel()}
       <div class="play">
-        <div class="panel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></div>
+        <div class="panel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="row" style="gap:10px">${genButton("play")}<span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></span></div>
           <div class="panel-body">
             <div class="filters">
               <input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
@@ -354,13 +354,13 @@
           </div></div>
         <div style="display:grid; gap:16px">
           <div class="panel"><div class="setup-top">
-            ${m ? `<div><div class="map-spots"><img src="${esc(preview(m))}" alt="">${spotMarkers(m)}</div>
+            ${m && !m.preview ? `<div><div class="map-spots gen-noimg"><span>${m.hidden ? "Hidden until the battle" : "No preview"}</span></div></div>` /* [mapgen] (a blind generated map has none) */ : m ? `<div><div class="map-spots"><img src="${esc(preview(m))}" alt="">${spotMarkers(m)}</div>
               <div class="spot-hint">Numbers are teams. Pick a player, then click a start to move them.</div></div>` : `<div></div>`}
             <div>
               <div class="panel-title">Selected map</div>
               <h2 data-no-i18n>${esc(m ? m.name : S.map)}</h2>
               <div class="desc" data-no-i18n>${esc(m ? m.description : "")}</div>
-              <div class="facts">${m ? `<span class="tag accent">${m.km} km</span><span class="tag">${m.players} start spots</span>${m.source === "yours" ? `<span class="tag mag">Your map</span>` : ""}` : ""}</div>
+              <div class="facts">${m ? `<span class="tag accent">${m.km} km</span><span class="tag">${m.players} start spots</span>${m.source === "yours" ? `<span class="tag mag">Your map</span>` : ""}${m.generated ? `<span class="tag gold">Generated${m.generated.visibility && m.generated.visibility !== "casual" ? " · " + esc(genWord(m.generated.visibility)) : ""}</span>` : ""}` : ""}</div>
             </div></div></div>
           <div class="panel"><div class="panel-head"><span class="panel-title">Armies</span>
             <div class="presets"><button class="btn ghost" data-preset="duel">1v1 vs AI</button><button class="btn ghost" data-preset="ffa">Free for all</button><button class="btn ghost" data-preset="big">Big battle</button>
@@ -488,14 +488,14 @@
       const o = S.online;
       const vaultOk = !!(Api.vaultMaps && o && o.configured && o.user);
       const vault = S.mapTab === "vault" && vaultOk;
-      const right = vault ? "" : `${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
+      const right = vault ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
       // (0.17.0-test.2: Your maps and the Map vault as the head's tabs, the Multiplayer page's; without the vault, the page's name)
       const vn = S.vaultMaps ? S.vaultMaps.filter((v) => v.status === "approved").length : null;
       const tabs = vaultOk ? `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Maps">${[["yours", "Your maps", S.maps.length], ["vault", "Map vault", vn]].map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${(k === "vault") === vault ? "on" : ""}" data-maptab="${k}" aria-selected="${(k === "vault") === vault}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>` : "";
       if (vault) return mapVaultView(tabs);
       const maps = filteredMaps();
-      return `${tabs || pageHead("Maps", "", right, phCount(S.maps.length))}<p class="ph-note">From your own game and your maps folder. Put a downloaded map in your maps folder, then press Look for new maps. Click a map to set up a battle on it.</p>
-        ${shareFormHtml()}${S.share ? "" : ownMapsHtml()}
+      return `${tabs || pageHead("Maps", "", right, phCount(S.maps.length))}<p class="ph-note">From your own game and your maps folder. Put a downloaded map in your maps folder, as its folder or as its .zip: it shows here by itself. Click a map to set up a battle on it.</p>
+        ${mapProblemsHtml()}${shareFormHtml()}${S.share ? "" : ownMapsHtml()}
         <div class="filters">
           <input type="search" id="mapSearch" placeholder="Search ${S.maps.length} maps" value="${esc(S.filter.q)}">
           <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") + " players" : "All"}</button>`).join("")}</div>
@@ -606,6 +606,7 @@
   async function watch(file) {
     const r = ours(S.replays).find((x) => x.file === file);
     if (!r) return;
+    if (!(await genForReplay(r.file))) return;  // ([mapgen] 0.19.0)
     const res = await Api.launch({ engine: r.engine, kind: "replay", replay: r.file, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? `Opening ${r.name}…` : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
@@ -625,7 +626,7 @@
   function mapCard(m, picked = S.map, attr = "data-map") {
     return `<button class="map-card ${m.folder === picked ? "sel" : ""}" ${attr}="${esc(m.folder)}" title="${esc(m.name)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<div class="noimg"></div>`}
-      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}</div></div></button>`;
+      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div></div></button>`;
   }
   // The start positions on the map preview (the map catalog's start markers, in the order the engine hands armies
   // to the players). Row i of the armies table is start position i + 1. A map's preview is square: a map that is not
@@ -1058,6 +1059,7 @@
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
     render();
     if (view === "chat") chatEnter();
+    if (view === "maps" || view === "play") checkMaps(true);  // ([B1] 0.18.5: maps added to the folder meanwhile)
     if (view === "play") {  // (mods added to the folder meanwhile)
       Api.mods().then((mods) => {
         const changed = JSON.stringify(mods) !== JSON.stringify(S.mods);
@@ -1280,6 +1282,11 @@
     if (t.id === "lanJoin") return lanLaunch("join");
     if (t.dataset.joingame) return lanLaunch("join", t.dataset.joingame);
     if (t.dataset.getmap !== undefined) return getMap(t);
+    // [mapgen] (0.19.0) the Generate a map window, its buttons; a LAN game's generated map made here
+    if (t.dataset.genopen) return openGen(t.dataset.genopen);
+    if (t.id === "genGo") return genGo();
+    if (t.id === "genReroll") { S.gen.cfg.seed = genSeed(); genSave(); return drawGen(); }
+    if (t.dataset.genmap) { t.disabled = true; t.textContent = "Making…"; return genFromName(t.dataset.genmap).then(() => { S.lanGames = null; refreshLanGames(); }); }
     if (t.id === "mapShare") return toggleShare();
     if (t.id === "netCheck") return netCheck();
     if (t.id === "netOpen") return netPort(true);
@@ -1300,6 +1307,7 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
+    if (t.dataset.gen) return genField(t, false);  // ([mapgen] 0.19.0)
     if (t.dataset.opt) {
       S.options[t.dataset.opt] = t.value;
       if (t.dataset.opt === "ReforgedMode" && isVanilla(t.value)) S.slots.forEach((x) => { if (x.kind === "ai" && vanillaAI[x.ai]) x.ai = vanillaAI[x.ai]; });
@@ -1351,6 +1359,7 @@
   });
   document.addEventListener("input", (e) => {
     const t = e.target;
+    if (t.dataset.gen && (t.type === "text")) return genField(t, true);  // ([mapgen] 0.19.0)
     if (t.id === "mapSearch") {
       S.filter.q = t.value;
       const pos = t.selectionStart;
@@ -1554,7 +1563,8 @@
       ${list.map((g) => {
         const m = S.maps.find((x) => (x.folder || "").toLowerCase() === (g.map || "").toLowerCase());
         return `<tr><td class="cut"${g.name ? " data-no-i18n" : ""}>${esc(g.name || "Unnamed game")}</td><td data-no-i18n>${esc(g.host || "")}</td>
-          <td>${m ? esc(m.name) : `${esc(g.map || "?")} <span class="tag soon">You don't have it</span>
+          <td>${m ? esc(m.name) : isGen(g.map) && genOffered() ? `<span data-no-i18n>${esc(g.map)}</span> <span class="tag soon">A generated map</span>
+            <button class="btn ghost" data-genmap="${esc(g.map)}" title="Made on this PC from its name: the same map as the host's">Make it</button>` : `${esc(g.map || "?")} <span class="tag soon">You don't have it</span>
             <button class="btn ghost" data-getmap="${esc(g.map || "")}" data-from="${esc(g.address)}" title="From the host's launcher, if it shares its maps">Get it</button>`}</td>
           <td>${g.players != null ? esc(String(g.players)) : ""}</td><td class="faint">${esc(g.address)}${g.thisPc || (S.lan && S.lan.address && g.address.startsWith(S.lan.address + ":")) ? " (this PC)" : ""}</td>
           <td style="text-align:right"><button class="btn ghost" data-joingame="${esc(g.address)}" ${ok ? "" : "disabled"}>Join</button></td></tr>`;
@@ -1604,7 +1614,7 @@
     const waiting = l.members.filter((m) => m.id !== l.host_id && !m.ready).map((m) => m.name);
     if (waiting.length) out.push(`Waiting for ${waiting.join(", ")} to press Ready.`);
     l.members.filter((m) => l.version && m.version !== l.version).forEach((m) => out.push(`${m.name} has game version ${m.version || "unknown"}, you ${l.version}.`));
-    if (!mapOf(st.map)) out.push("You don't have this map.");
+    if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : "You don't have this map.");  // ([mapgen] 0.19.0)
     if (st.resume && !l.save_ready) out.push("The saved game is still going to the server.");
     return out;
   }
@@ -1656,7 +1666,7 @@
           ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
         <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
       </div>`;
-    const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></div>
+    const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="row" style="gap:10px">${genButton("lobby")}<span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></span></div>
         <div class="panel-body"><div class="filters"><input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
           <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div></div>
           <div class="map-grid lobby-map-grid">${maps.map((x) => mapCard(x, st.map, "data-lmap")).join("") || noMapHtml()}</div></div></div>` : "";
@@ -1815,6 +1825,7 @@
     if (problems.length) return toast(problems.join(" "), 6000);
     // (a resumed game's setup is the save's: the launcher writes it with its own copy of the save; task F)
     const session = l.setup.resume ? "GameConfig = {}\n" : Session.toLua(Session.fromLobby(l));
+    if (isGen(l.setup.map) && Api.mapgenUsed) Api.mapgenUsed(l.setup.map).catch(() => {});  // ([mapgen] 0.19.0)
     const r = await Api.onlineLaunch(session, l.setup.rev);
     if (!r.ok) toast(plainError(r.error, "Not launched."), 8000);
     else toast("Launching: every player's game starts…", 4000);
@@ -2441,6 +2452,7 @@
     toast("Fetching the replay…", 3000);
     const got = await Api.onlineReplayGet(id, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast("Could not fetch it: " + plainError(got.error, "try again in a moment."), 6000);
+    if (!(await genForReplay(got.file))) return;  // ([mapgen] 0.19.0)
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the replay…" : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
@@ -2517,9 +2529,15 @@
     if (changed && ["players", "maps"].includes(S.view)) render();
     drawUserChip();
   }
+  // (0.18.5, the release checks: the page asks with no search as it opens and with the typed one 300 ms later; the first
+  // answer could come back last and put the whole list over the search's, "No player found". Each ask is numbered and
+  // only the latest one's answer is taken.)
+  let playersAsked = 0, vaultMapsAsked = 0;
   async function loadPlayers() {
     if (!Api.onlinePlayers || !S.online || !S.online.user) return;
+    const n = ++playersAsked;
     const r = await Api.onlinePlayers(S.playerSearch || "");
+    if (n !== playersAsked) return;  // (a later ask is under way: its answer is the one shown)
     // (0.17.0-test.2: no answer keeps the list it had, and says so when it had none)
     S.playersError = r.ok ? "" : r.error || "No answer.";
     if (r.ok) S.players = r.players;
@@ -2620,6 +2638,7 @@
     toast("Fetching the live game…", 4000);
     const got = await Api.onlineLiveWatch(game, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast(plainError(got.error, "It can't be watched."), 7000);
+    if (!(await genForReplay(got.file))) return;  // ([mapgen] 0.19.0)
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, live: true, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the live game: it plays as it comes in, a few minutes behind." : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 5000 : 7000);
   }
@@ -2630,6 +2649,7 @@
     if (!Api.replaySetup) return;
     const r = await Api.replaySetup(file);
     if (!r.ok) return toast("That replay couldn't be read: " + plainError(r.error, "try again in a moment."), 6000);
+    if (isGen(r.map) && !mapOf(r.map)) await genFromName(r.map);  // ([mapgen] 0.19.0)
     const m = mapOf(r.map);
     S.map = r.map;
     const known = new Set(D.options.map((o) => o.key));
@@ -2702,6 +2722,48 @@
         : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", "Share a map you made, or one whose author allows it, from Your maps."))
         : `<div class="vault-grid">${list.map(card).join("")}</div>`}`;
   }
+  // [B1] (0.18.5) The maps in the player's maps folder that the game couldn't play, each with what to do (the launcher's
+  // own map check, main.rs maps_check: a zip it won't unpack, a map in a folder inside a folder it couldn't move up, a
+  // map whose files aren't there)
+  function mapProblemsHtml() {
+    const list = S.mapProblems || [];
+    if (!list.length) return "";
+    return `<div class="panel" id="mapProblems" style="margin-bottom:14px; border-color:var(--warn)"><div class="panel-head"><span class="panel-title">Maps in your folder the game can't use (${list.length})</span></div><div class="panel-body">
+      <table class="slots"><tbody>${list.map((p) => `<tr data-mapproblem="${esc(p.folder)}"><td style="vertical-align:top; width:30%"><b data-no-i18n>${esc(p.folder)}</b></td><td><div>${esc(p.problem || "")}</div><div class="faint" style="font-size:12.5px">${esc(p.fix || "")}</div></td></tr>`).join("")}</tbody></table>
+      <p class="faint" style="font-size:12.5px; margin:10px 0 0">A map's folder holds its _scenario.lua, _save.lua, _script.lua and .scmap files, straight inside your maps folder (Open maps folder).</p></div></div>`;
+  }
+  // [B1] (0.18.5, a player's report: a map dropped into the maps folder never showed) The maps folder looked at again:
+  // at the start, when the window comes back to the front, and when Maps or Skirmish opens. A change since the map list
+  // was made (a map added, removed, a zip dropped in) makes the list again, at once; what the launcher did to the folder
+  // (a zip unpacked, a map moved up out of a folder too deep) is said.
+  let mapsChecking = null, mapsCheckedAt = 0;
+  function checkMaps(force) {
+    if (!Api.mapsCheck) return Promise.resolve();
+    if (mapsChecking) return mapsChecking;
+    if (!force && Date.now() - mapsCheckedAt < 2500) return Promise.resolve();
+    mapsChecking = (async () => {
+      try {
+        const r = await Api.mapsCheck();
+        if (!r || !r.ok) return;
+        const before = JSON.stringify(S.mapProblems || []);
+        S.mapProblems = r.problems || [];
+        if (r.changed) {
+          const had = new Set(S.maps.map((m) => m.folder));
+          S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+          const added = S.maps.filter((m) => !had.has(m.folder));
+          const notes = (r.notes || []).slice();
+          if (added.length) notes.unshift((added.length === 1 ? "New map: " : "New maps: ") + added.map((m) => m.name).join(", "));
+          if (notes.length) toast(notes.join(" · "), 6000);
+          if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
+        }
+        if ((r.changed || before !== JSON.stringify(S.mapProblems)) && (S.view === "maps" || S.view === "play" || S.view === "home")) render();
+      } finally {
+        mapsCheckedAt = Date.now();
+        mapsChecking = null;
+      }
+    })();
+    return mapsChecking;
+  }
   function ownMapsHtml() {
     if (!Api.vaultMapShare || !(S.online && S.online.user)) return "";
     const own = S.maps.filter((m) => m.source === "yours");
@@ -2723,7 +2785,9 @@
   }
   async function loadVaultMaps() {
     if (!Api.vaultMaps || !S.online || !S.online.user) return;
+    const n = ++vaultMapsAsked;  // (0.18.5: the map vault's search, as the players' above)
     const r = await Api.vaultMaps(S.vaultMapSearch || "");
+    if (n !== vaultMapsAsked) return;
     // (0.17.0-test.2: no answer keeps the list it had, and says so on the page when it had none)
     S.vaultMapsError = r.ok ? "" : r.error || "No answer.";
     if (r.ok) { S.vaultMaps = r.maps; S.vaultAdmin = !!r.admin; }
@@ -3379,13 +3443,284 @@
     refreshOnline(true);
   }
 
+  // ---- [mapgen] (launcher 0.19.0, 2026-12-11) The map generator (src-tauri/src/mapgen.rs): a new map from a few
+  // choices (the Generate a map window: from the Skirmish page, the Maps page and the lobby host's map list), or the map
+  // a generated map's name names (a lobby's, a LAN game's, a replay's). The same name makes the same map on every PC, so
+  // only the name travels and each player's launcher makes the map itself. The generator is downloaded the first time a
+  // map is made (about 60 MB, its SHA-256 checked before it is unpacked); after that it needs no internet. ----
+  const GEN_PREFIX = "neroxis_map_generator_";
+  const isGen = (name) => /^neroxis_map_generator_\d{1,4}\.\d{1,4}\.\d{1,4}_[a-z2-7]{1,13}_[a-z2-7]{1,20}(_[a-z2-7]{1,13})?$/.test(String(name || ""));
+  const GEN_SIZES = [256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024];
+  const genKm = (s) => String(Math.round((s / 51.2) * 100) / 100);
+  const GEN_KINDS = [
+    ["casual", "Casual", "Everything below can be chosen. The map and its preview show in the launcher."],
+    ["tournament", "Tournament", "All random but the spawns, teams and size; the time it was made is mixed in."],
+    ["blind", "Blind", "As Tournament, and its preview, starts and resources stay hidden until the battle."],
+    ["unexplored", "Unexplored", "As Blind, and the map stays dark until your units explore it."],
+  ];
+  const GEN_DEFAULT = { kind: "casual", spawns: 6, teams: 2, size: 512, symmetry: "", fixedSeed: false, seed: "", style: "", custom: false,
+    biome: "", terrain: "", resource: "", prop: "", reclaim: "", resources: "", count: 1, name: "" };
+  S.gen = { cfg: Object.assign({}, GEN_DEFAULT, store.get("genCfg", {})), info: null, lists: null, busy: "", error: "", for: "play", made: {}, job: null };
+  const genSave = () => store.set("genCfg", S.gen.cfg);
+  const genVersion = () => (S.gen.info && S.gen.info.newest) || null;
+  const genOf = (v) => ((S.gen.info && S.gen.info.versions) || []).find((x) => x.version === v);
+  const genOffered = () => !!(Api.mapgenMake && S.gen.info && (S.gen.info.versions || []).length);
+  // (a generator's words said as they are; a download's coded error as the page says those)
+  const genError = (e) => (coded(e) ? plainError(e, "try again in a moment.") : String(e || "That didn't work."));
+  const GEN_WORDS = { EARLYAUTUMN: "Early Autumn", WINDINGRIVER: "Winding River" };
+  const genWord = (w) => GEN_WORDS[w] || String(w).toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  const genButton = (where) => (genOffered() ? `<button type="button" class="btn ghost ${where === "maps" ? "" : "tiny"}" data-genopen="${where}" title="A new map from the map generator">Generate a map</button>` : "");
+
+  // (what the launcher knows of the generator: its versions, downloaded or not; the first ask a start also clears
+  // generated maps unused for 30 days, and the map list is read again when it did)
+  async function genInfo() {
+    if (!Api.mapgenInfo) return null;
+    const r = await Api.mapgenInfo().catch(() => null);
+    if (r && r.ok) {
+      S.gen.info = r;
+      if (r.catalog) S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return S.gen.info;
+  }
+  // (the generator `version` downloaded and checked, when it isn't here yet)
+  async function genEnsure(version) {
+    const v = genOf(version);
+    if (!v || v.installed) return { ok: true };  // (a version this launcher doesn't know: mapgen_make says so)
+    S.gen.busy = `Downloading the map generator (${mb(v.bytes)}, once)…`;
+    genStatus();
+    const r = await Api.contentInstall(v.id).catch((e) => ({ ok: false, error: String(e) }));
+    await genInfo();
+    if (Api.content) S.content = await Api.content().catch(() => S.content);
+    if (!r.ok) S.gen.busy = "";
+    return r;
+  }
+  // A map made, one after another (the generator takes a few GB of memory while it runs): from the window's choices, or
+  // from a name ({ name }). The map list is read again after.
+  function genMake(config) {
+    const run = async () => {
+      if (!S.gen.info) await genInfo();
+      const version = config.name ? config.name.slice(GEN_PREFIX.length).split("_")[0] : genVersion();
+      const got = await genEnsure(version);
+      if (!got.ok) return got;
+      S.gen.busy = config.name ? "Making the map from its name… A few seconds; a 20 km map up to half a minute."
+        : config.count > 1 ? `Making ${config.count} maps… A few seconds each.` : "Making the map… A few seconds; a 20 km map up to half a minute.";
+      genStatus();
+      const r = await Api.mapgenMake(Object.assign({ version }, config)).catch((e) => ({ ok: false, error: String(e) }));
+      S.gen.busy = "";
+      if (r.ok) S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+      return r;
+    };
+    const p = (S.gen.job || Promise.resolve()).then(run, run);
+    S.gen.job = p.catch(() => null);
+    return p;
+  }
+  // The generated map `name` made on this PC when it isn't here (a lobby's, a LAN game's, a replay's): true once it is.
+  // One try a name a start; its state for the lobby's words (genMissingText).
+  const genRuns = {};
+  function genFromName(name) {
+    if (mapOf(name)) return Promise.resolve(true);
+    if (!isGen(name) || !Api.mapgenMake) return Promise.resolve(false);
+    if (genRuns[name]) return genRuns[name];
+    S.gen.made[name] = { state: "making" };
+    genRuns[name] = (async () => {
+      const r = await genMake({ name });
+      S.gen.made[name] = r.ok ? { state: "done" } : { state: "failed", error: genError(r.error) };
+      if (!r.ok) toast("The generated map couldn't be made: " + genError(r.error), 9000);
+      else toast("The generated map is made.", 3000);
+      if (S.view === "multiplayer" && inLobby()) redrawLobby(); else render();
+      return !!r.ok;
+    })();
+    return genRuns[name];
+  }
+  // (a lobby's generated map not here yet, in words)
+  function genMissingText(name) {
+    const s = S.gen.made[name];
+    if (s && s.state === "failed") return `This generated map couldn't be made here: ${s.error}`;
+    return S.gen.busy && s && s.state === "making" ? S.gen.busy : "Making this generated map from its name…";
+  }
+  // (a replay's map, when it is a generated one not here: made first)
+  async function genForReplay(file) {
+    if (!Api.replaySetup || !Api.mapgenMake) return true;
+    const r = await Api.replaySetup(file).catch(() => null);
+    if (!r || !r.ok || !isGen(r.map) || mapOf(r.map)) return true;
+    toast("Making the replay's generated map first…", 5000);
+    return genFromName(r.map);
+  }
+
+  // --- the Generate a map window ---
+  async function openGen(where) {
+    S.gen.for = where || "play";
+    S.gen.error = "";
+    const d = $("#genDialog");
+    // (Enter in a field makes the map, as the window's button: not the form's Close)
+    d.onkeydown = (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); genGo(); } };
+    d.showModal();
+    drawGen();
+    await genInfo();
+    if (genOf(genVersion()) && genOf(genVersion()).installed && !S.gen.lists) await genLists();
+    drawGen();
+  }
+  async function genLists() {
+    const r = await Api.mapgenLists(genVersion()).catch(() => null);
+    if (r && r.ok) S.gen.lists = r;
+  }
+  const genOpt = (value, label, current) => `<option value="${esc(value)}" ${String(value) === String(current) ? "selected" : ""}>${esc(label)}</option>`;
+  // (a list's choice: Random first, then the generator's own words)
+  const genSelect = (key, label, list, extra = "") => {
+    const c = S.gen.cfg;
+    const words = list || [];
+    const have = !c[key] || words.includes(c[key]);
+    return `<label><span class="lbl">${label}</span><select data-gen="${key}" ${extra}>${genOpt("", "Random", c[key])}${words.map((w) => genOpt(w, genWord(w), c[key])).join("")}${have ? "" : genOpt(c[key], genWord(c[key]), c[key])}</select></label>`;
+  };
+  const genDensity = (key, label) => {
+    const c = S.gen.cfg;
+    return `<label><span class="lbl">${label}</span><select data-gen="${key}">${genOpt("", "Random", c[key])}${[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map((d) => genOpt(String(d), d === 0 ? "0 (least)" : d === 1 ? "1 (most)" : String(d), c[key])).join("")}</select></label>`;
+  };
+  function drawGen() {
+    const d = $("#genDialog");
+    if (!d || !d.open) return;
+    const c = S.gen.cfg, info = S.gen.info, lists = S.gen.lists || {};
+    const v = genOf(genVersion());
+    const byName = !!c.name.trim();
+    const casual = c.kind === "casual" && !byName;
+    const spawns = [];
+    for (let n = 2; n <= 16; n++) if (!c.teams || n % c.teams === 0) spawns.push(n);
+    const teams = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    const kind = GEN_KINDS.find((k) => k[0] === c.kind) || GEN_KINDS[0];
+    const left = (info && info.left_out) || [];
+    $("#genNote").innerHTML = !info ? "Looking for the map generator…"
+      : !v ? "This launcher has no map generator for this PC."
+      : `<span>The community's map generator, version ${esc(v.version)}.</span> <span>${v.installed ? "It's on this PC: maps are made without the internet." : `It's downloaded the first time you make a map (${esc(mb(v.bytes))}, once) and checked before it's used.`}</span> <span>Every player makes the same map from its name, so other players get it without a download.</span>`;  // (each sentence on its own, for the translation: lang/ru.json)
+    $("#genBody").innerHTML = `
+      <fieldset class="gen-fs" ${byName ? "disabled" : ""}>
+        <div class="gen-grid">
+          <label><span class="lbl">Spawns</span><select data-gen="spawns">${spawns.map((n) => genOpt(n, String(n), c.spawns)).join("")}</select></label>
+          <label><span class="lbl">Teams</span><select data-gen="teams">${teams.map((n) => genOpt(n, n ? String(n) : "No teams", c.teams)).join("")}</select></label>
+          <label><span class="lbl">Map size</span><select data-gen="size">${GEN_SIZES.map((s) => genOpt(s, genKm(s) + " km", c.size)).join("")}</select></label>
+          <label><span class="lbl">Type</span><select data-gen="kind" title="${esc(kind[2])}">${GEN_KINDS.map(([k, n]) => genOpt(k, n, c.kind)).join("")}</select></label>
+        </div>
+        <p class="faint gen-hint">${esc(kind[2])}</p>
+        <fieldset class="gen-fs" ${casual ? "" : "disabled"}>
+          <div class="gen-grid">
+            ${genSelect("symmetry", "Symmetry", lists.symmetries)}
+            <label class="gen-wide"><span class="lbl">Seed</span><span class="row gen-seed"><input type="checkbox" data-gen="fixedSeed" ${c.fixedSeed ? "checked" : ""} aria-label="Use a fixed seed" title="Use a fixed seed">
+              <input type="text" data-gen="seed" value="${esc(c.seed)}" placeholder="Random" maxlength="20" ${c.fixedSeed ? "" : "disabled"} inputmode="numeric">
+              <button type="button" class="btn ghost tiny" id="genReroll" ${c.fixedSeed ? "" : "disabled"} title="A new random seed">Reroll</button></span></label>
+            ${genSelect("style", "Map style", lists.styles, c.custom ? "disabled" : "")}
+            <label><span class="lbl">How many</span><select data-gen="count" ${c.fixedSeed ? "disabled" : ""}>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => genOpt(n, String(n), c.fixedSeed ? 1 : c.count)).join("")}</select></label>
+          </div>
+          <label class="gen-check"><input type="checkbox" data-gen="custom" ${c.custom ? "checked" : ""}> Use a custom style instead</label>
+          <fieldset class="gen-fs" ${c.custom ? "" : "disabled"}>
+            <div class="gen-grid">
+              ${genSelect("terrain", "Terrain", lists.terrain_styles)}
+              ${genSelect("biome", "Biome", lists.biomes || (info && info.safe_biomes))}
+              ${genSelect("resource", "Resources", lists.resource_styles)}
+              ${genDensity("resources", "Resource density")}
+              ${genSelect("prop", "Props", lists.prop_styles)}
+              ${genDensity("reclaim", "Reclaim density")}
+            </div>
+          </fieldset>
+          ${v && !v.installed ? `<p class="faint gen-hint">The styles, terrains and the rest are listed once the generator is here; until then each is random.</p>` : ""}
+        </fieldset>
+      </fieldset>
+      <div class="gen-name">
+        <label><span class="lbl">Or make a map again from its name</span>
+          <input type="text" data-gen="name" value="${esc(c.name)}" placeholder="neroxis_map_generator_(version)_(seed)_(options)" maxlength="100" spellcheck="false" data-no-i18n
+            title="The name of a generated map: neroxis_map_generator_(version)_(seed)_(options). The same name makes the same map."></label>
+      </div>
+      ${left.length ? `<p class="faint gen-hint"><span>Not offered: the biomes ${esc(left.map(genWord).join(", "))}.</span> <span>They need art the original game doesn't have.</span> <span>A map that would need it isn't kept: a random one is made again with another seed.</span></p>` : ""}`;
+    genStatus();
+  }
+  function genStatus() {
+    const s = $("#genStatus"), go = $("#genGo");
+    if (!s || !go) return;
+    s.textContent = S.gen.busy || S.gen.error || "";
+    s.classList.toggle("bad", !S.gen.busy && !!S.gen.error);
+    const v = genOf(genVersion());
+    go.disabled = !!S.gen.busy || !v;
+    go.textContent = S.gen.cfg.name.trim() ? "Make this map" : (v && !v.installed ? "Download and generate" : "Generate");
+  }
+  // (a field changed: kept, and the rows that hang on it drawn again; a text field's only kept, so typing isn't broken)
+  function genField(t, typing) {
+    const c = S.gen.cfg, k = t.dataset.gen;
+    if (t.type === "checkbox") c[k] = t.checked;
+    else if (["spawns", "teams", "size", "count"].includes(k)) c[k] = +t.value;
+    else c[k] = t.value;
+    if (k === "teams" && c.teams && c.spawns % c.teams) c.spawns = Math.max(c.teams, Math.min(16, Math.ceil(c.spawns / c.teams) * c.teams));
+    if (k === "fixedSeed" && c.fixedSeed && !String(c.seed).trim()) c.seed = genSeed();
+    S.gen.error = "";
+    genSave();
+    if (typing) {
+      // (the name field turns the rest off as soon as it has text)
+      if (k === "name") { const f = $("#genBody .gen-fs"); if (f) f.disabled = !!c.name.trim(); genStatus(); }
+      return;
+    }
+    drawGen();
+  }
+  // (a random seed: a whole number, as the generator's own are, 64 bits signed)
+  function genSeed() {
+    const a = new Uint32Array(2);
+    crypto.getRandomValues(a);
+    return BigInt.asIntN(64, (BigInt(a[0]) << 32n) | BigInt(a[1])).toString();
+  }
+  // (the window's choices as the launcher's command takes them)
+  function genConfig() {
+    const c = S.gen.cfg;
+    if (c.name.trim()) return { name: c.name.trim() };
+    const out = { spawns: c.spawns, teams: c.teams, size: c.size, count: c.kind === "casual" && c.fixedSeed ? 1 : c.count };
+    if (c.kind !== "casual") return Object.assign(out, { visibility: c.kind });
+    if (c.fixedSeed) {
+      if (!/^-?\d{1,19}$/.test(String(c.seed).trim())) return { error: "The seed is a whole number (up to 19 digits)." };
+      out.seed = String(c.seed).trim();
+    }
+    if (c.symmetry) out.symmetry = c.symmetry;
+    if (c.custom) {
+      const num = (x) => (x === "" || x == null ? null : +x);
+      out.custom = { biome: c.biome || null, terrain: c.terrain || null, resource: c.resource || null, prop: c.prop || null,
+        reclaim: num(c.reclaim), resources: num(c.resources) };
+    } else if (c.style) out.style = c.style;
+    return out;
+  }
+  async function genGo() {
+    if (S.gen.busy) return;
+    const config = genConfig();
+    if (config.error) { S.gen.error = config.error; return genStatus(); }
+    if (config.name && !isGen(config.name)) { S.gen.error = "That isn't a generated map's name: neroxis_map_generator_(version)_(seed)_(options), in small letters."; return genStatus(); }
+    S.gen.error = "";
+    const r = await genMake(config);
+    if (!r.ok) {
+      S.gen.error = genError(r.error);
+      genStatus();
+      if (!genOf(genVersion()) || !S.gen.lists) { await genLists(); drawGen(); }
+      return;
+    }
+    if (!S.gen.lists) await genLists();
+    const made = r.maps || [];
+    const first = made[0];
+    $("#genDialog").close();
+    if (first && S.gen.for === "lobby" && lobbyHost()) {
+      S.lobbyMaps = false;
+      await lobbyChange({ map: first, spots: Math.max(2, (mapOf(first) || {}).players || 2) }, false);
+    } else if (first) {
+      S.map = first;
+      fitSlots();
+      save();
+      if (made.length > 1) S.filter.q = "Generated";
+      if (S.gen.for === "maps") go("play"); else render();
+    }
+    const m = mapOf(first);
+    toast(`${made.length > 1 ? `${made.length} maps made: the list shows the generated ones, the first picked` : `Made: ${m ? m.name : first}`}${r.dropped ? ` (${r.dropped} made again: they needed art the game doesn't have)` : ""}.`, 6000);
+  }
+
   // --- the lobby's map and mods: from the vault, or from the host's launcher ---
   async function fetchMissing() {
     if (!inLobby() || !Api.onlineWant) return;
     const l = S.online.lobby, st = l.setup, key = l.id + ":" + st.map + ":" + (st.mods || []).map((x) => x.uid).join(",");
     if (S.askedFor === key) return;
     S.askedFor = key;
-    if (!mapOf(st.map)) {
+    // [mapgen] (a generated map: made here from its name, never asked of the vault or the host's launcher)
+    if (!mapOf(st.map) && isGen(st.map) && Api.mapgenMake) genFromName(st.map);
+    else if (!mapOf(st.map)) {
       let fromVault = false;
       if (Api.vaultMaps) {
         const v = await Api.vaultMaps(st.map);
@@ -3572,7 +3907,7 @@
       const r = await Api.contentInstall(c.id).catch((e) => ({ ok: false, error: String(e) }));
       if (!r.ok) {
         // (0.18.3: kept with its code for the dock; RF-405's window has "Use a file I downloaded")
-        S.contentError = coded(r.error) ? r.error : "RF-405|" + (r.error || "");
+        S.contentError = coded(r.error) ? r.error : (c.code || "RF-405") + "|" + (r.error || "");  // ([mapgen] 0.19.0: its own code)
         Problems.raise(S.contentError, "content", { retry: () => installContent(id) });
         toast("Not done: " + plainError(S.contentError, "try again in a moment."), 9000);
         break;
@@ -3687,6 +4022,7 @@
     // (flow fields, 2026-12-09: skirmishOptions, the options this page offers; Pathfinding left out where it is not offered)
     const config = { map: S.map, playerName: S.playerName, slots: S.slots, options: skirmishOptions(), fullscreen: S.fullscreen, size: S.size,
       engine: S.engine, kind: launchKind(e), mods: modsOn().map((m) => ({ uid: m.uid, info: m.info })) };
+    if (isGen(S.map) && Api.mapgenUsed) Api.mapgenUsed(S.map).catch(() => {});  // ([mapgen] 0.19.0)
     const r = await Api.launch(config);
     if (r.preview) {
       $("#launchNote").textContent = "Opened in a browser, so nothing starts. In the installed launcher this session file is written and the game starts straight into the battle.";
@@ -3710,7 +4046,8 @@
       toast(plainError(r.error, "The maps could not be read"), 6000);
     } else {
       S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
-      toast(r.said || "Maps read again");
+      S.mapProblems = r.problems || S.mapProblems || [];  // ([B1] 0.18.5)
+      toast([r.said || "Maps read again"].concat(r.notes || []).join(" · "), (r.notes || []).length ? 6000 : 2600);
     }
     render();
   }
@@ -3732,7 +4069,7 @@
   function lobbyMissing() {
     const st = S.online.lobby.setup;
     const out = [];
-    if (!mapOf(st.map)) out.push("You don't have this map.");
+    if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : "You don't have this map.");  // ([mapgen] 0.19.0)
     (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => {
       const v = vaultModOf(x.uid);
       out.push(v ? `You don't have the mod “${v.name}”: get it from the vault (${mbOf(v.bytes)}).` : `You don't have the mod “${lobbyModName(x)}”.`);
@@ -3999,6 +4336,7 @@
       Api.logs ? Api.logs() : [], Api.content ? Api.content() : []]);
     if (Api.onlineInfo) S.online = await Api.onlineInfo();
     loadMe();  // (0.17: the player's rating at the side bar's foot)
+    genInfo().then((g) => { if (g && (g.catalog || (g.versions || []).length) && ["play", "maps", "home"].includes(S.view)) render(); });  // ([mapgen] 0.19.0)
     // (Launcher-Test.bat, for the developer, 2026-12-08: battles and the campaign start the test game build, with its own
     // settings, replays and saves (releases/test-profile), when the test engine's manifest is here; players have none)
     const testEngine = S.engines.find((e) => e.id === ENGINE + "-test" && installed(e));
@@ -4041,6 +4379,10 @@
     chatEnsure();
     setInterval(chatEnsure, 4000);
     window.addEventListener("focus", () => { if (S.view === "chat") chatMarkRead().then(drawChat); });
+    // ([B1] 0.18.5) the maps folder looked at now (maps dropped in while the launcher was closed) and each time the window
+    // comes back (the player was in Explorer)
+    checkMaps(true);
+    window.addEventListener("focus", () => checkMaps(false));
     // (0.13.0: the players muted here are hidden in battle too: the game gets them at the launch)
     if (Api.setMuted) Api.setMuted(S.mutedNames);
     const wv =window.__TAURI__ && window.__TAURI__.webview && window.__TAURI__.webview.getCurrentWebview ? window.__TAURI__.webview.getCurrentWebview() : null;

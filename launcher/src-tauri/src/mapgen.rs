@@ -1,0 +1,751 @@
+// The map generator (launcher 0.19.0; builder mapgen, 2026-12-11; Q4 of archive/faf-parity/PLAN.md, the clean-room
+// notes archive/faf-clean-room/mapgen.md): the community's map generator, the Neroxis Map Generator project (MIT; Java,
+// its standalone build carrying its own runtime), used as it is, as a separate program. Nothing of it is shipped: each
+// player's launcher downloads the exact release a content manifest names (launcher/content/mapgen-<version>.json, kind
+// "tool" with a "mapgen" part) from the project's GitHub release, checks its SHA-256 before anything is unpacked
+// (main.rs install_content), and unpacks it into engines/neroxis-mapgen/<version>/app, the archive kept beside it.
+//
+// One map for every player: a generated map's name holds everything that made it (the generator's version, its seed
+// and its options, base-32), so the same name gives the byte-identical map on every PC (checked here: the same name
+// twice, into two folders, every file's SHA-256 equal). Only the name travels: a lobby's setup, a LAN game's listing, a
+// replay's header. Each player's launcher makes the map itself from the name; no map file passes between players, so
+// the server's lobby rule (vault maps and approved mods only, server/src/safety.rs) stays as it is.
+//
+// Where the maps go: <project>/maps-generated, a folder of their own (play/paths.lua's GeneratedMaps, written at every
+// launch by the engine manifest; play/init_play.lua mounts it at /maps after the game's maps and the player's). With a
+// game build whose init file doesn't mount it yet, the player's own maps folder instead (the game mounts that one).
+//
+// The art check: five of the generator's thirteen biomes (Brimstone, EarlyAutumn, Prayer, Sunset, WindingRiver) name
+// textures, props or a terrain shader that only FAF's own game files have. Every map made is checked before it is kept:
+// each game path its .scmap and Lua files name must be in the original game's archives (or in the map's own folder), and
+// its terrain shader one the original game has. A new map with a random seed that fails is made again with another
+// (up to 8 times); a map made from a name, or with a fixed seed, that fails is not kept, and the player is told why. The
+// custom style's biome list offers only the eight the original game has.
+//
+// Linux (later): the same code; a manifest with "os": "linux" for neroxis-generator-linux-<v>.tar.gz (67,720,119
+// bytes, SHA-256 df6cec597ca9db8cb9b51245c3a6103f0a4fe3c8cfd7041519d76d160dce9955 for 1.23.0), its "exe" bin/neroxis-
+// generator and its "cwd" lib (its Java options name runtime/ by a path from the working folder, as on Windows, where
+// the working folder is the one with neroxis-generator.exe). There it is stopped by its process id (kill -9): to be
+// checked with the Linux build, as is the download's unpacking (a .tar.gz, by the system's tar).
+//
+// Commands (the page's api.js):
+//   mapgen_info              the generator versions this launcher knows, which are downloaded, the folder, the biomes
+//                            left out; generated maps unused for 30 days are removed (once a start)
+//   mapgen_lists version     the generator's own option lists (asked of it once, kept in launcher/cache)
+//   mapgen_make config       a new map ({ spawns, teams, size, visibility, seed?, symmetry?, style? | custom?, count })
+//                            or the map of a name ({ name }); then the map catalog made again
+//   mapgen_used name         a generated map played (kept from the 30-day clean-up)
+use crate::online::{ok, root_of};
+use crate::{fill, find_game, load_dir, make_catalog_full, str_of, App, Base};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+pub const PREFIX: &str = "neroxis_map_generator_";
+/// The biomes the original game has every file of (checked 2026-12-11 against the install's archives, one map each)
+pub const SAFE_BIOMES: [&str; 8] = ["CRYSTALLINE", "DESERT", "FRITHEN", "MARS", "MOONLIGHT", "STONES", "SYRTIS", "WONDER"];
+/// The biomes that need FAF's own art (its Ancient-Earth environment, a mirrored sky cube, the Terrain250 shader and its
+/// wave textures), never offered
+pub const LEFT_OUT: [&str; 5] = ["BRIMSTONE", "EARLYAUTUMN", "PRAYER", "SUNSET", "WINDINGRIVER"];
+/// The original game's terrain shaders a map may name (its effects/terrain.fx)
+const SHADERS: [&str; 2] = ["TTerrain", "TTerrainXP"];
+const VISIBILITY: [&str; 3] = ["tournament", "blind", "unexplored"];
+/// A generated map not played or made for this long is removed (it is made again from its name when needed)
+pub const KEEP_DAYS: u64 = 30;
+/// One map's time at most (FAF's client: 3 minutes)
+const LIMIT_PER_MAP: Duration = Duration::from_secs(180);
+const REROLLS: u32 = 8;
+#[cfg(windows)]
+const BELOW_NORMAL: u32 = 0x0000_4000;
+
+static ONE: Mutex<()> = Mutex::new(());
+static ARCHIVES: Mutex<Option<(PathBuf, Arc<HashSet<String>>)>> = Mutex::new(None);
+static CLEANED: Mutex<bool> = Mutex::new(false);
+
+// --- the name ---
+
+/// What a generated map's name says: its generator's version, and its options as the generator wrote them (spawns,
+/// size / 64, teams, then for casual maps the symmetry and style, for the competitive types the type); a time part
+/// only for the competitive types (tournament, blind, unexplored)
+#[derive(Debug, PartialEq)]
+pub struct Name {
+    pub version: String,
+    pub options: Vec<u8>,
+    pub timed: bool,
+}
+
+fn b32(s: &str) -> Option<Vec<u8>> {
+    let (mut bits, mut n, mut out) = (0u32, 0u32, Vec::new());
+    for c in s.bytes() {
+        let v = match c {
+            b'a'..=b'z' => c - b'a',
+            b'2'..=b'7' => c - b'2' + 26,
+            _ => return None,
+        };
+        bits = (bits << 5) | v as u32;
+        n += 5;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+            bits &= (1 << n) - 1;
+        }
+    }
+    Some(out)
+}
+
+fn b32_part(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s.bytes().all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c))
+}
+
+pub fn version_of(v: &str) -> Option<(u32, u32, u32)> {
+    let p: Vec<&str> = v.split('.').collect();
+    if p.len() != 3 || p.iter().any(|x| x.is_empty() || x.len() > 4 || !x.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    Some((p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?))
+}
+
+/// The name read, or None when it isn't a generated map's name as the generator writes them (lower case,
+/// neroxis_map_generator_<version>_<seed>_<options>[_<time>])
+pub fn parse_name(name: &str) -> Option<Name> {
+    let rest = name.strip_prefix(PREFIX)?;
+    let parts: Vec<&str> = rest.split('_').collect();
+    if !(3..=4).contains(&parts.len()) || version_of(parts[0]).is_none() || !b32_part(parts[1], 13) || !b32_part(parts[2], 20) {
+        return None;
+    }
+    if parts.len() == 4 && !b32_part(parts[3], 13) {
+        return None;
+    }
+    Some(Name { version: parts[0].to_string(), options: b32(parts[2])?, timed: parts.len() == 4 })
+}
+
+pub fn is_generated(folder: &str) -> bool {
+    parse_name(folder).is_some()
+}
+
+/// The name's facts for the page: version, spawns, size in map units, teams, type
+pub fn name_facts(name: &str) -> Option<Value> {
+    let n = parse_name(name)?;
+    let at = |i: usize, d: u32| n.options.get(i).map(|&b| b as u32).unwrap_or(d);
+    let kind = if n.timed { VISIBILITY.get(at(3, 0) as usize).copied().unwrap_or("tournament") } else { "casual" };
+    Some(json!({ "version": n.version, "spawns": at(0, 6), "size": at(1, 8) * 64, "teams": at(2, 2), "visibility": kind }))
+}
+
+// --- the manifests: one a version, this PC's system ---
+
+fn os_ok(c: &Value) -> bool {
+    c.get("os").and_then(Value::as_str).map_or(true, |o| o == std::env::consts::OS)
+}
+
+pub fn manifests(root: &Path) -> Vec<Value> {
+    let mut list: Vec<Value> = load_dir(&root.join("launcher").join("content"))
+        .into_iter()
+        .filter_map(|(_, r)| r.ok())
+        .filter(|c| c.get("mapgen").map_or(false, Value::is_object) && os_ok(c) && version_of(str_of(c, "version")).is_some())
+        .collect();
+    list.sort_by_key(|c| std::cmp::Reverse(version_of(str_of(c, "version"))));
+    list
+}
+
+fn manifest_for(root: &Path, version: &str) -> Result<Value, String> {
+    let all = manifests(root);
+    if let Some(m) = all.iter().find(|c| str_of(c, "version") == version) {
+        return Ok(m.clone());
+    }
+    let newest = all.first().map(|c| str_of(c, "version").to_string()).unwrap_or_default();
+    match (version_of(version), version_of(&newest)) {
+        (Some(v), Some(n)) if v > n => Err(format!("This map was made by map generator {}. This launcher has {}: update the launcher to make it.", version, newest)),
+        (Some(_), Some(_)) => Err(format!("This map was made by map generator {}, which this launcher no longer has ({} now).", version, newest)),
+        _ => Err("This launcher has no map generator.".into()),
+    }
+}
+
+// (the program and its folder, from the manifest's placeholders)
+fn program(root: &Path, m: &Value) -> Result<(PathBuf, PathBuf), String> {
+    let v = Base::light(root).vars();
+    let g = &m["mapgen"];
+    let exe = PathBuf::from(fill(str_of(g, "exe"), &v)?);
+    let cwd = PathBuf::from(fill(str_of(g, "cwd"), &v)?);
+    let engines = root.join("engines");
+    if !crate::inside(&engines, &exe) || !crate::inside(&engines, &cwd) {
+        return Err("The map generator's manifest names a program outside the engines folder.".into());
+    }
+    Ok((exe, cwd))
+}
+
+// --- the folder ---
+
+/// Whether the game build mounts <project>/maps-generated (its init file reads GeneratedMaps); no init file yet (the
+/// game not installed): taken as yes, a build that comes from now on does
+fn game_mounts_it(root: &Path) -> bool {
+    match fs::read_to_string(root.join("releases").join("play").join("init_play.lua")) {
+        Ok(t) => t.contains("GeneratedMaps"),
+        Err(_) => true,
+    }
+}
+
+pub fn generated_dir(root: &Path) -> PathBuf {
+    if game_mounts_it(root) {
+        return root.join("maps-generated");
+    }
+    crate::documents_dir().map(|d| crate::vault_dir(&d).join("maps")).unwrap_or_else(|| root.join("maps-generated"))
+}
+
+/// The folder only when it is a folder of its own (not the player's maps folder): the catalog's third source
+pub fn own_dir(root: &Path) -> Option<PathBuf> {
+    game_mounts_it(root).then(|| root.join("maps-generated"))
+}
+
+// --- the art check ---
+
+// The names in a zip (the game's .scd archives are zips): its central directory read, nothing unpacked
+fn zip_names(path: &Path) -> std::io::Result<Vec<String>> {
+    use std::io::{Seek, SeekFrom};
+    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a zip");
+    let mut f = fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let tail = len.min(65_557);
+    f.seek(SeekFrom::Start(len - tail))?;
+    let mut buf = vec![0u8; tail as usize];
+    f.read_exact(&mut buf)?;
+    let at = (0..buf.len().saturating_sub(21)).rev().find(|&i| buf[i..i + 4] == [0x50, 0x4b, 5, 6]).ok_or_else(bad)?;
+    let u16_at = |b: &[u8], i: usize| b.get(i..i + 2).map(|x| u16::from_le_bytes([x[0], x[1]]) as usize);
+    let u32_at = |b: &[u8], i: usize| b.get(i..i + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as u64);
+    let count = u16_at(&buf, at + 10).ok_or_else(bad)?;
+    let size = u32_at(&buf, at + 12).ok_or_else(bad)?;
+    let offset = u32_at(&buf, at + 16).ok_or_else(bad)?;
+    if offset + size > len || size > 256 << 20 {
+        return Err(bad());
+    }
+    f.seek(SeekFrom::Start(offset))?;
+    let mut cd = vec![0u8; size as usize];
+    f.read_exact(&mut cd)?;
+    let mut names = Vec::with_capacity(count);
+    let mut i = 0;
+    while names.len() < count && cd.get(i..i + 4) == Some(&[0x50, 0x4b, 1, 2]) {
+        let (Some(nl), Some(el), Some(cl)) = (u16_at(&cd, i + 28), u16_at(&cd, i + 30), u16_at(&cd, i + 32)) else { break };
+        let Some(name) = cd.get(i + 46..i + 46 + nl) else { break };
+        names.push(String::from_utf8_lossy(name).into_owned());
+        i += 46 + nl + el + cl;
+    }
+    Ok(names)
+}
+
+/// Every file in the game's own archives (gamedata/*.scd), as "/path/in/lower/case"; read once a start
+fn game_files(game: &Path) -> Arc<HashSet<String>> {
+    let mut kept = ARCHIVES.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((g, set)) = kept.as_ref() {
+        if g == game {
+            return set.clone();
+        }
+    }
+    let mut set = HashSet::new();
+    for e in fs::read_dir(game.join("gamedata")).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().map_or(false, |x| x.eq_ignore_ascii_case("scd")) {
+            for n in zip_names(&p).unwrap_or_default() {
+                set.insert(format!("/{}", n.replace('\\', "/").to_ascii_lowercase()));
+            }
+        }
+    }
+    let set = Arc::new(set);
+    *kept = Some((game.to_path_buf(), set.clone()));
+    set
+}
+
+/// What a map made needs that the game lacks: every game path its files name not in the game's archives nor in its own
+/// folder, and a terrain shader the original game doesn't have. Empty: the original game has all of it.
+pub fn missing_art(dir: &Path, name: &str, have: &HashSet<String>) -> Vec<String> {
+    let paths = regex::bytes::Regex::new(r"(?i-u)/(?:env|textures|maps|lua|meshes|effects|units|props)/[\x20-\x7e]+?\.(?:dds|bp|fx|scmap|lua)").unwrap();
+    let shader = regex::bytes::Regex::new(r"(?-u)(?:^|[^A-Za-z0-9_])(T?Terrain[A-Za-z0-9]*)\x00").unwrap();
+    let own = format!("/maps/{}/", name.to_ascii_lowercase());
+    let mut missing = Vec::new();
+    let mut seen = HashSet::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let file = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if !(file.ends_with(".scmap") || file.ends_with(".lua")) || !e.path().is_file() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(e.path()) else { continue };
+        for m in paths.find_iter(&bytes) {
+            let p = String::from_utf8_lossy(m.as_bytes()).replace('\\', "/");
+            let low = p.to_ascii_lowercase();
+            if !seen.insert(low.clone()) {
+                continue;
+            }
+            let there = match low.strip_prefix(&own) {
+                Some(rest) => !rest.split('/').any(|x| x == "..") && dir.join(rest).is_file(),
+                None => have.contains(&low),
+            };
+            if !there {
+                missing.push(p);
+            }
+        }
+        if file.ends_with(".scmap") {
+            for c in shader.captures_iter(&bytes) {
+                let s = String::from_utf8_lossy(&c[1]).into_owned();
+                if !SHADERS.contains(&s.as_str()) && seen.insert(s.clone()) {
+                    missing.push(format!("the terrain shader {}", s));
+                }
+            }
+        }
+    }
+    missing
+}
+
+// --- running it ---
+
+fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut c = Command::new("taskkill");
+        c.args(["/T", "/F", "/PID", &pid.to_string()]);
+        let _ = crate::hidden(&mut c).output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
+    }
+}
+
+/// The generator run in its own folder, hidden, below normal priority, stopped (with the program it starts) after
+/// `limit`: (its output, its error output)
+fn run(exe: &Path, cwd: &Path, args: &[String], limit: Duration) -> Result<(String, String), String> {
+    let mut c = Command::new(exe);
+    c.args(args).current_dir(cwd).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    c.creation_flags(crate::CREATE_NO_WINDOW | BELOW_NORMAL);
+    let mut child = c.spawn().map_err(|e| format!("The map generator could not be started ({}): {}", exe.display(), e))?;
+    let reader = |s: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut s) = s {
+                let _ = s.read_to_end(&mut out);
+            }
+            String::from_utf8_lossy(&out).into_owned()
+        })
+    };
+    let out = reader(child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
+    let err = reader(child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
+    let t0 = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if t0.elapsed() > limit => {
+                kill_tree(child.id());
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("The map generator didn't finish within {} minutes, so it was stopped.", limit.as_secs() / 60));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(format!("The map generator: {}", e)),
+        }
+    }
+    Ok((out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+}
+
+// (what the generator said when it made nothing: its first line that isn't its usage text)
+fn said(out: &str, err: &str) -> String {
+    let skip = ["Usage:", "stty", "Starting pipeline", "Pipeline completed"];
+    err.lines()
+        .chain(out.lines())
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !skip.iter().any(|s| l.starts_with(s)) && !l.starts_with('['))
+        .unwrap_or("it made no map")
+        .chars()
+        .take(300)
+        .collect()
+}
+
+// (an option's value: one of the generator's own words)
+fn word(v: &Value) -> Option<String> {
+    let s = v.as_str()?.trim();
+    (!s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')).then(|| s.to_string())
+}
+
+/// The generator's arguments for a new map, from the page's choices, each checked: (arguments, how many, fixed seed)
+pub fn new_map_args(c: &Value, lists: Option<&Value>) -> Result<(Vec<String>, u32, bool), String> {
+    let num = |k: &str, d: u64| c.get(k).and_then(Value::as_u64).unwrap_or(d);
+    let (spawns, teams, size) = (num("spawns", 6), num("teams", 2), num("size", 512));
+    if !(2..=16).contains(&spawns) {
+        return Err("Spawns: 2 to 16.".into());
+    }
+    if teams == 1 || teams > 16 || (teams > 0 && spawns % teams != 0) {
+        return Err(format!("{} spawns can't be shared among {} teams.", spawns, teams));
+    }
+    if size % 64 != 0 || !(256..=1024).contains(&size) {
+        return Err("Map size: 5 km to 20 km, in steps of 1.25 km.".into());
+    }
+    let count = num("count", 1).clamp(1, 10) as u32;
+    let mut a = vec![format!("--spawn-count={}", spawns), format!("--num-teams={}", teams), format!("--map-size={}", size)];
+    let kind = str_of(c, "visibility").to_ascii_lowercase();
+    let listed = |list: &str, w: &str| lists.and_then(|l| l.get(list)).and_then(Value::as_array).map_or(true, |l| l.iter().any(|x| x.as_str() == Some(w)));
+    if VISIBILITY.contains(&kind.as_str()) {
+        if ["seed", "symmetry", "style", "custom"].iter().any(|k| c.get(*k).map_or(false, |v| !v.is_null())) {
+            return Err("A tournament, blind or unexplored map is random in everything but its spawns, teams and size.".into());
+        }
+        a.push(format!("--visibility={}", kind.to_ascii_uppercase()));
+        if count > 1 {
+            a.push(format!("--num-to-generate={}", count));
+        }
+        return Ok((a, count, false));
+    }
+    if !(kind.is_empty() || kind == "casual") {
+        return Err("No such kind of map.".into());
+    }
+    let seed = match c.get("seed") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                .ok_or("The seed is a whole number (up to 19 digits, may be negative).")?,
+        ),
+    };
+    if let Some(s) = seed {
+        a.push(format!("--seed={}", s));
+    }
+    if let Some(v) = c.get("symmetry").filter(|v| !v.is_null()) {
+        let w = word(v).filter(|w| listed("symmetries", w)).ok_or("No such symmetry.")?;
+        a.push(format!("--terrain-symmetry={}", w));
+    }
+    let custom = c.get("custom").filter(|v| v.is_object());
+    if let Some(v) = c.get("style").filter(|v| !v.is_null()) {
+        if custom.is_some() {
+            return Err("A map style or a custom style, not both.".into());
+        }
+        let w = word(v).filter(|w| listed("styles", w)).ok_or("No such map style.")?;
+        a.push(format!("--style={}", w));
+    }
+    if let Some(cs) = custom {
+        for (key, list, flag) in [("biome", "biomes", "--biome"), ("terrain", "terrain_styles", "--terrain-style"),
+                                  ("resource", "resource_styles", "--resource-style"), ("prop", "prop_styles", "--prop-style")] {
+            if let Some(v) = cs.get(key).filter(|v| !v.is_null()) {
+                let w = word(v).filter(|w| listed(list, w)).ok_or(format!("No such {} style.", key))?;
+                if key == "biome" && !SAFE_BIOMES.contains(&w.as_str()) {
+                    return Err(format!("The biome {} needs art the original game doesn't have.", w));
+                }
+                a.push(format!("{}={}", flag, w));
+            }
+        }
+        for (key, flag) in [("reclaim", "--reclaim-density"), ("resources", "--resource-density")] {
+            if let Some(v) = cs.get(key).filter(|v| !v.is_null()) {
+                let d = v.as_f64().filter(|d| (0.0..=1.0).contains(d)).ok_or("A density is from 0 to 1.")?;
+                a.push(format!("{}={}", flag, d));
+            }
+        }
+    }
+    let count = if seed.is_some() { 1 } else { count };
+    if count > 1 {
+        a.push(format!("--num-to-generate={}", count));
+    }
+    Ok((a, count, seed.is_some()))
+}
+
+fn generated_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| is_generated(n))
+        .collect();
+    v.sort();
+    v
+}
+
+fn used_file(root: &Path) -> PathBuf {
+    root.join("launcher").join("cache").join("mapgen-used.json")
+}
+
+fn now_s() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn note_used(root: &Path, names: &[String]) {
+    let file = used_file(root);
+    let mut v: serde_json::Map<String, Value> = fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for n in names.iter().filter(|n| is_generated(n)) {
+        v.insert(n.clone(), json!(now_s()));
+    }
+    let _ = fs::create_dir_all(file.parent().unwrap_or(root));
+    let _ = fs::write(&file, serde_json::to_string_pretty(&Value::Object(v)).unwrap_or_default());
+}
+
+/// Generated maps neither made nor played for KEEP_DAYS removed, and what a stopped run left (.making); not while a
+/// game of ours runs (it may be on one). Returns how many.
+pub fn clean_up(root: &Path, game_running: bool) -> usize {
+    let dir = generated_dir(root);
+    let _ = fs::remove_dir_all(dir.join(".making"));
+    if game_running {
+        return 0;
+    }
+    let used: serde_json::Map<String, Value> = fs::read_to_string(used_file(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let cutoff = now_s().saturating_sub(KEEP_DAYS * 86_400);
+    let mut n = 0;
+    for name in generated_in(&dir) {
+        let made = fs::metadata(dir.join(&name)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let last = made.max(used.get(&name).and_then(Value::as_u64).unwrap_or(0));
+        if last < cutoff && fs::remove_dir_all(dir.join(&name)).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
+// (the lists the generator prints, one word a line)
+fn words(text: &str) -> Vec<Value> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')).map(|l| json!(l)).collect()
+}
+
+fn lists_for(root: &Path, version: &str) -> Result<Value, String> {
+    let m = manifest_for(root, version)?;
+    let cache = root.join("launcher").join("cache").join(format!("mapgen-{}-lists.json", version));
+    if let Some(v) = fs::read_to_string(&cache).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        return Ok(v);
+    }
+    let (exe, cwd) = program(root, &m)?;
+    if !exe.is_file() {
+        return Err(format!("The map generator {} isn't downloaded yet.", version));
+    }
+    let mut v = serde_json::Map::new();
+    for (key, cmd) in [("styles", "styles"), ("biomes", "biomes"), ("terrain_styles", "terrain-styles"), ("resource_styles", "resource-styles"),
+                       ("prop_styles", "prop-styles"), ("symmetries", "symmetries")] {
+        let (out, _) = run(&exe, &cwd, &[cmd.to_string()], Duration::from_secs(60))?;
+        let list = words(&out);
+        if list.is_empty() {
+            return Err(format!("The map generator gave no list of its {}.", key.replace('_', " ")));
+        }
+        v.insert(key.into(), Value::Array(list));
+    }
+    let v = Value::Object(v);
+    let _ = fs::create_dir_all(cache.parent().unwrap_or(root));
+    let _ = fs::write(&cache, serde_json::to_string_pretty(&v).unwrap_or_default());
+    Ok(v)
+}
+
+/// A new map or the map of a name, made, checked and kept (see the top); then the catalog made again.
+/// { maps: [names], dropped: n (made but needing art the game lacks), folder }
+pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+    let game = find_game(Some(root)).map(|(d, _)| d).ok_or("Forged Alliance was not found, so a map can't be made for it.")?;
+    let given = str_of(c, "name").trim().to_string();
+    let (version, args, wanted, tries) = if !given.is_empty() {
+        let n = parse_name(&given).ok_or("That isn't a generated map's name (neroxis_map_generator_<version>_<seed>_<options>).")?;
+        (n.version, vec![format!("--map-name={}", given)], 1u32, 1u32)
+    } else {
+        let version = match str_of(c, "version") {
+            "" => manifests(root).first().map(|m| str_of(m, "version").to_string()).ok_or("This launcher has no map generator.")?,
+            v => v.to_string(),
+        };
+        let lists = lists_for(root, &version).ok();
+        let (args, count, fixed) = new_map_args(c, lists.as_ref())?;
+        (version, args, count, if fixed { 1 } else { REROLLS })
+    };
+    let m = manifest_for(root, &version)?;
+    let (exe, cwd) = program(root, &m)?;
+    if !exe.is_file() {
+        return Err(format!("The map generator {} isn't downloaded yet.", version));
+    }
+    let dir = generated_dir(root);
+    let staging = dir.join(".making");
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging).map_err(|e| format!("Could not make {}: {}", staging.display(), e))?;
+    let have = game_files(&game);
+    let (mut kept, mut dropped, mut why) = (Vec::new(), 0u32, Vec::<String>::new());
+    let mut tried = 0;
+    while (kept.len() as u32) < wanted && tried < tries {
+        tried += 1;
+        let left = wanted - kept.len() as u32;
+        let mut a: Vec<String> = args.iter().filter(|x| !x.starts_with("--num-to-generate=")).cloned().collect();
+        if left > 1 {
+            a.push(format!("--num-to-generate={}", left));
+        }
+        a.push(format!("--out-path={}", staging.display()));
+        let (out, err) = match run(&exe, &cwd, &a, LIMIT_PER_MAP * left) {
+            Ok(x) => x,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+        };
+        let made = generated_in(&staging);
+        if made.is_empty() {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!("The map generator made no map: {}", said(&out, &err)));
+        }
+        for name in made {
+            let from = staging.join(&name);
+            let lacking = missing_art(&from, &name, &have);
+            if !lacking.is_empty() {
+                dropped += 1;
+                why = lacking;
+                let _ = fs::remove_dir_all(&from);
+                continue;
+            }
+            let to = dir.join(&name);
+            let _ = fs::remove_dir_all(&to);
+            fs::rename(&from, &to).map_err(|e| format!("Could not put the map in {}: {}", dir.display(), e))?;
+            kept.push(name);
+        }
+    }
+    let _ = fs::remove_dir_all(&staging);
+    if kept.is_empty() {
+        let shown: Vec<&str> = why.iter().take(3).map(String::as_str).collect();
+        return Err(format!(
+            "{} needs art the original game doesn't have ({}{}): it wasn't kept.{}",
+            if given.is_empty() { "The map" } else { "This map" },
+            shown.join(", "),
+            if why.len() > 3 { ", ..." } else { "" },
+            if given.is_empty() && tries == 1 { " Try another seed, or pick a biome." } else { "" }
+        ));
+    }
+    note_used(root, &kept);
+    make_catalog_full(root)?;
+    Ok(json!({ "maps": kept, "dropped": dropped, "folder": dir.display().to_string() }))
+}
+
+// --- the page's commands ---
+
+#[tauri::command]
+pub async fn mapgen_info(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let Ok(root) = root_of(&app) else { return Ok(crate::fail("The project folder was not found.")) };
+    let mut cleaned = 0;
+    {
+        let mut done = CLEANED.lock().unwrap_or_else(|p| p.into_inner());
+        if !*done {
+            *done = true;
+            let running = crate::running_programs();
+            let ours = crate::engine_manifests(&root).into_iter().filter_map(|(_, m)| m.ok()).any(|m| {
+                let p = str_of(&m, "process").to_ascii_lowercase();
+                !p.is_empty() && running.contains(&p)
+            });
+            let n = clean_up(&root, ours);
+            if n > 0 {
+                crate::diag::log(&root, &format!("map generator: {} generated maps unused for {} days removed", n, KEEP_DAYS));
+                let _ = make_catalog_full(&root); // (the list without them: the page asks for it again, "catalog": true)
+            }
+            cleaned = n;
+        }
+    }
+    let versions: Vec<Value> = manifests(&root)
+        .iter()
+        .map(|m| {
+            let installed = program(&root, m).map(|(e, _)| e.is_file()).unwrap_or(false);
+            json!({ "version": str_of(m, "version"), "id": str_of(m, "id"), "installed": installed,
+                    "bytes": m.pointer("/source/bytes").cloned().unwrap_or(Value::Null) })
+        })
+        .collect();
+    Ok(json!({ "ok": true, "versions": versions, "newest": versions.first().map(|v| v["version"].clone()).unwrap_or(Value::Null),
+               "folder": generated_dir(&root).display().to_string(), "own_folder": own_dir(&root).is_some(),
+               "safe_biomes": SAFE_BIOMES, "left_out": LEFT_OUT, "keep_days": KEEP_DAYS, "catalog": cleaned > 0 }))
+}
+
+#[tauri::command]
+pub async fn mapgen_lists(app: tauri::State<'_, App>, version: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok(lists_for(&root, &version).map(|mut v| {
+        // (the custom style's biomes: only those the original game has all the art of)
+        if let Some(l) = v.get_mut("biomes").and_then(Value::as_array_mut) {
+            l.retain(|b| b.as_str().map_or(false, |b| SAFE_BIOMES.contains(&b)));
+        }
+        v
+    })))
+}
+
+#[tauri::command]
+pub async fn mapgen_make(app: tauri::State<'_, App>, config: Value) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    let t0 = Instant::now();
+    let r = make(&root, &config);
+    match &r {
+        Ok(v) => crate::diag::log(&root, &format!("map generator: made {} in {:.1} s ({} not kept)", v["maps"], t0.elapsed().as_secs_f64(), v["dropped"])),
+        Err(e) => crate::diag::log(&root, &format!("map generator: {}", e)),
+    }
+    Ok(ok(r))
+}
+
+#[tauri::command]
+pub fn mapgen_used(app: tauri::State<'_, App>, name: String) -> Value {
+    let Ok(root) = root_of(&app) else { return crate::fail("The project folder was not found.") };
+    note_used(&root, &[name]);
+    json!({ "ok": true })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        // (the generator's own names: casual 3 options, tournament with its time, a custom style's 10 options)
+        let n = parse_name("neroxis_map_generator_1.23.0_aaaaaaaaaayds_aicae").unwrap();
+        assert_eq!((n.version.as_str(), n.options.clone(), n.timed), ("1.23.0", vec![2, 4, 2], false));
+        let t = name_facts("neroxis_map_generator_1.23.0_3slsuy7lxqohq_aqeaeaa_aaaaaadldqba4").unwrap();
+        assert_eq!((t["spawns"].as_u64(), t["size"].as_u64(), t["teams"].as_u64(), t["visibility"].as_str()), (Some(4), Some(512), Some(2), Some("tournament")));
+        let b = name_facts("neroxis_map_generator_1.23.0_74ykmmw5gtpa4_aicaeai_aaaaaadldqbea").unwrap();
+        assert_eq!(b["visibility"], "blind");
+        let u = name_facts("neroxis_map_generator_1.23.0_h7g43vj2yq6tk_aicaeaq_aaaaaadldqbec").unwrap();
+        assert_eq!(u["visibility"], "unexplored");
+        assert!(parse_name("neroxis_map_generator_1.23.0_aaaaaaaaaaaao_aicaf7ybamaqswlq").is_some());
+        // (not names: case, a path, a missing part, other letters, the matchmaker's short form is one)
+        assert!(parse_name("NEROXIS_MAP_GENERATOR_1.23.0_aaaaaaaaaayds_aicae").is_none());
+        assert!(parse_name("neroxis_map_generator_1.23.0_aaaaaaaaaayds").is_none());
+        assert!(parse_name("neroxis_map_generator_1.23.0_aaaaaaaaaayds_aic1e").is_none());
+        assert!(parse_name("neroxis_map_generator_1.23_aaaaaaaaaayds_aicae").is_none());
+        assert!(parse_name("neroxis_map_generator_1.23.0_../x_aicae").is_none());
+        assert!(parse_name("SCMP_009").is_none());
+        assert!(parse_name("neroxis_map_generator_1.23.0_aaaaaaaaaayds_aqea").is_some());
+        assert_eq!(name_facts("neroxis_map_generator_1.23.0_aaaaaaaaaayds_aqea").unwrap()["teams"], 2);
+    }
+
+    #[test]
+    fn new_map_choices() {
+        let (a, n, fixed) = new_map_args(&json!({ "spawns": 4, "teams": 2, "size": 512, "seed": "12345", "style": "BASIC" }), None).unwrap();
+        assert_eq!(a, vec!["--spawn-count=4", "--num-teams=2", "--map-size=512", "--seed=12345", "--style=BASIC"]);
+        assert_eq!((n, fixed), (1, true));
+        let (a, n, fixed) = new_map_args(&json!({ "spawns": 2, "teams": 2, "size": 256, "visibility": "blind", "count": 3 }), None).unwrap();
+        assert_eq!(a, vec!["--spawn-count=2", "--num-teams=2", "--map-size=256", "--visibility=BLIND", "--num-to-generate=3"]);
+        assert_eq!((n, fixed), (3, false));
+        let (a, _, _) = new_map_args(&json!({ "spawns": 2, "teams": 0, "size": 640, "custom": { "biome": "MARS", "reclaim": 0.5 } }), None).unwrap();
+        assert_eq!(a, vec!["--spawn-count=2", "--num-teams=0", "--map-size=640", "--biome=MARS", "--reclaim-density=0.5"]);
+        assert!(new_map_args(&json!({ "spawns": 3, "teams": 2 }), None).is_err());
+        assert!(new_map_args(&json!({ "spawns": 2, "teams": 1 }), None).is_err());
+        assert!(new_map_args(&json!({ "size": 500 }), None).is_err());
+        assert!(new_map_args(&json!({ "size": 2048 }), None).is_err());
+        assert!(new_map_args(&json!({ "visibility": "tournament", "seed": 4 }), None).is_err());
+        assert!(new_map_args(&json!({ "style": "BASIC", "custom": {} }), None).is_err());
+        assert!(new_map_args(&json!({ "custom": { "biome": "SUNSET" } }), None).is_err());
+        assert!(new_map_args(&json!({ "style": "basic --out-path=C:/" }), None).is_err());
+        assert!(new_map_args(&json!({ "seed": "1; del" }), None).is_err());
+        let lists = json!({ "styles": ["BASIC"] });
+        assert!(new_map_args(&json!({ "style": "VALLEY" }), Some(&lists)).is_err());
+    }
+
+    #[test]
+    fn art_check() {
+        let d = std::env::temp_dir().join(format!("sc64-mapgen-{}", std::process::id()));
+        let name = "neroxis_map_generator_1.23.0_aaaaaaaaaayds_aicae";
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("env").join("decals")).unwrap();
+        fs::write(d.join("env").join("decals").join("map_normal.dds"), b"x").unwrap();
+        let mut scmap = b"\x01\x00TTerrainXP\x00/env/Desert/Layers/Des_SandMed01_albedo.dds\x00".to_vec();
+        scmap.extend_from_slice(format!("/maps/{}/env/decals/map_normal.dds\x00", name).as_bytes());
+        fs::write(d.join(format!("{}.scmap", name)), &scmap).unwrap();
+        let have: HashSet<String> = ["/env/desert/layers/des_sandmed01_albedo.dds".to_string()].into_iter().collect();
+        assert!(missing_art(&d, name, &have).is_empty());
+        scmap.extend_from_slice(b"\x00Terrain250\x00/env/ancient-earth/layers/x_albedo.dds\x00");
+        fs::write(d.join(format!("{}.scmap", name)), &scmap).unwrap();
+        let m = missing_art(&d, name, &have);
+        assert_eq!(m, vec!["/env/ancient-earth/layers/x_albedo.dds".to_string(), "the terrain shader Terrain250".to_string()]);
+        let _ = fs::remove_dir_all(&d);
+    }
+}

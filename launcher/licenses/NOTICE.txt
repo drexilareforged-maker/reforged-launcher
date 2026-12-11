@@ -27,6 +27,12 @@ In this install
 
 Not in this install
 -------------------
+- The map generator (engines/neroxis-mapgen/<version>): the Neroxis Map Generator, by the Neroxis Map Generator
+  project's contributors, MIT licence (licenses/Neroxis-Map-Generator-LICENSE.txt). Each player's launcher downloads
+  its standalone build from the project's GitHub release the first time a generated map is needed, and checks its
+  SHA-256 before unpacking it; it is never shipped. That build carries its own Java runtime (OpenJDK, GPLv2 with the
+  Classpath Exception; its notices in the download's runtime/legal folder). The maps it makes are written in
+  maps-generated.
 - Supreme Commander: Forged Alliance itself, its data and its scripts: the player's own copy, read in place, never
   copied or changed.
 - Microsoft Edge WebView2: installed by Windows or the installer from Microsoft, under Microsoft's terms.

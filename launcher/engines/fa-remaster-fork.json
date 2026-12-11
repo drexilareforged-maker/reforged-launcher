@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "fa-remaster-fork",
   "name": "Reforged",
-  "version": "ui-56",
+  "version": "ui-58",
   "bits": 64,
   "license": "MIT",
   "default": true,
@@ -18,7 +18,7 @@
   "write": [
     {
       "path": "{project}/play/paths.lua",
-      "text": "-- Written by the SupCom 64 launcher. Do not edit by hand.\nGameDir = [[{game_dir}]]\n"
+      "text": "-- Written by the SupCom 64 launcher. Do not edit by hand.\nGameDir = [[{game_dir}]]\nGeneratedMaps = [[{project}\\maps-generated]]\n"
     }
   ],
   "launch": {

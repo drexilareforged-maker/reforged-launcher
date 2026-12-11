@@ -2,7 +2,7 @@
 # Build: cargo build --release   (from this folder; the UI is embedded, so the exe runs on its own)
 [package]
 name = "sc64-launcher"
-version = "0.18.4"  # (2026-12-10: 0.18.4, lobbies check each sim mod's version (and content hash) with the host's; 0.18.3, error codes, the problem window and the Report window, three update routes; 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+version = "0.19.0"  # (2026-12-11: 0.19.0, Generate a map (the map generator, downloaded on first use), custom maps found by the game's own rule with a Maps problems panel, the Players and map vault searches keep the newest answer, RF-403 only for this install's own game; 0.18.4, lobbies check each sim mod's version (and content hash) with the host's; 0.18.3, error codes, the problem window and the Report window, three update routes; 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
 description = "Supreme Commander Reforged launcher"
 edition = "2021"
 publish = false

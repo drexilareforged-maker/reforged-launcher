@@ -156,7 +156,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-56", build: "3db56b8b", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-58", build: "3db56b8b", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
@@ -345,6 +345,10 @@ window.LAUNCHER_DATA = {
     // (2026-12-09 night: the mod vault's first mod, MIT; its readme's credits)
     { title: "Mods in the vault", lines: [
       ["Total Mayhem (Reforged edition)", "Burnie22 (author); OrangeKnight and Brandon (models, textures); adamstrange (custom sounds); Domino (scripts); with thanks to DDDX; and the community maintainers of its MIT copy. MIT licence. Our edition only makes it play on the original game's scripts: no balance changes."],
+    ] },
+    // ([mapgen] launcher 0.19.0: the map generator, used as it is; each player's launcher downloads it)
+    { title: "Generated maps", lines: [
+      ["Neroxis Map Generator", "The Neroxis Map Generator project's contributors, MIT licence. Each player's launcher downloads it from the project's own release the first time a generated map is needed, and checks it before use. It brings its own Java runtime (OpenJDK, GPLv2 with the Classpath Exception)."],
     ] },
     { title: "AI", lines: [
       ["Reforged AI", "Ours, in four levels."],

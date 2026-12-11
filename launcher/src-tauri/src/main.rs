@@ -7,6 +7,8 @@
 //   set_game_dir  the player's own folder for it (Settings), checked; "" goes back to finding it
 //   engines       the manifests: installed or not, the build on disk, what each can start
 //   maps          the map catalog (catalog.rs's launcher/cache/maps-data.js, as tools/map_catalog.py makes it), previews over sc64cache
+//   maps_check    ([B1] 0.18.5) the player's maps folder looked at again: changed since the catalog, the catalog made again
+//   mapgen_*      ([mapgen] 0.19.0) the map generator (mapgen.rs): its versions, its option lists, a map made, a map played
 //   replays       the replays of every engine whose manifest names a folder for them
 //   launch        builds the engine's command from its manifest and starts it
 //   launch_preview  the same command, built and not started (the checks and the tests)
@@ -22,6 +24,8 @@ mod extras;
 mod extras2;
 mod factions;
 mod lan;
+mod mapfix;
+mod mapgen;
 mod mapshare;
 mod online;
 mod upnp;
@@ -114,17 +118,100 @@ fn reg_line(line: &str) -> Option<(String, String)> {
 
 // The programs running now, by name, lower case (tasklist's first column)
 fn running_programs() -> HashSet<String> {
+    processes().into_iter().map(|(name, _)| name).collect()
+}
+
+// The processes running now: (name in lower case, process id), tasklist's first two columns
+fn processes() -> Vec<(String, u32)> {
     let mut c = Command::new("tasklist");
     c.args(["/FO", "CSV", "/NH"]);
-    let mut out = HashSet::new();
+    let mut out = Vec::new();
     if let Ok(o) = hidden(&mut c).output() {
         for line in String::from_utf8_lossy(&o.stdout).lines() {
-            if let Some(name) = line.split(',').next() {
-                out.insert(name.trim_matches('"').to_ascii_lowercase());
+            let mut cols = line.split("\",\"");
+            let name = cols.next().unwrap_or("").trim_matches('"').to_ascii_lowercase();
+            let pid = cols.next().and_then(|p| p.trim_matches('"').parse().ok()).unwrap_or(0);
+            if !name.is_empty() {
+                out.push((name, pid));
             }
         }
     }
     out
+}
+
+// (0.18.5, the release checks: an update refused with RF-403, "Game build in use", while a game program of the same
+// name ran from another folder: another copy, a test build, a development build) A program is this install's when the
+// process runs that very file: its full path, read from the process (QueryFullProcessImageNameW), compared with the
+// manifest's exe, both resolved (case, slashes, links). A process whose path can't be read isn't counted: moving the
+// build aside still fails, with its own RF-403, if the game really has its files open.
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+    fn QueryFullProcessImageNameW(process: *mut std::ffi::c_void, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+}
+
+// The program file a process runs, when this user may ask
+fn process_path(pid: u32) -> Option<PathBuf> {
+    #[cfg(windows)]
+    unsafe {
+        let h = OpenProcess(0x1000, 0, pid); // (PROCESS_QUERY_LIMITED_INFORMATION)
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; 32768];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n);
+        CloseHandle(h);
+        if ok != 0 {
+            return Some(PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])));
+        }
+    }
+    let _ = pid;
+    None
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let full = p.canonicalize().unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().replace('/', "\\");
+        full.trim_start_matches(r"\\?\").to_lowercase() // (canonicalize's long-path form, \\?\C:\...)
+    };
+    norm(a) == norm(b)
+}
+
+// Is `exe` running: a process named `name` (lower case) whose program is that file?
+fn program_running(procs: &[(String, u32)], name: &str, exe: &Path) -> bool {
+    procs.iter().filter(|(n, _)| n.eq_ignore_ascii_case(name)).any(|(_, pid)| process_path(*pid).map(|p| same_file(&p, exe)).unwrap_or(false))
+}
+
+// This install's own game running now: the name of the first of its engines whose program (that file) runs
+pub(crate) fn own_game_running(root: &Path) -> Option<String> {
+    let procs = processes();
+    let base = Base::now(root);
+    for m in engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()) {
+        let p = str_of(&m, "process").to_string();
+        if p.is_empty() || !procs.iter().any(|(n, _)| n.eq_ignore_ascii_case(&p)) {
+            continue;
+        }
+        let Some(exe) = engine_vars(&base, &m).ok().and_then(|v| v.s.get("exe").cloned()) else { continue };
+        if program_running(&procs, &p, Path::new(&exe)) {
+            return Some(str_of(&m, "name").to_string());
+        }
+    }
+    None
+}
+
+// (0.18.5) A program running from inside `dir` (its full path, read from the process): the first one's path. An
+// engine's folder is not removed while one runs from it, whatever its name; a program of the same name elsewhere
+// doesn't count.
+fn program_inside(procs: &[(String, u32)], dir: &Path) -> Option<PathBuf> {
+    let norm = |p: &Path| {
+        let full = p.canonicalize().unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().replace('/', "\\");
+        full.trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase()
+    };
+    let d = norm(dir) + "\\";
+    procs.iter().filter_map(|(_, pid)| process_path(*pid)).find(|p| norm(p).starts_with(&d))
 }
 
 // --- where the game is, and Steam ---
@@ -631,8 +718,13 @@ fn expand(items: &Value, v: &Vars, out: &mut Vec<String>) -> Result<(), String> 
     Ok(())
 }
 
-// The player's Documents folder as Windows has it (OneDrive may hold it: "Shell Folders"\Personal), else the profile's
+// The player's Documents folder as Windows has it (OneDrive may hold it: "Shell Folders"\Personal), else the profile's.
+// [B1] (0.18.5) SC64_DOCUMENTS, when set, names another: a test's scratch Documents (as SC64_PROJECT names a test's copy;
+// the game is then started with --folder PERSONAL=<the same>), so a test never reads or writes the player's own.
 fn documents_dir() -> Option<String> {
+    if let Some(d) = std::env::var("SC64_DOCUMENTS").ok().filter(|d| !d.trim().is_empty()) {
+        return Some(d);
+    }
     if let Some(text) = reg_query(&["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "/v", "Personal"]) {
         if let Some((_, v)) = text.lines().filter_map(reg_line).find(|(n, v)| n.eq_ignore_ascii_case("Personal") && !v.is_empty()) {
             return Some(v);
@@ -753,7 +845,13 @@ fn lobby_vars(config: &Value, kind: &Value, engine: &str, v: &mut Vars, notes: &
         return Err("No map chosen.".into());
     }
     v.set("map", map);
-    v.set("map_scenario", format!("/maps/{}/{}_scenario.lua", map, map));
+    // [B1] (0.18.5) the map's scenario file as the catalog found it (a community map's "name.v0012/name_scenario.lua"),
+    // when the page sends it and it is one of that folder's; else the original game's way of naming it
+    let scenario = str_of(config, "scenario");
+    let own = format!("/maps/{}/", map).to_ascii_lowercase();
+    let fits = scenario.to_ascii_lowercase().starts_with(&own) && scenario.to_ascii_lowercase().ends_with("_scenario.lua")
+        && !scenario[own.len()..].contains(['/', '\\', ':']) && !scenario.contains("..");
+    v.set("map_scenario", if fits { scenario.to_string() } else { format!("/maps/{}/{}_scenario.lua", map, map) });
     let opts = config.get("options").cloned().unwrap_or(Value::Null);
     let opt = |k: &str, d: &str| opts.get(k).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_else(|| d.to_string());
     v.set("victory", opt("Victory", "demoralization"));
@@ -1379,13 +1477,10 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     let id = str_of(&config, "engine").to_string();
     let Some(m) = find_engine(&root, &id) else { return fail(format!("No engine manifest for \"{}\".", id)) };
     let name = str_of(&m, "name").to_string();
-    // one game at a time, whichever engine
-    let running = running_programs();
-    for other in engine_manifests(&root).into_iter().filter_map(|(_, m)| m.ok()) {
-        let p = str_of(&other, "process").to_ascii_lowercase();
-        if !p.is_empty() && running.contains(&p) {
-            return fail(format!("{} is already running. Close it first.", str_of(&other, "name")));
-        }
+    // one game at a time, whichever engine. (0.18.5) This copy's own games only, by their program's full path: a game
+    // of the same program name from another folder (another copy, a test or a development build) doesn't stop it
+    if let Some(other) = own_game_running(&root) {
+        return fail(format!("{} is already running. Close it first.", other));
     }
     let base = Base::now(&root);
     let p = match plan(&base, &m, kind_of(&config), &config) {
@@ -1447,10 +1542,85 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
 // game's maps and the player's maps folder into launcher/cache. An async command, so the window is not held while it
 // reads the maps and makes their previews.
 fn make_catalog(root: &Path) -> Result<String, String> {
+    make_catalog_full(root).map(|v| str_of(&v, "said").to_string())
+}
+
+// [B1] (0.18.5, a player's report: a community map dropped into the maps folder never showed) One catalog made at a
+// time (the page's checks, a map fetched for a lobby and Look for new maps may come together). The player's maps folder
+// put in order first (mapfix.rs: a zip unpacked, a map a folder too deep moved up, a renamed map folder named back),
+// then the catalog made, then what the folder looked like kept (launcher/cache/maps-seen.txt), so maps_check knows
+// when it changes. { said, notes: [what was done], problems: [{ folder, problem, fix } or { folder, missing }] }
+static CATALOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn make_catalog_full(root: &Path) -> Result<Value, String> {
+    let _one = CATALOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let game = find_game(Some(root)).map(|(d, _)| d).ok_or("Forged Alliance was not found, so its maps can't be read.")?;
     let player = documents_dir().map(|d| vault_dir(&d).join("maps"));
-    let (n, yours, previews) = catalog::build(&game.join("maps"), player.as_deref(), &root.join("launcher").join("cache"))?;
-    Ok(format!("{} maps ({} of yours), {} with previews", n, yours, previews))
+    let cache = root.join("launcher").join("cache");
+    let tidy = match &player {
+        Some(p) => mapfix::tidy(p, &game.join("maps"), &cache.join("map-zips.json"), &cache.join("map-unpack")),
+        None => mapfix::Tidy { notes: Vec::new(), problems: Vec::new() },
+    };
+    // ([mapgen] 0.19.0: the generated maps' own folder too, when the game build mounts it; mapgen.rs)
+    let built = catalog::build_all(&game.join("maps"), player.as_deref(), mapgen::own_dir(root).as_deref(), &cache)?;
+    let mut problems = tidy.problems;
+    problems.extend(built.problems.iter().map(|p| {
+        let missing: Vec<&str> = p["missing"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        json!({ "folder": p["folder"], "problem": format!("The game wouldn't find its files: {}.", missing.join(", ")),
+                "fix": "Download it again, or put the files it names in its folder." })
+    }));
+    let _ = fs::write(cache.join("maps-problems.json"), serde_json::to_string_pretty(&problems).unwrap_or_else(|_| "[]".into()));
+    if let Some(p) = &player {
+        let _ = fs::write(cache.join("maps-seen.txt"), maps_seen(p));
+    }
+    Ok(json!({ "said": format!("{} maps ({} of yours), {} with previews", built.maps, built.yours, built.previews),
+               "notes": tidy.notes, "problems": problems }))
+}
+
+// [B1] What the player's maps folder looks like, in one text: each entry at its top with its size and time, and each
+// folder's own time (a file added into a folder changes it). Two looks that differ: something was added, removed,
+// renamed or unpacked.
+fn maps_seen(maps: &Path) -> String {
+    let mut lines: Vec<String> = fs::read_dir(maps)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| {
+            let m = e.metadata().ok();
+            let t = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
+            let inner = if m.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
+                fs::read_dir(e.path()).map(|r| r.flatten().count()).unwrap_or(0)
+            } else {
+                0
+            };
+            format!("{}|{}|{}|{}", e.file_name().to_string_lossy(), m.map(|m| m.len()).unwrap_or(0), t, inner)
+        })
+        .collect();
+    lines.sort();
+    format!("{}\n{}", maps.display(), lines.join("\n"))
+}
+
+// [B1] (0.18.5) The page asks when it comes back to the front, opens Maps or Skirmish, and once at its start: has the
+// player's maps folder changed since the catalog was made? Then the catalog is made again (the folder put in order
+// first). { ok, changed, said?, notes, problems }: the problems always (the page shows them on the Maps page).
+#[tauri::command]
+async fn maps_check(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    let cache = root.join("launcher").join("cache");
+    let seen_now = documents_dir().map(|d| maps_seen(&vault_dir(&d).join("maps"))).unwrap_or_default();
+    let seen_then = fs::read_to_string(cache.join("maps-seen.txt")).unwrap_or_default();
+    if seen_now == seen_then && cache.join("maps-data.js").is_file() {
+        let problems: Value = fs::read_to_string(cache.join("maps-problems.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!([]));
+        return Ok(json!({ "ok": true, "changed": false, "notes": [], "problems": problems }));
+    }
+    Ok(match make_catalog_full(&root) {
+        Ok(mut v) => {
+            v["ok"] = json!(true);
+            v["changed"] = json!(true);
+            v
+        }
+        Err(e) => fail(e),
+    })
 }
 
 // The factions' logos for the faction buttons (factions.rs: from the player's own game into launcher/cache, once), as
@@ -1474,8 +1644,11 @@ async fn faction_logos(app: tauri::State<'_, App>) -> Result<Value, String> {
 #[tauri::command]
 async fn refresh_maps(app: tauri::State<'_, App>) -> Result<Value, String> {
     let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
-    Ok(match make_catalog(&root) {
-        Ok(said) => json!({ "ok": true, "said": said }),
+    Ok(match make_catalog_full(&root) {
+        Ok(mut v) => {
+            v["ok"] = json!(true); // ([B1] 0.18.5: with what was done to the maps folder and its problems)
+            v
+        }
         Err(e) => fail(e),
     })
 }
@@ -1560,6 +1733,15 @@ fn install_engine(base: &Base, m: &Value) -> Result<String, String> {
 // Content with a source (FAF's game code; until 0.18.3 also Microsoft's shader compiler, which game builds bring
 // themselves since ui-56): installed when its `path` is there. Its `place` steps copy a file of what was unpacked to
 // where a program looks for it, inside the project folder only.
+// ([mapgen] 0.19.0) a download's own error code: its manifest's "error_code", RF-406 the map generator's; else RF-405,
+// the shader compiler's
+fn content_code(c: &Value) -> &'static str {
+    match str_of(c, "error_code") {
+        "RF-406" => "RF-406",
+        _ => "RF-405",
+    }
+}
+
 fn install_content(base: &Base, c: &Value) -> Result<String, String> {
     let name = str_of(c, "name").to_string();
     let src = source_of(base, c)?;
@@ -1567,7 +1749,7 @@ fn install_content(base: &Base, c: &Value) -> Result<String, String> {
     if target.exists() {
         return Ok(format!("{} is there already.", name));
     }
-    let downloaded = fetch_and_unpack(&name, &src, "RF-405")?;
+    let downloaded = fetch_and_unpack(&name, &src, content_code(c))?;
     for step in c.get("place").and_then(Value::as_array).cloned().unwrap_or_default() {
         let from = PathBuf::from(fill(str_of(&step, "from"), &base.vars())?);
         let to = PathBuf::from(fill(str_of(&step, "to"), &base.vars())?);
@@ -1582,7 +1764,7 @@ fn install_content(base: &Base, c: &Value) -> Result<String, String> {
     if target.exists() {
         Ok(format!("{} installed{}.", name, if downloaded { "" } else { " from the archive kept from before" }))
     } else {
-        Err(format!("RF-405|{} was unpacked, but isn't where its manifest says: {}", name, target.display()))
+        Err(format!("{}|{} was unpacked, but isn't where its manifest says: {}", content_code(c), name, target.display()))
     }
 }
 
@@ -1780,6 +1962,10 @@ fn content(app: tauri::State<'_, App>) -> Value {
         if !["game-code", "tool"].contains(&str_of(&c, "kind")) {
             continue;
         }
+        // ([mapgen] 0.19.0: a manifest for another system's download, as the map generator's Linux build, isn't this PC's)
+        if c.get("os").and_then(Value::as_str).map_or(false, |o| o != std::env::consts::OS) {
+            continue;
+        }
         let id = str_of(&c, "id").to_string();
         let there = fill(str_of(&c, "path"), &base.vars()).map(|p| Path::new(&p).exists()).unwrap_or(false);
         let needed_by: Vec<String> = engines
@@ -1790,7 +1976,7 @@ fn content(app: tauri::State<'_, App>) -> Value {
         out.push(json!({
             "id": id, "name": str_of(&c, "name"), "installed": there, "installable": source_of(&base, &c).is_ok(),
             "downloadBytes": c.pointer("/source/bytes").cloned().unwrap_or(Value::Null), "neededBy": needed_by,
-            "license": str_of(&c, "license_note"),
+            "license": str_of(&c, "license_note"), "code": content_code(&c),
         }));
     }
     Value::Array(out)
@@ -1814,8 +2000,8 @@ fn remove_engine(base: &Base, m: &Value) -> Result<String, String> {
     if !inside(&base.root.join("engines"), &src.unpacked) || src.unpacked == src.folder {
         return Err(format!("{}'s folder isn't one the launcher removes.", name));
     }
-    let p = str_of(m, "process").to_ascii_lowercase();
-    if !p.is_empty() && running_programs().contains(&p) {
+    // (0.18.5) running: a program started from this engine's own folder, by its full path; not any program of its name
+    if src.unpacked.exists() && program_inside(&processes(), &src.unpacked).is_some() {
         return Err(format!("{} is running. Close it first.", name));
     }
     if !src.unpacked.exists() {
@@ -2176,15 +2362,27 @@ fn set_muted(app: tauri::State<'_, App>, names: Vec<String>) -> Value {
     }
 }
 
+// The folder Open maps folder / Open mods folder shows. (0.18.5) The mods one is the folder the launcher puts mods in
+// and lists them from (player_mods_folder: launcher/content's "mods" entry), as the maps one is the folder the map list
+// reads; before, it was always Documents', which a copy whose mods folder is elsewhere doesn't use.
+fn folder_to_open(root: Option<&Path>, which: &str) -> Result<PathBuf, String> {
+    match which {
+        "maps" => Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("maps")),
+        "mods" => match root {
+            Some(r) => player_mods_folder(r),
+            None => Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("mods")),
+        },
+        _ => Err("That isn't a folder the launcher opens.".into()),
+    }
+}
+
 // The player's own maps or mods folder opened in Explorer (the Maps and Mods pages, 2026-11-30), made first when it
 // isn't there yet. Only these two folders: the page names which, never a path.
 #[tauri::command]
-fn open_folder(which: String) -> Value {
-    let Some(docs) = documents_dir() else { return fail("Your Documents folder wasn't found.") };
-    let dir = match which.as_str() {
-        "maps" => vault_dir(&docs).join("maps"),
-        "mods" => vault_dir(&docs).join("mods"),
-        _ => return fail("That isn't a folder the launcher opens."),
+fn open_folder(app: tauri::State<'_, App>, which: String) -> Value {
+    let dir = match folder_to_open(app.root.as_deref(), &which) {
+        Ok(d) => d,
+        Err(e) => return fail(e),
     };
     if let Err(e) = fs::create_dir_all(&dir) {
         return fail(format!("The folder {} could not be made: {}", dir.display(), e));
@@ -2273,7 +2471,8 @@ fn main() {
         .manage(online::Online::default())
         .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
         .invoke_handler(tauri::generate_handler![install, set_game_dir, engines, maps, replays, launch, launch_preview, logs, read_log,
-                                                 mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, faction_logos, engine_install, engine_remove, content, content_install,
+                                                 mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, maps_check, faction_logos,
+                                                 mapgen::mapgen_info, mapgen::mapgen_lists, mapgen::mapgen_make, mapgen::mapgen_used, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
                                                  online::online_info, online::online_signup, online::online_signin, online::online_signout,
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
@@ -2326,6 +2525,58 @@ mod tests {
         assert_eq!(project_above(&other), Some(root.clone()), "from a folder inside it");
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(project_above(&release.join("x")), None, "no project anywhere above");
+    }
+
+    // (0.18.5) a program counts as running only from its own file: this test's program is found by its path, and the
+    // same name in another folder is not running
+    #[test]
+    fn own_program_by_path() {
+        let me = std::env::current_exe().unwrap();
+        let name = me.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+        let procs = processes();
+        assert!(procs.iter().any(|(n, pid)| *n == name && *pid == std::process::id()), "{} {} not in tasklist", name, std::process::id());
+        assert!(program_running(&procs, &name, &me));
+        assert!(program_running(&procs, &name.to_ascii_uppercase(), Path::new(&me.to_string_lossy().replace('\\', "/"))), "case and slashes");
+        let elsewhere = std::env::temp_dir().join("sc64-another-copy").join("build-ui").join(me.file_name().unwrap());
+        assert!(!program_running(&procs, &name, &elsewhere), "the same name in another folder");
+        assert!(!program_running(&procs, "sc64-no-such-program.exe", &me));
+    }
+
+    // (0.18.5) Open mods folder opens the folder the launcher keeps mods in (its content's "mods" entry), not always
+    // Documents'; Open maps folder the one the map list reads
+    #[test]
+    fn folders_opened() {
+        let root = std::env::temp_dir().join(format!("sc64-folders-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("launcher").join("content")).unwrap();
+        fs::write(root.join("launcher/content/player-mods.json"), r#"{ "manifest_version": 1, "id": "player-mods", "kind": "mods", "path": "{project}/mods" }"#).unwrap();
+        let got = folder_to_open(Some(&root), "mods").unwrap();
+        assert!(same_path(&got, &root.join("mods")), "{}", got.display());
+        assert_eq!(folder_to_open(Some(&root), "mods").unwrap(), player_mods_folder(&root).unwrap(), "where mods are put and listed");
+        let docs = documents_dir().unwrap();
+        assert_eq!(folder_to_open(Some(&root), "maps").unwrap(), vault_dir(&docs).join("maps"));
+        assert_eq!(folder_to_open(None, "mods").unwrap(), vault_dir(&docs).join("mods"), "no copy found: Documents'");
+        assert!(folder_to_open(Some(&root), "replays").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+    fn same_path(a: &Path, b: &Path) -> bool {
+        let n = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+        n(a) == n(b)
+    }
+
+    // (0.18.5) an engine's folder counts as in use only while a program runs from inside it: this test's own folder
+    // does, by its path in any case and slashes; a folder of the same name elsewhere, or one beside it, doesn't
+    #[test]
+    fn program_inside_by_path() {
+        let me = std::env::current_exe().unwrap();
+        let dir = me.parent().unwrap();
+        let procs = processes();
+        assert!(program_inside(&procs, dir).is_some(), "this test runs from {}", dir.display());
+        assert!(program_inside(&procs, Path::new(&dir.to_string_lossy().to_uppercase().replace('\\', "/"))).is_some(), "case and slashes");
+        let elsewhere = std::env::temp_dir().join("sc64-another-copy").join(dir.file_name().unwrap());
+        assert!(program_inside(&procs, &elsewhere).is_none(), "a folder of that name elsewhere");
+        let beside = PathBuf::from(format!("{}-other", dir.display()));
+        assert!(program_inside(&procs, &beside).is_none(), "a folder whose name starts the same");
     }
 
     #[test]
@@ -2485,7 +2736,8 @@ mod tests {
         let game = find_game(Some(&project())).unwrap().0;
         let out = std::env::temp_dir().join(format!("sc64-catalog-{}", std::process::id()));
         let t0 = std::time::Instant::now();
-        let (n, _, previews) = catalog::build(&game.join("maps"), None, &out).unwrap();
+        let built = catalog::build(&game.join("maps"), None, &out).unwrap();
+        let (n, previews) = (built.maps, built.previews);
         println!("rust: {} maps, {} previews in {:.2} s; python: {} maps", n, previews, t0.elapsed().as_secs_f64(), python.len());
         let rust = read(&out.join("maps-data.js"));
         assert_eq!(rust.len(), python.len());

@@ -4,6 +4,17 @@
 // session file it would write, so the UI can be designed and checked before the Rust side exists.
 // Status: written 2026-11-27.
 
+// [B1] (0.18.5, a player's report: a community map dropped into the maps folder never showed) Each map's scenario file
+// as the map list found it (a community map's "name.v0012/name_scenario.lua", not always <folder>/<folder>_scenario.lua):
+// the battle's session names that one. Filled from every map list the page reads.
+window.MapScenarios = (() => {
+  const known = {};
+  return {
+    note(list) { (list || []).forEach((m) => { if (m && m.folder && m.scenario) known[String(m.folder).toLowerCase()] = m.scenario; }); return list; },
+    of(folder) { return known[String(folder || "").toLowerCase()] || `/maps/${folder}/${folder}_scenario.lua`; },
+  };
+})();
+
 window.Api = (() => {
   const tauri = window.__TAURI__ && window.__TAURI__.core;
   // (0.18.3: a call begun at the player's click is watched, so its error's window opens when it comes back)
@@ -16,12 +27,15 @@ window.Api = (() => {
       return { gameDir: "C:\\Games\\Supreme Commander Forged Alliance", source: "preview", gameVersion: "1.6.6", ok: true };
     },
     async engines() { return D.engines; },
-    async maps() { return (window.MAP_CATALOG || []).filter((m) => m.players >= 2); },
+    async maps() { return MapScenarios.note((window.MAP_CATALOG || []).filter((m) => m.players >= 2)); },
     async mods() { return D.mods.map((m) => Object.assign({ builtin: true }, m)); },
     async replays() { return []; },
     async saves() { return []; },
     async logs() { return []; },
     async content() { return []; },
+    // [mapgen] (in a browser no map is made)
+    async mapgenInfo() { return { ok: true, versions: [], newest: null, safe_biomes: [], left_out: [], keep_days: 30 }; },
+    async mapgenMake() { return { ok: false, error: "Opened in a browser: no map is made." }; },
     async lanInfo() { return { address: null, port: 16010, network: null }; },
     async lanGames() { return { ok: true, games: [] }; },
     async mapShare() { return { ok: false, error: "Opened in a browser." }; },
@@ -53,11 +67,16 @@ window.Api = (() => {
   // The desktop app (launcher/src-tauri, 2026-11-28): engines are its manifests (launcher/engines/*.json: installed or
   // not, the build on disk, what each can start); mods stay the bundled list until the mod manager; map previews come
   // over the app's sc64cache scheme. A launch carries the AIs' names, for the notes on what an engine had to change.
-  const withNames = (config) => Object.assign({}, config, { aiNames: Object.fromEntries(D.ais.map((a) => [a.key, a.name])) });
+  // [mapgen] (0.19.0) a blind or unexplored generated map (the catalog's "hidden"): its preview and starts not shown before
+  // the battle, on any page
+  const blind = (list) => (list || []).map((m) => (m && m.hidden ? Object.assign({}, m, { preview: null, spots: null }) : m));
+  const withNames = (config) => Object.assign({}, config, { aiNames: Object.fromEntries(D.ais.map((a) => [a.key, a.name])), scenario: MapScenarios.of(config.map) });
   const real = {
     install: () => invoke("install"),
     engines: () => invoke("engines"),
-    maps: () => invoke("maps"),
+    maps: () => invoke("maps").then((l) => MapScenarios.note(blind(l))),
+    // ([B1] 0.18.5) the player's maps folder looked at again; the catalog made again when it changed
+    mapsCheck: () => invoke("maps_check"),
     // (the bundled list: the mods our fork brings and uses by itself (the fixes); then the player's
     // own, from their mods folder, each a sim mod they turn on here or a UI mod the game's Mods menu turns on)
     // (the bundled list's "Game" entries are the original game's own mods, which the app now reads from its mods.scd)
@@ -180,6 +199,12 @@ window.Api = (() => {
     contentFile: (id, bytes) => tauri.invoke("content_file", bytes, { headers: { "x-content-id": id } }),
     contentFilePath: (id, path) => invoke("content_file_path", { id, path }),
     routesInfo: () => invoke("routes_info"),
+    // [mapgen] Launcher 0.19.0 (src-tauri/src/mapgen.rs): the map generator: its versions (downloaded or not), its own
+    // option lists, a map made (new, or the one a generated map's name names, as a lobby's or a replay's), a map played
+    mapgenInfo: () => invoke("mapgen_info"),
+    mapgenLists: (version) => invoke("mapgen_lists", { version }),
+    mapgenMake: (config) => invoke("mapgen_make", { config }),
+    mapgenUsed: (name) => invoke("mapgen_used", { name }),
   };
 
   const get = (path) => fetch(path, { cache: "no-store" }).then((r) => r.json());
@@ -256,7 +281,7 @@ window.Session = (() => {
       {},
       window.LOBBY_DEFAULTS || {},
       {
-        ScenarioFile: `/maps/${config.map}/${config.map}_scenario.lua`,
+        ScenarioFile: MapScenarios.of(config.map),  // ([B1] 0.18.5: the map list's, as the map's own files name it)
         // (observing allowed, as a game lobby sets it in every single-player game: a player who spectates may switch
         // between the armies' views and the whole map, and one defeated may watch on; false before 2026-11-29)
         AllowObservers: true,

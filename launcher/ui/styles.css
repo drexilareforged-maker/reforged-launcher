@@ -1166,3 +1166,26 @@ dialog.report { width: min(900px, 94vw); max-height: 92vh; }
 .rp-privacy { margin: 0 0 14px; font-size: 12.5px; color: var(--text-2); }
 .rp-privacy summary { cursor: pointer; color: var(--cyan); }
 .rp-privacy p { margin: 6px 0 0; line-height: 1.5; }
+
+/* ---- [mapgen] (launcher 0.19.0) the map generator's window; a generated map's mark ---- */
+.gen-body { max-height: min(62vh, 620px); overflow-y: auto; margin: 10px 0 14px; padding-right: 4px; }
+.gen-fs { border: 0; padding: 0; margin: 0; min-width: 0; }
+.gen-fs[disabled] { opacity: 0.45; }
+.gen-fs[disabled] .gen-fs[disabled] { opacity: 1; }
+.gen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px 16px; margin: 0 0 6px; }
+.gen-grid label { display: block; min-width: 0; }
+.gen-grid select, .gen-grid input[type="text"] { width: 100%; }
+.gen-seed { gap: 6px; flex-wrap: nowrap; }
+.gen-seed input[type="text"] { flex: 1; min-width: 0; }
+.gen-check { display: flex; align-items: center; gap: 8px; margin: 10px 0 8px; font-size: 13.5px; cursor: pointer; }
+.gen-hint { font-size: 12.5px; margin: 4px 0 12px; line-height: 1.5; }
+.gen-name { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 14px; }
+.gen-name input { width: 100%; font-family: var(--mono); font-size: 12.5px; }
+.gen-actions { align-items: center; }
+.gen-status { flex: 1; font-size: 13px; color: var(--text-2); }
+.gen-status.bad { color: var(--warn); }
+.gen-mark { color: var(--gold); }
+.map-spots.gen-noimg { display: grid; place-items: center; text-align: center; color: var(--text-2); font-size: 13px; background: repeating-linear-gradient(135deg, rgba(63, 140, 255, 0.06) 0 8px, transparent 8px 16px), var(--bg-3); }
+.gen-grid .gen-wide { grid-column: span 2; }
+.gen-body:focus { outline: none; }
+.gen-body:focus-visible { outline: 2px solid var(--mag); outline-offset: -2px; }

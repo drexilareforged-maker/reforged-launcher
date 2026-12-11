@@ -10,7 +10,7 @@
 // its game straight into the battle with its GPGNet link (the engine manifest's "online" launch). A start the games
 // call off (another version, a missing map) brings everyone back to the lobby. The game's steps are lines the page
 // shows.
-use crate::{engine_manifests, engine_vars, fail, fill, find_engine, hidden, inside, plan, running_programs, session_ok, sha256_hex, str_of, App, Base};
+use crate::{engine_manifests, engine_vars, fail, fill, find_engine, hidden, inside, plan, session_ok, sha256_hex, str_of, App, Base};
 use sc64_online::session::{self, DirectRole};
 use sc64_online::{update, Api};
 use serde_json::{json, Value};
@@ -471,7 +471,7 @@ fn watch_lobby(root: PathBuf, online: Online, id: u64, mut after: u64, me: i64, 
                         "want" => {
                             if let Ok(w) = serde_json::from_str::<Value>(text) {
                                 if e["user"]["id"].as_i64() != Some(me) {
-                                    share_file(&root, id, w);
+                                    share_file(&root, &online, id, w);
                                 }
                             }
                         }
@@ -513,12 +513,10 @@ fn free_for_a_game(root: &Path, online: &Online) -> Result<(), String> {
         return Err("An online game is already running here. Close it first.".into());
     }
     drop(s);
-    let running = running_programs();
-    for other in engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()) {
-        let p = str_of(&other, "process").to_ascii_lowercase();
-        if !p.is_empty() && running.contains(&p) {
-            return Err(format!("{} is already running. Close it first.", str_of(&other, "name")));
-        }
+    // (0.18.5) this copy's own games only, by their program's full path (main.rs own_game_running), as the Play page's
+    // launch and an update check
+    if let Some(other) = crate::own_game_running(root) {
+        return Err(format!("{} is already running. Close it first.", other));
     }
     Ok(())
 }
@@ -628,32 +626,49 @@ fn folder_bytes(dir: &Path, most: u64) -> u64 {
     total
 }
 
-// A member lacks the lobby's map or a mod that this PC has in the player's own folder: zipped and sent to the lobby
-fn share_file(root: &Path, id: u64, want: Value) {
+// A member lacks the lobby's map or a mod that this PC has in the player's own folder: zipped and sent to the lobby.
+// (0.18.5) When it can't be sent (the server refuses it: a map that isn't the vault's, a mod not approved, too large),
+// this player's lobby says so and why; before, nothing was said and the member waited.
+fn share_file(root: &Path, online: &Online, id: u64, want: Value) {
     let (kind, name) = (str_of(&want, "kind").to_string(), str_of(&want, "name").to_string());
-    let root = root.to_path_buf();
+    let (root, online) = (root.to_path_buf(), online.clone());
     let _ = std::thread::Builder::new().name("sc64-lobby-share".into()).spawn(move || {
         let Some(dir) = own_folder(&root, &kind, &name).filter(|d| d.is_dir()) else { return };
-        // (0.18.0: the server takes 64 MB zipped at most; a mod folder of more than three times that isn't zipped and
-        // sent: Total Mayhem's 720 MB took the host's PC minutes to zip, and was then refused. Such a mod comes from
-        // the mod vault, or each player puts it in place.)
-        if kind == "mod" && folder_bytes(&dir, 192 << 20) > 192 << 20 {
-            return;
-        }
         let tmp = lobby_file_dir(&root).join(format!("send-{}-{}.zip", kind, name.replace(' ', "_")));
-        let _ = fs::create_dir_all(tmp.parent().unwrap());
-        let _ = fs::remove_file(&tmp);
-        let mut c = Command::new(crate::diag::tar_exe());
-        c.arg("-a").arg("-c").arg("-f").arg(&tmp).arg("-C").arg(dir.parent().unwrap()).arg(&name);
-        if !hidden(&mut c).output().map(|o| o.status.success()).unwrap_or(false) {
-            return;
-        }
-        if let (Ok(bytes), Ok(api), Ok(token)) = (fs::read(&tmp), api(&root), token(&root)) {
+        let sent = (|| -> Result<(), String> {
+            // (0.18.0: the server takes 64 MB zipped at most; a mod folder of more than three times that isn't zipped
+            // and sent: Total Mayhem's 720 MB took the host's PC minutes to zip, and was then refused. Such a mod
+            // comes from the mod vault, or each player puts it in place.)
+            if kind == "mod" && folder_bytes(&dir, 192 << 20) > 192 << 20 {
+                return Err("it is over 192 MB, more than a lobby passes on: each player gets it from the mod vault or puts it in place".into());
+            }
+            let _ = fs::create_dir_all(tmp.parent().unwrap());
+            let _ = fs::remove_file(&tmp);
+            let mut c = Command::new(crate::diag::tar_exe());
+            c.arg("-a").arg("-c").arg("-f").arg(&tmp).arg("-C").arg(dir.parent().unwrap()).arg(&name);
+            if !hidden(&mut c).output().map(|o| o.status.success()).unwrap_or(false) {
+                return Err("it couldn't be zipped".into());
+            }
+            let bytes = fs::read(&tmp).map_err(|_| "it couldn't be zipped".to_string())?;
             let path = format!("/api/v1/lobbies/{}/files?kind={}&name={}", id, kind, crate::extras::q(&name));
-            let _ = api.post_bytes(&path, &token, &bytes);
-        }
+            api(&root)?.post_bytes(&path, &token(&root)?, &bytes).map(|_| ())
+        })();
         let _ = fs::remove_file(&tmp);
+        if let Err(e) = sent {
+            let mut s = online.inner.lock().unwrap();
+            if s.lobby.as_ref().and_then(|l| l["id"].as_u64()) == Some(id) {
+                chat_line(&mut s, "warn", "", &format!("The {} {} couldn't be passed on to the lobby: {}", if kind == "map" { "map" } else { "mod" }, name, plain_error(&e)));
+            }
+        }
     });
+}
+
+// An error for a lobby's line: a coded one ("RF-205|the server ...") as its words, the code after them
+fn plain_error(e: &str) -> String {
+    match e.split_once('|') {
+        Some((code, said)) if code.starts_with("RF-") => format!("{} ({})", said, code),
+        _ => e.to_string(),
+    }
 }
 
 // A map or mod the host's launcher sent: fetched when this PC lacks it, checked to stay in its folder, unpacked into
@@ -1117,7 +1132,15 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
         if kind != "game" && kind != "launcher" {
             return Err("RF-900|No such update.".into());
         }
-        free_for_a_game(&root, &online).map_err(|e| format!("RF-403|{}", e))?;
+        // (0.18.5, the release checks: refused while any program named moho64ui.exe ran anywhere on the PC, another
+        // copy's, a test or a development build) Only this copy's own games hold its build: an online game it runs, or
+        // a program of its engines running from that very file (main.rs own_game_running)
+        if online.inner.lock().unwrap().running {
+            return Err("RF-403|An online game is already running here. Close it first.".into());
+        }
+        if let Some(name) = crate::own_game_running(&root) {
+            return Err(format!("RF-403|{} is already running. Close it first.", name));
+        }
         let c = config(&root);
         let (routes, _) = crate::diag::update_routes(&root);
         let (m, first, _) = crate::diag::fetch_manifest(&root, &routes, &c.update_key).map_err(|(e, _)| e)?;

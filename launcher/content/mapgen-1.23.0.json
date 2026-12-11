@@ -1,0 +1,25 @@
+{
+  "manifest_version": 1,
+  "id": "mapgen-1.23.0",
+  "name": "Map generator 1.23.0",
+  "kind": "tool",
+  "version": "1.23.0",
+  "os": "windows",
+  "error_code": "RF-406",
+  "path": "{project}/engines/neroxis-mapgen/1.23.0/app/neroxis-generator.exe",
+  "mapgen": {
+    "exe": "{project}/engines/neroxis-mapgen/1.23.0/app/neroxis-generator.exe",
+    "cwd": "{project}/engines/neroxis-mapgen/1.23.0/app"
+  },
+  "source": {
+    "kind": "zip",
+    "url": "https://github.com/FAForever/Neroxis-Map-Generator/releases/download/1.23.0/neroxis-generator-windows-1.23.0.zip",
+    "sha256": "a8cd46fa1fb2a4d10513463de126b2aefc94ed7f32c2164aa1c4dc39035fc124",
+    "bytes": 62981872,
+    "folder": "{project}/engines/neroxis-mapgen/1.23.0",
+    "extract_to": "app",
+    "checked": "2026-12-11: the URL, size and digest are GitHub's own for the project's release 1.23.0 (api.github.com, asset digest). The standalone Windows build: the generator with its own Java runtime, no Java install needed."
+  },
+  "fetched_not_shipped": "Downloaded from the project's GitHub release on each player's PC the first time a generated map is needed, as the other downloads are.",
+  "license_note": "Neroxis Map Generator: the project's contributors, MIT licence (licenses/Neroxis-Map-Generator-LICENSE.txt). Its bundled Java runtime is OpenJDK, GPLv2 with the Classpath Exception (runtime/legal in the download)."
+}

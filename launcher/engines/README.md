@@ -56,7 +56,7 @@ A `launch.<kind>` has these fields:
 | `{content:<id>}` | A content's folder |
 | `{stamp}` | The launch time, `YYYYMMDD-HHMMSS` |
 | `{session}`, `{log}` | The session file (gameconfig engines) and the log file |
-| `{map}`, `{map_scenario}` | The map's folder name, and `/maps/<map>/<map>_scenario.lua` |
+| `{map}`, `{map_scenario}` | The map's folder name, and its scenario file as the map list found it (`/maps/<map>/<map>_scenario.lua`, or a community map's `/maps/name.v0012/name_scenario.lua`; 0.18.5) |
 | `{width}`, `{height}` | The window size |
 | `{seed}` | A random seed for the battle |
 | `{armies}` | How many armies play |
