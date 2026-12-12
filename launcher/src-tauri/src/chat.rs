@@ -34,6 +34,10 @@ mod tests {
         assert!(allowed("GET", "/api/v1/chat/events?after=12&wait=25"));
         assert!(allowed("POST", "/api/v1/chat/rooms/4/messages"));
         assert!(allowed("GET", "/api/v1/friends"));
+        // (0.20.0: the two public rooms, room -1 the English one)
+        assert!(allowed("GET", "/api/v1/chat?v=2"));
+        assert!(allowed("GET", "/api/v1/chat/events?after=12&wait=25&ru=0&en=1"));
+        assert!(allowed("POST", "/api/v1/chat/rooms/-1/messages"));
         assert!(!allowed("POST", "/api/v1/admin/ban"));
         assert!(!allowed("GET", "/api/v1/chat/../admin/reports"));
         assert!(!allowed("DELETE", "/api/v1/chat/rooms/4"));

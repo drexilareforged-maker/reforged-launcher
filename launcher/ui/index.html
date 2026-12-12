@@ -88,6 +88,16 @@
     </form>
   </dialog>
 
+  <!-- (U4, 2026-12-11) The Unit Manager: what can't be built in a Reforged game (app.js openUnitMgr) -->
+  <dialog id="unitsDialog" aria-labelledby="umTitle">
+    <div class="dlg um">
+      <h2 id="umTitle">Unit Manager</h2>
+      <p class="muted" id="umNote"></p>
+      <div id="umBody" class="um-body"></div>
+      <div class="um-foot"><span id="umStats" class="faint" role="status"></span><div class="dlg-actions" id="umActions"></div></div>
+    </div>
+  </dialog>
+
   <dialog id="logDialog">
     <form method="dialog" class="dlg">
       <h2 id="logTitle">Log</h2>
@@ -99,6 +109,17 @@
     </form>
   </dialog>
 
+  <dialog id="watchDialog">
+    <form method="dialog" class="dlg">
+      <h2>This game allows no observers</h2>
+      <p class="muted">These members are watching. They can be removed from the lobby now, and the game launched.</p>
+      <p id="watchNames" data-no-i18n></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="watchNo">Not now</button>
+        <button type="button" class="btn primary" id="watchYes">Remove them and launch</button>
+      </div>
+    </form>
+  </dialog>
   <!-- (launcher 0.18.3: an error's window, by itself the first time its code comes up in a session, and the Report
        window, which shows every line of a report before anything is sent; both drawn by problems.js in the page's
        language, so the translation pass leaves them alone) -->
@@ -111,6 +132,8 @@
   <script src="i18n.js"></script>
   <script src="data.js"></script>
   <script src="lobby-defaults.js"></script>
+  <script src="lobby-teams.js"></script>
+  <script src="unit-manager.js"></script>
   <script src="api.js"></script>
   <script src="errors.js"></script>
   <script src="problems.js"></script>

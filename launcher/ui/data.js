@@ -74,9 +74,29 @@ window.LAUNCHER_DATA = {
     { key: "ReforgedPathing", label: "Pathfinding", group: "Performance", def: "classic", since: 52, reforged: true, skirmishOnly: true,
       help: "Flow Fields (experimental): a group move of 8 or more units shares one flow field, so big armies start moving at once and pass through crowds better. Skirmish only. Flow fields need the Multi-core simulation: with Simulation set to Classic (one core) the game plays Classic pathfinding. Classic: the original game's path searches, one unit at a time.",
       values: [["classic", "Classic"], ["flowfield", "Flow Fields (experimental)"]] },
+    // (U3, 2026-12-11) Start positions: Fixed as the lobby set them; every other value drawn by the launcher when the battle
+    // is launched (lobby-teams.js drawStarts; an online lobby's draw is the host's, sent to the server first: setup.rs
+    // draw), so the game itself always gets "fixed" (api.js build). The revealed values also label who starts where at
+    // the battle's start: the game's (ui-59) ReforgedReveal, Reforged only.
+    { key: "TeamSpawn", label: "Start positions", group: "Game", def: "fixed",
+      help: "Fixed: every army starts where the lobby put it. The others are drawn when the battle is launched. Random: every army to a start at random, each keeping its team. Autobalance: two teams of equal skill by rating, as Balance teams' By rating. Balanced: the two teams with the best game quality, each team's players in its side's starts at random; with tolerance, one of the splits within 5% of the best; mirrored, the two teams' players face each other in mirrored starts by rating. Revealed: every army's name is shown at its start when the battle begins; otherwise you find out by scouting.",
+      values: [["fixed", "Fixed"], ["random", "Random"], ["autobalance", "Autobalance"], ["balanced", "Balanced"], ["balanced_flex", "Balanced with tolerance"],
+               ["random_reveal", "Random, revealed", 59, "reforged"], ["balanced_reveal", "Balanced, revealed", 59, "reforged"],
+               ["balanced_mirror_reveal", "Balanced mirrored, revealed", 59, "reforged"], ["balanced_flex_reveal", "Balanced with tolerance, revealed", 59, "reforged"]] },
+    // (U3: the steps of 125 to 1500 added; the engine takes any number)
     { key: "UnitCap", label: "Unit cap", group: "Game", def: "1000",
       help: "The most units each army may have at once.",
-      values: [["500", "500"], ["1000", "1000"], ["1500", "1500"], ["2000", "2000"], ["4000", "4000"], ["8000", "8000"]] },
+      values: [["125", "125"], ["250", "250"], ["375", "375"], ["500", "500"], ["625", "625"], ["750", "750"], ["875", "875"], ["1000", "1000"],
+               ["1250", "1250"], ["1500", "1500"], ["2000", "2000"], ["4000", "4000"], ["8000", "8000"]] },
+    // (U3) the defeated army's unit cap: the game's (ui-59) share hook, Reforged only
+    { key: "ReforgedCapShare", label: "Unit cap on defeat", group: "Game", def: "allies", since: 59, reforged: true,
+      help: "What becomes of a defeated army's unit cap: shared out among its teammates still in the game, among every army still in the game, or nobody's (the original game's).",
+      values: [["allies", "Shared among teammates"], ["all", "Shared among everyone"], ["none", "Nobody's (original)"]] },
+    // (U3) Random map at launch: the lobby's own, never the game's (`lobbyOnly`). An online lobby's draws among the official
+    // maps alone (every player has them); "All maps" (a 5th item "offline") is the Skirmish page's alone.
+    { key: "LobbyRandomMap", label: "Random map", group: "Game", def: "off", lobbyOnly: true,
+      help: "Off: the map chosen. Official maps: one of the original game's maps with enough starts, drawn when the battle is launched. All maps: any map you have with enough starts (Skirmish only).",
+      values: [["off", "Off"], ["official", "Official maps"], ["all", "All maps", 0, "", "offline"]] },
     // (a value's third item: the game build that has it, ui-n or later; Decapitation is our victory.lua hook, ui-36)
     { key: "Victory", label: "Victory condition", group: "Game", def: "demoralization",
       help: "Assassination: an army is out when its commander dies. Decapitation: a team plays on until every commander on it is dead. Supremacy: until its buildings and engineers are gone. Annihilation: until every unit is gone.",
@@ -101,8 +121,19 @@ window.LAUNCHER_DATA = {
       values: [["on", "An AI takes over"], ["teammate", "A teammate takes over", 54, "reforged"], ["off", "Their army is defeated"]] },
     // (ours, 2026-12-01: the fork's data/fixes-stock aibrain.lua hook)
     { key: "ReforgedShare", label: "Share on defeat", group: "Game", def: "allies", reforged: true,
-      help: "What becomes of a defeated player's units: given to a teammate still in the game (all but the commander), or destroyed as in the original game.",
-      values: [["allies", "Given to a teammate"], ["off", "Destroyed (original)"]] },
+      help: "What becomes of a defeated player's units (never the commander, nor walls): given to a teammate still in the game. Given until death: what they lent to teammates dies with them, what teammates lent them goes back, the rest is destroyed. Partial: their structures and engineers go to a teammate, the rest is destroyed. Traitors: everything goes to whoever killed them. Defectors: to an enemy still in the game. Civilians: to the map's civilians. Or everything is destroyed, as in the original game.",
+      // (U3, 2026-12-11: the five values from "untildeath" on, game ui-59's share hook)
+      values: [["allies", "Given to a teammate"], ["untildeath", "Given until death", 59, "reforged"], ["partial", "Partial: structures and engineers", 59, "reforged"],
+               ["traitors", "Traitors: to the killer", 59, "reforged"], ["defectors", "Defectors: to an enemy", 59, "reforged"],
+               ["civilians", "Civilians: to the map's civilians", 59, "reforged"], ["off", "Destroyed (original)"]] },
+    // (U3) Giving units to teammates: the game's (ui-59) give guard, Reforged only
+    { key: "ReforgedGive", label: "Giving units", group: "Game", def: "all", since: 59, reforged: true,
+      help: "Whether players may give their units to teammates during the battle: any unit, any but builders (engineers, factories and commanders stay), or none.",
+      values: [["all", "Any unit"], ["nobuilders", "Any but builders"], ["none", "None"]] },
+    // (U8) How long a player who stops answering is waited for: the game's connectivity window (ui-59, Reforged only)
+    { key: "DisconnectionDelay", label: "Disconnection delay", group: "Game", def: "regular", since: 59, reforged: true,
+      help: "How long a player who stops answering is waited for. Tournament: the others may eject them after 5 seconds, the game does after 85. Quick: 25 and 85 seconds. Regular: 85 and 170 seconds.",
+      values: [["tournament", "Tournament"], ["quick", "Quick"], ["regular", "Regular"]] },
     // (ours, 2026-12-01; requested: the UEF's helper drones as a lobby option that applies to
     // every faction: the fork's data/fixes-stock SimCallbacks.lua ReforgedDrone and its orders panel button)
     { key: "ReforgedDrones", label: "Engineering drones", group: "Game", def: "uef", reforged: true,
@@ -113,6 +144,12 @@ window.LAUNCHER_DATA = {
       help: "On: what a player can't store goes to allies with room (each player can still switch theirs off in Diplomacy). Off: it is lost, and nobody can switch it on.",
       values: [["on", "Shared with allies"], ["off", "Lost"]] },
     // (ours, the QoL list's "A longer reconnect window": the engine's network game, sim/session.cpp; ui-36)
+    // (U1, 2026-12-11) Observers: an online lobby's own, never the game's. `online`: not on the Skirmish page (nor LAN's, which
+    // takes that page's options); `lobbyOnly`: Session.build leaves it out of every game's options. The server holds the
+    // launch while it says "none" and anyone watches (lobby.rs observers_allowed), and Launch offers to send them away.
+    { key: "LobbyObservers", label: "Observers", group: "Game", def: "all", online: true, lobbyOnly: true,
+      help: "Allowed: members without a start watch the battle. Not allowed: nobody watches, so Launch waits until the watchers have left or been removed.",
+      values: [["all", "Allowed"], ["none", "Not allowed"]] },
     { key: "ReforgedReconnect", label: "Reconnect window", group: "Game", def: "60", online: true, since: 36,
       help: "How long a player whose connection drops may take to come back before the game goes on without them. Every player can still eject them sooner from the game's own waiting dialog.",
       values: [["10", "10 seconds (original)"], ["30", "30 seconds"], ["60", "1 minute"], ["120", "2 minutes"], ["300", "5 minutes"]] },
@@ -153,10 +190,93 @@ window.LAUNCHER_DATA = {
     ["T3", "All tech 3"], ["T2", "All tech 2"], ["T1", "All tech 1"], ["AIR", "All air units"], ["NAVAL", "All navy"],
   ],
 
+  // (U4, 2026-12-11) The Unit Manager of a Reforged game: 93 presets in groups (the game's /moho64ui/reforged/
+  // restrictions.lua, the same keys in the same order), [key, label, what it forbids]. A Vanilla game keeps the 16 above.
+  restrictionGroups: [
+    ["Tech levels", [
+      ["T1", "Tech 1", "Tech 1 units and structures. Engineers, factories and economy buildings stay, so a game can still be played."],
+      ["T2", "Tech 2", "Tech 2 units and structures. Engineers, factories and economy buildings stay."],
+      ["T3", "Tech 3", "Tech 3 units and structures, and support commanders. Engineers, factories and economy buildings stay."],
+      ["T4", "Experimentals", "Every experimental unit and structure."]]],
+    ["Kinds of unit", [
+      ["LANDUNITS", "Land units", "Every land unit but engineers."], ["AIR", "Air units", "Every aircraft."],
+      ["NAVAL", "Navy", "Every ship and submarine, and naval structures."], ["BASE", "Base structures", "Every structure but factories and economy buildings: defences, intel, shields, launchers."],
+      ["HOVER", "Hover units", "Hovering units, engineers aside."], ["AMPHIBIOUS", "Amphibious units", "Land units that walk under water."],
+      ["SUBS", "Submarines", "Every submarine."], ["BOTS", "Bots", "Walking land units, engineers aside."]]],
+    ["Spam by tech", [
+      ["LANDT1", "Land T1", "Tech 1 land units, engineers aside."], ["LANDT2", "Land T2", "Tech 2 land units, engineers aside."], ["LANDT3", "Land T3", "Tech 3 land units, engineers aside."],
+      ["AIRT1", "Air T1", "Tech 1 aircraft."], ["AIRT2", "Air T2", "Tech 2 aircraft."], ["AIRT3", "Air T3", "Tech 3 aircraft."],
+      ["NAVALT1", "Navy T1", "Tech 1 ships."], ["NAVALT2", "Navy T2", "Tech 2 ships."], ["NAVALT3", "Navy T3", "Tech 3 ships."],
+      ["BASET1", "Structures T1", "Tech 1 base structures (not factories or economy)."], ["BASET2", "Structures T2", "Tech 2 base structures (not factories or economy)."],
+      ["BASET3", "Structures T3", "Tech 3 base structures (not factories or economy)."]]],
+    ["Shields", [
+      ["SHIELDLAND", "Mobile shields", "Land units with a shield, and the field shield upgrade."],
+      ["SHIELDAIR", "Air shields", "Aircraft with a shield."], ["SHIELDNAVAL", "Naval shields", "Ships with a shield."], ["SHIELDBASE", "Shield generators", "Shield structures."]]],
+    ["Stealth", [
+      ["STEALTHLAND", "Land stealth", "Mobile stealth and cloak units, and the stealth and cloak upgrades."],
+      ["STEALTHAIR", "Air stealth", "Aircraft that hide others."], ["STEALTHNAVAL", "Naval stealth", "Ships that hide others."], ["STEALTHBASE", "Stealth structures", "Stealth field generators."]]],
+    ["Intel", [
+      ["INTELLAND", "Land scouts", "Land scouts."], ["INTELAIR", "Air scouts", "Scout and spy planes."],
+      ["INTELNAVAL", "Naval intel", "Mobile sonar."], ["INTELBASE", "Intel structures", "Radar, sonar, omni and the other intel structures."]]],
+    ["Snipers", [
+      ["SNIPEAIR", "Tech 3 strike aircraft", "Tech 3 bombers and gunships."], ["MINES", "Mines", "Mines."],
+      ["SNIPERBOTS", "Sniper bots", "Sniper bots."], ["MOBILEBOMBS", "Mobile bombs", "Crawling bombs."]]],
+    ["Anti-air", [
+      ["AALAND", "Mobile anti-air", "Land anti-air units."], ["AAAIR", "Fighters", "Fighters and interceptors."],
+      ["AANAVAL", "Anti-air ships", "Ships with anti-air weapons."], ["AABASE", "Anti-air defences", "Anti-air structures."]]],
+    ["Torpedoes", [
+      ["TORPLAND", "Land torpedoes", "Land units with torpedoes."], ["TORPAIR", "Torpedo bombers", "Torpedo bombers."],
+      ["TORPNAVAL", "Torpedo ships", "Ships and submarines with torpedoes."], ["TORPBASE", "Torpedo defences", "Torpedo launchers."]]],
+    ["Direct fire", [
+      ["DFLAND", "Land direct fire", "Tanks, bots and other direct-fire land units."], ["DFBOTS", "Direct-fire bots", "Direct-fire bots."],
+      ["DFAIR", "Bombers", "Bombers."], ["GUNSHIPS", "Gunships", "Gunships."], ["DFNAVAL", "Direct-fire ships", "Ships with direct-fire guns."],
+      ["DFBASE", "Point defences", "Every point defence."], ["PDT1", "Point defence T1", "Tech 1 point defences."],
+      ["PDT2", "Point defence T2", "Tech 2 point defences."], ["PDT3", "Point defence T3", "Tech 3 point defences."]]],
+    ["Missiles", [
+      ["TMD", "Tactical missile defence", "Tactical missile defences."], ["TMLBASE", "Tactical missile launchers", "Tactical missile launcher structures."],
+      ["TMLMOBILE", "Mobile missile launchers", "Mobile tactical missile launchers."], ["TMLNAVAL", "Missile ships", "Ships and submarines with tactical missiles or artillery."],
+      ["NUKET3DEF", "Strategic missile defence", "Anti-nuke structures."], ["NUKET3ML", "Nuke launchers", "Strategic missile launchers."],
+      ["NUKENAVAL", "Nuke submarines", "Submarines with nukes."], ["NUKET4ML", "Experimental missile launcher", "The experimental missile launcher."]]],
+    ["Artillery", [
+      ["ARTYT1", "Artillery T1", "Tech 1 artillery."], ["ARTYT2", "Artillery T2", "Tech 2 artillery."],
+      ["T3ARTY", "Heavy artillery", "Tech 3 artillery structures."], ["T4ARTY", "Experimental artillery", "Experimental artillery."]]],
+    ["Big hitters", [
+      ["SATELLITE", "Satellites", "The satellite and its uplink."], ["BOMBERST3", "Strategic bombers", "Tech 3 bombers."],
+      ["GUNSHIPST3", "Heavy gunships", "Tech 3 gunships."], ["AAT3MOBILE", "Tech 3 mobile anti-air", "Tech 3 mobile anti-air units, and the Megalith's anti-air egg."],
+      ["ARTYT3MOBILE", "Tech 3 mobile artillery", "Tech 3 mobile artillery."]]],
+    ["Economy", [
+      ["MEX", "Mass extractors", "Mass extractors."], ["PGEN", "Power generators", "Power generators (the Paragon aside)."],
+      ["MASSFAB", "Mass fabricators", "Mass fabricators (the Paragon aside)."], ["PARAGON", "Paragon", "The Paragon."]]],
+    ["Builders and transport", [
+      ["ENGINEERS", "Engineers", "Engineers (commanders and support commanders stay)."], ["ENGSTATIONS", "Engineering stations", "Engineering stations."],
+      ["ENGDRONES", "Engineering drones", "Engineering drones, and the commanders' drone upgrades."], ["SACU", "Support commanders", "Support commanders and the quantum gateway."],
+      ["SUPPORTFACTORIES", "Support factories", "Support factories: tech 2 and 3 factories come only from HQs."], ["TRANSPORTS", "Transports", "Air transports."]]],
+    ["Upgrades", [
+      ["ENHTELEPORT", "Teleporter", "The teleporter upgrade."], ["ENHRAS", "Resource allocation", "The resource allocation upgrades."],
+      ["ENHTML", "Missile upgrades", "The tactical missile upgrades."], ["ENHNUKE", "Tactical nuke", "The UEF commander's tactical nuke upgrade."],
+      ["ENHCLOAK", "Cloak", "The cloaking upgrade."]]],
+    ["Factions", [
+      ["UEF", "UEF", "Every UEF unit (the commander is never built anyway)."], ["AEON", "Aeon", "Every Aeon unit."],
+      ["CYBRAN", "Cybran", "Every Cybran unit."], ["SERAPHIM", "Seraphim", "Every Seraphim unit."]]],
+  ],
+
+  // (U4) Reforged's own units for the Unit Manager's grid (the game makes them at run time, so they are no blueprint of
+  // the player's game): [id, name, faction, tech, kind, the id of the unit whose icon they show].
+  reforgedUnits: [
+    ["rel0311", "UEF Flak Tank", "uef", 3, "land", "uel0205"], ["ral0311", "Aeon Missile Walker", "aeon", 3, "land", "ual0205"],
+    ["rrl0311", "Cybran Missile Walker", "cybran", 3, "land", "url0205"], ["rsl0311", "Seraphim Anti-Air Tank", "seraphim", 3, "land", "xsl0205"],
+    ...(() => {  // (the 24 support factories: <faction>0211..0213 and 0311..0313, each with its HQ's icon)
+      const list = [];
+      for (const [p, f] of [["ueb", "uef"], ["uab", "aeon"], ["urb", "cybran"], ["xsb", "seraphim"]])
+        for (const t of [2, 3]) for (const l of [1, 2, 3]) list.push([`${p}0${t}1${l}`, `Support ${["", "land", "air", "naval"][l]} factory`, f, t, "base", `${p}0${t}0${l}`]);
+      return list;
+    })(),
+  ],
+
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-58", build: "3db56b8b", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-64", build: "5fe2e61f", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
@@ -277,6 +397,7 @@ window.LAUNCHER_DATA = {
       ["Players and match history", "A page for every player: their rating, record, factions and last games, each with its replay. The leaderboard on the Players page."],
       ["Live games", "Watch an online game while it's played, a few minutes behind so nobody learns what the other side is doing now."],
       ["The real game speed", "The clock on the score panel says the speed you asked for and the one the game really keeps, as 12:34 (+20, real +13)."],
+      ["Chat rooms", "The Chat page has two public rooms, English and Русский. Join one or both: until you choose, the room in your launcher's language opens. The same rules, mutes, blocks and word filter apply in both."],
       ["Reports and moderation", "Report a player from their page, with the lobby's last chat lines. Mute anyone's chat for yourself. The server's admins can mute, ban and read reports."],
       ["A warning before maintenance", "When the server is about to restart, every launcher and lobby says so beforehand."],
       ["LAN and direct connect", "Host or join on your own network or by address. Every game checks the others' version, so nobody falls out of step."],

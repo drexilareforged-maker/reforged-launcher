@@ -81,6 +81,18 @@ fn fetch_save(root: &Path, game: &Value, lobby: &Value) -> Result<(String, Strin
     Ok((to.display().to_string(), sha))
 }
 
+/// (U1, 2026-12-11) What the lobby's events answer when the host sent this member away ("You aren't in that lobby: the host
+/// removed you. Their reason: X"), as the line the member reads; none when it is any other answer.
+fn removed_line(error: &str) -> Option<String> {
+    if !error.contains("the host removed you") {
+        return None;
+    }
+    match error.split_once("Their reason:").map(|(_, r)| r.trim()).filter(|r| !r.is_empty()) {
+        Some(r) => Some(format!("The host removed you from the lobby. Their reason: {}", r)),
+        None => Some("The host removed you from the lobby.".to_string()),
+    }
+}
+
 fn chat_line(inner: &mut Inner, kind: &str, name: &str, text: &str) {
     inner.chat.push(json!({ "kind": kind, "name": name, "text": text }));
     if inner.chat.len() > 300 {
@@ -436,7 +448,8 @@ fn watch_lobby(root: PathBuf, online: Online, id: u64, mut after: u64, me: i64, 
                         if !s.running {
                             s.lobby = None;
                         }
-                        chat_line(&mut s, "warn", "", "You're no longer in the lobby.");
+                        // (U1, 2026-12-11) sent away by the host: told so, with the host's reason when there is one
+                        chat_line(&mut s, "warn", "", &removed_line(&e).unwrap_or_else(|| "You're no longer in the lobby.".to_string()));
                         return;
                     }
                     std::thread::sleep(Duration::from_secs(if failures > 3 { 5 } else { 1 }));
@@ -883,11 +896,27 @@ pub async fn online_chat(app: tauri::State<'_, App>, online: tauri::State<'_, On
 }
 
 #[tauri::command]
-pub async fn online_kick(app: tauri::State<'_, App>, online: tauri::State<'_, Online>, user: i64) -> Result<Value, String> {
+pub async fn online_kick(app: tauri::State<'_, App>, online: tauri::State<'_, Online>, user: i64, reason: Option<String>) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok((|| {
         let id = lobby_id(&online)?;
-        let answer = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/kick", id), Some(&json!({ "user": user })))?;
+        // (U1, 2026-12-11: the host's reason, told to the member sent away; the server limits it)
+        let reason: String = reason.unwrap_or_default().chars().filter(|c| !c.is_control()).take(120).collect();
+        let answer = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/kick", id), Some(&json!({ "user": user, "reason": reason.trim() })))?;
+        keep_lobby(&online, &answer);
+        Ok(answer)
+    })()))
+}
+
+/// (U3, 2026-12-11) The host's draw at launch: the start positions (and with "Random map" the map) the page drew from the
+/// lobby's setup `op.rev`, sent as one change before the Launch (the server's lobby.rs draw: the host's alone, the
+/// setup's current rev, everyone Ready).
+#[tauri::command]
+pub async fn online_draw(app: tauri::State<'_, App>, online: tauri::State<'_, Online>, op: Value) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        let id = lobby_id(&online)?;
+        let answer = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/draw", id), Some(&op))?;
         keep_lobby(&online, &answer);
         Ok(answer)
     })()))
@@ -1172,6 +1201,17 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // (U1, 2026-12-11) the line a member sent away reads: the host's reason with it, none for any other answer
+    #[test]
+    fn removal_line_carries_the_reason() {
+        assert_eq!(removed_line("You aren't in that lobby: the host removed you. Their reason: Too slow for us").as_deref(),
+                   Some("The host removed you from the lobby. Their reason: Too slow for us"));
+        assert_eq!(removed_line("You aren't in that lobby: the host removed you.").as_deref(), Some("The host removed you from the lobby."));
+        assert_eq!(removed_line("You aren't in that lobby: the host removed you. Their reason:   ").as_deref(), Some("The host removed you from the lobby."));
+        assert_eq!(removed_line("You aren't in that lobby."), None);
+        assert_eq!(removed_line("Please sign in again."), None);
+    }
 
     // (0.18.3, game ui-56) a build that brings its own shader compiler and has lost it is offered again; one from
     // before (no dxcompiler_sha256 in its VERSION.json) is not, as the same build again would not bring one

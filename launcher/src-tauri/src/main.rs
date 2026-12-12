@@ -28,6 +28,7 @@ mod mapfix;
 mod mapgen;
 mod mapshare;
 mod online;
+mod units;
 mod upnp;
 mod vaultmods;
 
@@ -1597,7 +1598,8 @@ fn maps_seen(maps: &Path) -> String {
         })
         .collect();
     lines.sort();
-    format!("{}\n{}", maps.display(), lines.join("\n"))
+    // (U2: "catalog 2": the catalog holds the maps' mass and hydrocarbon markers; a cache made before is made again once)
+    format!("catalog 2\n{}\n{}", maps.display(), lines.join("\n"))
 }
 
 // [B1] (0.18.5) The page asks when it comes back to the front, opens Maps or Skirmish, and once at its start: has the
@@ -1639,6 +1641,35 @@ async fn faction_logos(app: tauri::State<'_, App>) -> Result<Value, String> {
         }
     }
     Ok(Value::Object(out))
+}
+
+// The Unit Manager's units (units.rs: the game's, from the player's own game, and those of the sim mods named by uid,
+// found among the player's mods), each with its icon's address over sc64cache when there is one
+#[tauri::command]
+async fn unit_catalog(app: tauri::State<'_, App>, mods: Vec<String>) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    let Some((game, _)) = find_game(Some(&root)) else { return Ok(fail("The game's folder was not found.")) };
+    let cache = root.join("launcher").join("cache");
+    let mut units = match units::game_units(&game, &cache) {
+        Ok(u) => u,
+        Err(e) => return Ok(fail(&format!("The game's units could not be read: {}", e))),
+    };
+    let game_ids: HashSet<String> = units.iter().filter_map(|u| u["id"].as_str().map(str::to_string)).collect();
+    let wanted: HashSet<&str> = mods.iter().map(String::as_str).take(64).collect();
+    for m in player_mods(&mods_base(&root)) {
+        let folder = PathBuf::from(str_of(&m, "folder"));
+        if !wanted.contains(str_of(&m, "uid")) || m["ui_only"].as_bool().unwrap_or(false) || !folder.is_dir() {
+            continue;
+        }
+        units.extend(units::mod_units(&folder, str_of(&m, "name"), &game_ids, &cache));
+    }
+    for u in units.iter_mut() {
+        let id = u["id"].as_str().unwrap_or("").to_string();
+        if cache.join("units").join(format!("{}.png", id)).is_file() {
+            u["icon"] = json!(format!("http://{}.localhost/units/{}.png", CACHE_SCHEME, id));
+        }
+    }
+    Ok(json!({ "ok": true, "units": units }))
 }
 
 #[tauri::command]
@@ -2471,13 +2502,13 @@ fn main() {
         .manage(online::Online::default())
         .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
         .invoke_handler(tauri::generate_handler![install, set_game_dir, engines, maps, replays, launch, launch_preview, logs, read_log,
-                                                 mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, maps_check, faction_logos,
+                                                 mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, maps_check, faction_logos, unit_catalog,
                                                  mapgen::mapgen_info, mapgen::mapgen_lists, mapgen::mapgen_make, mapgen::mapgen_used, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
                                                  online::online_info, online::online_signup, online::online_signin, online::online_signout,
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
                                                  online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
-                                                 online::online_change, online::online_chat, online::online_launch, online::online_kick,
+                                                 online::online_change, online::online_chat, online::online_launch, online::online_kick, online::online_draw,
                                                  online::online_resume,
                                                  online::update_check, online::update_install,
                                                  extras::online_me, extras::online_players, extras::online_player, extras::online_games,

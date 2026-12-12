@@ -10,16 +10,22 @@ use std::path::Path;
 
 pub const FACTIONS: [&str; 4] = ["uef", "aeon", "cybran", "seraphim"];
 
-fn le16(b: &[u8], o: usize) -> usize {
+pub(crate) fn le16(b: &[u8], o: usize) -> usize {
     u16::from_le_bytes([b[o], b[o + 1]]) as usize
 }
-fn le32(b: &[u8], o: usize) -> usize {
+pub(crate) fn le32(b: &[u8], o: usize) -> usize {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize
 }
 
 /// The entries of a zip named in `wanted` (lower case, `/`), each with its bytes; the ones not found are left out.
 /// Only small entries (under 4 MB) and only stored or deflated ones are read.
 fn zip_read(path: &Path, wanted: &[String]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    zip_read_if(path, |name| wanted.iter().any(|w| w == name))
+}
+
+/// The entries of a zip whose name (lower case, `/`) `keep` takes, each with its bytes (the Unit Manager's units,
+/// units.rs, and the logos above). Only small entries (under 4 MB) and only stored or deflated ones are read.
+pub(crate) fn zip_read_if(path: &Path, keep: impl Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>, String> {
     let io = |e: std::io::Error| format!("{}: {}", path.display(), e);
     let mut f = fs::File::open(path).map_err(io)?;
     let len = f.seek(SeekFrom::End(0)).map_err(io)?;
@@ -46,7 +52,7 @@ fn zip_read(path: &Path, wanted: &[String]) -> Result<Vec<(String, Vec<u8>)>, St
         let Some(raw_name) = cd.get(p + 46..p + 46 + name_len) else { break };
         let name = String::from_utf8_lossy(raw_name).replace('\\', "/").to_ascii_lowercase();
         p += 46 + name_len + extra_len + note_len;
-        if !wanted.contains(&name) || packed > 4 << 20 || size > 4 << 20 {
+        if !keep(&name) || packed > 4 << 20 || size > 4 << 20 {
             continue;
         }
         let mut head = [0u8; 30];
@@ -72,7 +78,7 @@ fn zip_read(path: &Path, wanted: &[String]) -> Result<Vec<(String, Vec<u8>)>, St
 }
 
 /// A DXT5 DDS's first image as RGBA, with its alpha (the logos' shapes); None for anything else.
-fn dxt5_rgba(dds: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) fn dxt5_rgba(dds: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if dds.len() < 128 || &dds[..4] != b"DDS " || &dds[84..88] != b"DXT5" {
         return None;
     }

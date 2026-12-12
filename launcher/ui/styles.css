@@ -650,6 +650,7 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .chat-rooms .panel-body { display: grid; gap: 4px; max-height: calc(100vh - 430px); min-height: 120px; overflow-y: auto; }
 .chat-room { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid transparent; background: none; color: var(--text-2); cursor: pointer; text-align: left; font: inherit; }
 .chat-room:hover { background: rgba(63, 140, 255, 0.07); color: var(--text); }
+.chat-room.off { opacity: 0.6; }
 .chat-room.on { border-color: var(--line-2); background: rgba(63, 140, 255, 0.12); color: var(--text); }
 .chat-room-name { display: grid; min-width: 0; flex: 1; font-size: 13px; }
 .chat-room-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1062,6 +1063,10 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .lobby-spots img { width: 100%; height: 100%; display: block; object-fit: fill; border: 0; }
 .lobby-desc { margin-top: 8px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .lobby-map .spot-hint { margin-top: 8px; }
+/* (U3, 2026-12-11) the game quality under the map, and the note that the starts or the map are drawn at launch */
+.lobby-quality { margin-top: 6px; font-size: 12.5px; color: var(--text-2); }
+.lobby-quality b { color: var(--accent); font-weight: 600; }
+.lobby-draw-note { margin-top: 6px; font-size: 12px; }
 .lobby-opts .opt-group { margin: 12px 0 4px; }
 .lobby-opts .lo-list > .opt-group:first-child { margin-top: 0; }
 .lo-list { display: grid; }
@@ -1189,3 +1194,65 @@ dialog.report { width: min(900px, 94vw); max-height: 92vh; }
 .gen-grid .gen-wide { grid-column: span 2; }
 .gen-body:focus { outline: none; }
 .gen-body:focus-visible { outline: 2px solid var(--mag); outline-offset: -2px; }
+
+/* (U1, 2026-12-11) the lobby's host tools: a start's number as a swap button, the team painting bar, the removal reason, the games count */
+button.ls-spot { width: 22px; height: 22px; padding: 0; border: 1px solid transparent; background: none; cursor: pointer; border-radius: 2px; }
+button.ls-spot:hover { color: var(--cyan); border-color: var(--line-2); }
+button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+.paint-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.lobby-kick { margin: 0 0 10px; }
+.lobby-kick input { width: 100%; }
+.ls-games, .lm .ls-games { font-size: 11.5px; }
+
+/* (U2, 2026-12-11) the map pickers' extra filters, and the lobby preview's resource icons, tools and large window */
+.map-filters2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; }
+.map-filters2 select { padding: 5px 8px; min-width: 0; }
+.map-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.res { position: absolute; width: 5px; height: 5px; transform: translate(-50%, -50%); pointer-events: none; z-index: 0; }
+.res.mass { background: #7dd36b; border-radius: 1px; box-shadow: 0 0 0 1px rgba(4, 7, 13, 0.75); }
+.res.hydro { background: #5ec8ff; border-radius: 50%; width: 7px; height: 7px; box-shadow: 0 0 0 1px rgba(4, 7, 13, 0.75); }
+.bigmap { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(3, 5, 10, 0.78); backdrop-filter: blur(3px); }
+.bigmap-in { display: grid; gap: 8px; width: min(92vh, 92vw); max-height: 96vh; padding: 10px; background: var(--bg-1); border: 1px solid var(--line-2); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7); }
+.bigmap-head { display: flex; align-items: center; gap: 12px; }
+.bigmap-head .btn { margin-left: auto; }
+.bigmap .lobby-spots.big { max-width: none; width: 100%; margin: 0; border: 0; }
+.bigmap .res.mass { width: 8px; height: 8px; }
+.bigmap .res.hydro { width: 11px; height: 11px; }
+.bigmap .spot-mark { width: 30px; height: 30px; font-size: 15px; }
+
+/* (U4, 2026-12-11) The Unit Manager: what can't be built in a Reforged game; presets as chips in their groups, every
+   unit as its build icon with its tech level, a column per faction; lit (struck through) = can't be built */
+#unitsDialog { width: min(1180px, 96vw); max-height: 94vh; }
+#unitsDialog .um { display: flex; flex-direction: column; max-height: 94vh; box-sizing: border-box; }
+.um-body { overflow: auto; flex: 1 1 auto; min-height: 0; margin: 6px -6px 12px 0; padding-right: 6px; }
+.um-group { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: start; padding: 3px 0 7px; border-bottom: 1px solid var(--line); }
+.um-gt { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-2); padding-top: 14px; }
+.um-group .restrict { margin-top: 6px; }
+.um-sec { font-family: var(--font-head); font-size: 13px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--cyan); margin: 6px 0 4px; }
+.um-sec2 { display: flex; align-items: center; gap: 12px; margin: 18px 0 8px; }
+.um-sec2 input { margin-left: auto; width: 230px; padding: 5px 8px; text-transform: none; letter-spacing: 0; font-family: var(--font); }
+.um-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: start; }
+.um-col { border: 1px solid var(--line); padding: 8px 8px 10px; background: var(--bg-2); }
+.um-ft { font-family: var(--font-head); text-transform: uppercase; letter-spacing: 0.1em; font-size: 14px; }
+.um-kt { font-size: 11px; color: var(--text-3); margin: 8px 0 4px; text-transform: uppercase; letter-spacing: 0.08em; }
+.um-units { display: flex; flex-wrap: wrap; gap: 4px; }
+.um-u { position: relative; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line-2); background: var(--bg-1); cursor: pointer; display: grid; place-items: center; overflow: hidden; }
+.um-u img { width: 42px; height: 42px; display: block; }
+.um-u .um-id { font-size: 9px; color: var(--text-2); word-break: break-all; padding: 2px; }
+.um-u .um-t { position: absolute; left: 0; bottom: 0; font-size: 9px; line-height: 1; padding: 2px 3px; background: rgba(4, 7, 13, 0.85); color: var(--text); font-weight: 600; }
+.um-u .um-m { position: absolute; right: 0; top: 0; font-size: 9px; font-style: normal; line-height: 1; padding: 2px 3px; background: #8a4dff; color: #fff; }
+.um-u.on { border-color: var(--mag); }
+.um-u.on::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 1px), var(--mag) 50%, transparent calc(50% + 1px)), rgba(255, 197, 51, 0.18); }
+.um-u.on img { filter: grayscale(0.85) brightness(0.55); }
+.um-u:hover:not(:disabled) { border-color: var(--cyan-2); }
+.um-u:disabled { cursor: default; }
+.um-wait { display: grid; gap: 8px; justify-items: start; color: var(--text-2); padding: 6px 0 12px; }
+.um-bar { width: 260px; height: 4px; background: var(--line); overflow: hidden; }
+.um-bar i { display: block; width: 40%; height: 100%; background: var(--cyan); animation: um-run 1.2s linear infinite; }
+@keyframes um-run { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .um-bar i { animation: none; width: 100%; } }
+.um-foot { display: flex; align-items: center; gap: 12px; }
+.um-foot .dlg-actions { margin-left: auto; }
+.um-sum { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.um-sum-t { flex: 1; font-size: 13px; color: var(--text-2); }
+.um-note { font-size: 12px; margin: 6px 0 0; }

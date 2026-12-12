@@ -51,6 +51,14 @@ window.Api = (() => {
     async onlineInfo() { return { ok: true, configured: false, user: null, lobby: null, lines: [], running: false, dev: true }; },
     async updateCheck() { return { ok: true, configured: false }; },
     async factionLogos() { return Object.fromEntries(["uef", "aeon", "cybran", "seraphim"].map((k) => [k, "../cache/factions/" + k + ".png"])); },
+    // (U4: the Unit Manager's units, a few of the game's for the page alone)
+    async unitCatalog() {
+      const u = (id, name, desc, faction, tech, kind) => ({ id, name, desc, faction, tech, kind });
+      return { ok: true, units: [u("uel0201", "MA12 Striker", "Medium Tank", "uef", 1, "land"), u("ual0201", "Aurora", "Light Tank", "aeon", 1, "land"),
+        u("url0107", "Mantis", "Assault Bot", "cybran", 1, "land"), u("xsl0201", "Thaam", "Medium Tank", "seraphim", 1, "land"),
+        u("uea0305", "Broadsword", "Heavy Gunship", "uef", 3, "air"), u("ueb1103", "Mass Extractor", "Mass Extractor", "uef", 1, "base"),
+        u("ueb1202", "Mass Extractor", "Mass Extractor", "uef", 2, "base"), u("uel0401", "Fatboy", "Experimental Mobile Factory", "uef", 4, "land")] };
+    },
     async launch(config) {
       return { ok: true, preview: true, session: Session.forLaunch(config), command: Session.command(config) };
     },
@@ -87,6 +95,7 @@ window.Api = (() => {
     openLink: (which) => invoke("open_link", { which }),  // (Ko-fi, Patreon, Discord, YouTube in the browser: online.json's links; 2026-12-06)
     refreshMaps: () => invoke("refresh_maps"),
     factionLogos: () => invoke("faction_logos"),  // (0.16.3: the factions' logos from the player's own game, src/factions.rs)
+    unitCatalog: (mods) => invoke("unit_catalog", { mods: mods || [] }),  // (U4: the Unit Manager's units, src/units.rs)
     engineInstall: (id) => invoke("engine_install", { id }),
     content: () => invoke("content"),
     contentInstall: (id) => invoke("content_install", { id }),
@@ -134,7 +143,8 @@ window.Api = (() => {
     onlineChange: (op, mine) => invoke("online_change", { op, mine: !!mine }),
     onlineChat: (text) => invoke("online_chat", { text }),
     onlineLaunch: (session, rev) => invoke("online_launch", { session, rev }),
-    onlineKick: (user) => invoke("online_kick", { user }),
+    onlineKick: (user, reason) => invoke("online_kick", { user, reason: reason || null }),
+    onlineDraw: (op) => invoke("online_draw", { op }),  // (U3, 2026-12-11: the host's draw at launch, op with the setup's rev)
     onlineResume: (config) => invoke("online_resume", { config }),  // (a saved online game in a lobby of its own: task F)
     onlineReplays: () => invoke("online_replays"),
     onlineReplayGet: (id, engine) => invoke("online_replay_get", { id, engine }),
@@ -291,8 +301,16 @@ window.Session = (() => {
       },
       config.options
     );
-    // (units that can't be built: kept as "T4,NUKET3ML", the game takes its list of presets; none: no restriction)
-    const restricted = String(options.RestrictedCategories || "").split(",").map((s) => s.trim()).filter((s) => /^[A-Z0-9_]+$/.test(s));
+    // (U1, 2026-12-11: an option marked `lobbyOnly` (Observers) is the lobby's own: never in a game's options)
+    D.options.forEach((o) => { if (o.lobbyOnly) delete options[o.key]; });
+    // (U3, 2026-12-11: the start positions are the launcher's, drawn before the launch when TeamSpawn says so (app.js
+    // drawBattle): the game always gets "fixed", which the original's AIs read, and a revealed value as ReforgedReveal,
+    // with which game ui-59 labels every army's start when the battle begins)
+    if (/_reveal$/.test(String(options.TeamSpawn || ""))) options.ReforgedReveal = "on";
+    options.TeamSpawn = "fixed";
+    // (units that can't be built: kept as "T4,NUKET3ML,uel0201", the game takes its list: presets, and since U4 unit ids
+    // (lower case) and enhancement names; none: no restriction)
+    const restricted = String(options.RestrictedCategories || "").split(",").map((s) => s.trim()).filter((s) => /^[A-Za-z0-9_]{1,40}$/.test(s)).slice(0, 400);
     if (restricted.length) options.RestrictedCategories = restricted;
     else delete options.RestrictedCategories;
     // (the player's sim mods turned on, as a lobby's host puts his in GameMods: config.mods, [{uid, info}] from the

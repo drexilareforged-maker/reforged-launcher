@@ -168,6 +168,7 @@ struct Patterns {
     army: Regex,
     marker: Regex,
     position: Regex,
+    resource: Regex,
     size: Regex,
 }
 
@@ -181,6 +182,7 @@ impl Patterns {
             army: Regex::new(r#"'(ARMY_\d+)'|"(ARMY_\d+)""#).unwrap(),
             marker: Regex::new(r#"(?s)\[\s*['"](ARMY_\d+)['"]\s*\]\s*=\s*\{(.*?)\}"#).unwrap(),
             position: Regex::new(&format!(r#"\[\s*['"]position['"]\s*\]\s*=\s*VECTOR3\s*\(\s*{n}\s*,\s*{n}\s*,\s*{n}\s*\)"#, n = num)).unwrap(),
+            resource: Regex::new(r#"\[\s*['"]type['"]\s*\]\s*=\s*STRING\(\s*['"](Mass|Hydrocarbon)['"]\s*\)"#).unwrap(),
             size: Regex::new(r"\bsize\s*=\s*\{\s*(\d+)\s*,\s*(\d+)\s*\}").unwrap(),
         }
     }
@@ -222,6 +224,28 @@ impl Patterns {
         }
         spots
     }
+
+    /// (U2, 2026-12-11) The map's mass points and hydrocarbon vents, for the lobby's preview: each marker of the save whose
+    /// type is Mass or Hydrocarbon, its position rounded to a whole unit, as "x,z x,z ..." (a flat text keeps the catalog small:
+    /// a pretty-printed list of numbers would take a line each); at most 400 of each. The save is read once for its markers.
+    fn resources(&self, save: &Path) -> (String, String) {
+        let Ok(bytes) = fs::read(save) else { return (String::new(), String::new()) };
+        let text: String = bytes.iter().map(|&b| b as char).collect();
+        let (mut mass, mut hydro) = (Vec::new(), Vec::new());
+        for c in self.resource.captures_iter(&text) {
+            let at = c.get(0).unwrap().start();
+            // (a marker is a table with no table inside: its braces are the nearest ones)
+            let from = text[..at].rfind('{').map_or(0, |i| i + 1);
+            let to = text[at..].find('}').map_or(text.len(), |i| at + i);
+            let Some(p) = self.position.captures(&text[from..to]) else { continue };
+            let (x, z) = (p[1].parse::<f64>().unwrap_or(0.0).round() as i64, p[3].parse::<f64>().unwrap_or(0.0).round() as i64);
+            let list = if &c[1] == "Mass" { &mut mass } else { &mut hydro };
+            if list.len() < 400 {
+                list.push(format!("{},{}", x, z));
+            }
+        }
+        (mass.join(" "), hydro.join(" "))
+    }
 }
 
 // (as Python's round(x, 1): a tie goes to the even digit, 3230.25 to 3230.2)
@@ -240,7 +264,9 @@ fn scenario_info(p: &Patterns, path: &Path) -> Option<Value> {
     } else {
         save.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string() // (only the name: nothing outside the folder)
     };
-    let positions = p.start_positions(&path.parent()?.join(save_name));
+    let save_path = path.parent()?.join(save_name);
+    let positions = p.start_positions(&save_path);
+    let (mass, hydro) = p.resources(&save_path);
     let spots: Vec<Value> = armies
         .iter()
         .map(|a| match positions.get(a) {
@@ -248,14 +274,22 @@ fn scenario_info(p: &Patterns, path: &Path) -> Option<Value> {
             None => json!({ "army": a }),
         })
         .collect();
-    Some(json!({
+    let mut info = json!({
         "name": p.lua_string(&text, "name"),
         "description": p.lua_string(&text, "description"),
         "type": p.lua_string(&text, "type"),
         "size": size.map(|(w, h)| json!([w, h])).unwrap_or(Value::Null),
         "players": armies.len(),
         "spots": spots,
-    }))
+    });
+    // (U2: the preview's resource icons; a map with none has no such key)
+    if !mass.is_empty() {
+        info["mass"] = json!(mass);
+    }
+    if !hydro.is_empty() {
+        info["hydro"] = json!(hydro);
+    }
+    Some(info)
 }
 
 // What a catalog made holds (build): its maps, the player's among them, those with previews; and the player's maps the
@@ -389,4 +423,32 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
     let yours = catalog.iter().filter(|e| e["source"] == "yours").count();
     let with_preview = catalog.iter().filter(|e| !e["preview"].is_null()).count();
     Ok(Built { maps: catalog.len(), yours, previews: with_preview, problems })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // (U2, 2026-12-11) a save's mass points and hydrocarbon vents, for the preview: by their type, a position to a whole unit
+    #[test]
+    fn resource_markers_of_a_save() {
+        let dir = std::env::temp_dir().join(format!("sc64-resources-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("m_save.lua");
+        fs::write(&save, r#"Scenario = { MasterChain = { ['_MASTERCHAIN_'] = { Markers = {
+            ['Mass 00'] = { ['color'] = STRING('ff808000'), ['type'] = STRING('Mass'), ['resource'] = BOOLEAN(true), ['position'] = VECTOR3(10.4, 20, 30.6), },
+            ["Mass 01"] = { ["type"] = STRING("Mass"), ["position"] = VECTOR3(-5.5, 1, 100) },
+            ['Hydro 00'] = { ['type'] = STRING('Hydrocarbon'), ['position'] = VECTOR3(200, 3, 300) },
+            ['ARMY_1'] = { ['type'] = STRING('Blank Marker'), ['position'] = VECTOR3(1, 2, 3) },
+            ['Land Node 00'] = { ['type'] = STRING('Land Path Node'), ['position'] = VECTOR3(7, 8, 9) },
+        } } } }"#).unwrap();
+        let p = Patterns::new();
+        let (mass, hydro) = p.resources(&save);
+        assert_eq!(mass, "10,31 -6,100");
+        assert_eq!(hydro, "200,300");
+        assert_eq!(p.resources(&dir.join("none_save.lua")), (String::new(), String::new()));
+        assert_eq!(p.start_positions(&save).len(), 1, "the armies' markers are read as before");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
