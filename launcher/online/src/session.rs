@@ -37,6 +37,35 @@ pub struct Plan {
     pub tail: Vec<String>,
 }
 
+/// (launcher 0.20.2, PR-21) The game's command as both kinds of online game start it: the program and its
+/// arguments, --gpgnet, the scripts' tail, its working folder, and no console (no_console).
+pub fn game_command(plan: &Plan, gpgnet_port: u16) -> std::process::Command {
+    let mut cmd = std::process::Command::new(&plan.exe);
+    cmd.args(&plan.args).arg("--gpgnet").arg(format!("127.0.0.1:{}", gpgnet_port)).args(&plan.tail);
+    if let Some(c) = &plan.cwd {
+        cmd.current_dir(c);
+    }
+    no_console(&mut cmd);
+    cmd
+}
+
+/// (launcher 0.20.2, PR-21) A program started with no console: none is made for it, its standard handles are NUL.
+/// The game is a console program that echoes every log line to its console, under the log's lock. Started from the
+/// launcher (which has no console of its own) without this, Windows opened a console window beside every online
+/// game: players took it for a failed start, closing it closed the game, and a console that stops reading (a click in
+/// it selects text, and the console holds the program's output until the selection ends) held the game's next log
+/// line, and with it every thread that logs: a dark, frozen screen, and the other players' games waiting for it.
+/// The launcher's own launches (src-tauri main.rs: DETACHED_PROCESS, NUL handles) never had one.
+pub fn no_console(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(DETACHED_PROCESS);
+    }
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+}
+
 pub struct Outcome {
     pub launched: bool,
     pub replay_id: Option<i64>,
@@ -122,11 +151,7 @@ pub fn run(api: &Api, token: &str, role: Role, joined: &Value, plan: &Plan, stop
     let server = gpgnet::Server::listen().map_err(|e| format!("the game's link: {}", e))?;
     let (tx, rx) = mpsc::channel::<Ev>();
     let started = SystemTime::now();
-    let mut cmd = std::process::Command::new(&plan.exe);
-    cmd.args(&plan.args).arg("--gpgnet").arg(format!("127.0.0.1:{}", server.port())).args(&plan.tail);
-    if let Some(c) = &plan.cwd {
-        cmd.current_dir(c);
-    }
+    let mut cmd = game_command(plan, server.port());
     let mut child = cmd.spawn().map_err(|e| {
         leave();
         format!("the game could not be started: {}", e)
@@ -549,11 +574,7 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
     let server = gpgnet::Server::listen().map_err(|e| format!("the game's link: {}", e))?;
     let (tx, rx) = mpsc::channel::<Ev>();
     let started = SystemTime::now();
-    let mut cmd = std::process::Command::new(&plan.exe);
-    cmd.args(&plan.args).arg("--gpgnet").arg(format!("127.0.0.1:{}", server.port())).args(&plan.tail);
-    if let Some(c) = &plan.cwd {
-        cmd.current_dir(c);
-    }
+    let mut cmd = game_command(plan, server.port());
     let rejoining = matches!(role, DirectRole::Rejoin { .. });
     let mut child = cmd.spawn().map_err(|e| {
         let why = format!("{}'s game could not be started: {}", me_name, e);
@@ -883,10 +904,28 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
 fn kill(pid: u32) {
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output();
+        // (PR-21: no console window for taskkill either; CREATE_NO_WINDOW keeps its output for .output())
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).output();
     }
     #[cfg(not(windows))]
     {
         let _ = std::process::Command::new("kill").arg(pid.to_string()).output();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // (PR-21) A program the session starts has no console: it can't open CON. Before 0.20.2 the game inherited the
+    // starter's console, or Windows made a window for one when the starter (the launcher) had none.
+    #[cfg(windows)]
+    #[test]
+    fn the_game_is_started_without_a_console() {
+        let comspec = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+        let plan = Plan { exe: PathBuf::from(comspec), args: vec!["/d".into(), "/c".into(), "echo x>CON".into()], cwd: None, replays: None, tail: Vec::new() };
+        let status = game_command(&plan, 1).status().expect("cmd.exe started");
+        assert!(!status.success(), "the program opened a console (CON): it was started with one");
     }
 }
