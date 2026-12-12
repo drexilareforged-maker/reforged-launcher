@@ -1256,3 +1256,19 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 .um-sum { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .um-sum-t { flex: 1; font-size: 13px; color: var(--text-2); }
 .um-note { font-size: 12px; margin: 6px 0 0; }
+
+/* Settings > Import settings from another client (launcher 0.20.1, PR-15; keyimport.js) */
+.ki-lead { font-size: 12.5px; margin: 0 0 12px; line-height: 1.5; }
+.ki-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.ki-err { color: var(--warn); font-size: 13px; margin: 8px 0; }
+.ki-err code { color: var(--text-2); }
+.ki-ok { color: var(--ok); margin: 4px 0 8px; }
+.ki-kv { grid-template-columns: 110px 1fr; margin-bottom: 8px; }
+.ki-part { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 10px 0 4px; }
+.ki-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ki-count { font-size: 12.5px; }
+.ki-more { margin: 4px 0 8px; font-size: 12.5px; }
+.ki-more summary { cursor: pointer; color: var(--text-2); }
+.ki-more .slots { margin-top: 6px; }
+.ki-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.ki-note { font-size: 12.5px; margin: 6px 0; }

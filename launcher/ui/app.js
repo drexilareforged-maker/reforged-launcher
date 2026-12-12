@@ -90,6 +90,8 @@
     vaultFilter: Object.assign({ q: "", player: "", map: "", days: 0, min_minutes: 0 }, store.get("vaultFilter", {})),
     mapTab: "yours", vaultMaps: null, vaultAdmin: false, vaultMapSearch: "", vaultPreviews: {}, share: null,
     mutedNames: store.get("mutedNames", []), hideModded: store.get("hideModded", false), discord: null, notice: null,
+    // (launcher 0.20.1, PR-15: Settings > Import settings from another client; keyimport.js)
+    keyImport: KeyImport.newState(),
     // (launcher 0.13.0)
     friends: null, friendDraft: "", queue: null, presets: store.get("presets", []), presetDraft: "", crash: null, forgot: false, chatSeen: 0,
     // (launcher 0.17: the Multiplayer page's tab, search, filters, sort and grid or list, kept on this PC; the game picked
@@ -534,6 +536,7 @@
             <input type="text" id="gameDir" value="${esc(i.setDir || "")}" placeholder="Leave empty: found by itself" style="flex:1; min-width:min(220px, 100%)">
             <button class="btn" id="useGameDir">Use</button>${i.setDir ? `<button class="btn ghost" id="autoGameDir">Find it again</button>` : ""}</div></dd>` : ""}</dl>
           <p class="faint" style="font-size:12.5px; margin-top:12px">You need your own copy of Supreme Commander: Forged Alliance. The launcher only reads its folder: it never changes or copies the game's files.</p></div></div>
+        ${Api.keyImportPreview ? KeyImport.panel(S.keyImport) : ""}
         ${S.content.length ? `<div class="panel"><div class="panel-head"><span class="panel-title">Downloads</span></div><div class="panel-body">
           ${S.content.map((c) => `<div class="dl-item"><span><b>${esc(c.name)}</b><br><span class="faint" style="font-size:12.5px">${c.downloadBytes ? esc(mb(c.downloadBytes)) + ", once" : ""}</span></span>
             <span>${c.installed ? `<span class="tag accent">Ready</span>` : c.installable ? `<button type="button" class="btn" data-content="${esc(c.id)}" ${S.contentBusy ? "disabled" : ""}>Get it</button>` : `<span class="tag soon">Missing</span>`}</span></div>
@@ -1385,6 +1388,11 @@
     if (t.dataset.vaultremove) return removeVaultMod(t.dataset.vaultremove, t.dataset.uid || "");
     if (t.id === "vaultModCancel" || t.dataset.vaultcancel) return Api.vaultModCancel ? Api.vaultModCancel() : null;
     if (t.id === "discordToggle") return toggleDiscord();
+    // (launcher 0.20.1, PR-15)
+    if (t.id === "kiDefault") return keyImportLook(null);
+    if (t.id === "kiChoose") { const f = $("#kiFile"); if (f) f.click(); return; }
+    if (t.id === "kiApply") return keyImportApply();
+    if (t.id === "kiCancel") { S.keyImport = KeyImport.newState(); return render(); }
     // (launcher 0.13.0)
     if (t.id === "friendAdd") return friendChange((($("#friendName") || {}).value || "").trim(), true);
     // (launcher 0.15.0: the chat)
@@ -1481,6 +1489,8 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
+    if (t.id === "kiFile") return keyImportChosen(t);  // (0.20.1, PR-15)
+    if (t.id === "kiKeys" || t.id === "kiSettings") { S.keyImport[t.id === "kiKeys" ? "keys" : "settings"] = t.checked; return render(); }
     if (t.dataset.gen) return genField(t, false);  // ([mapgen] 0.19.0)
     if (t.dataset.opt) {
       S.options[t.dataset.opt] = t.value;
@@ -3159,6 +3169,32 @@
     if (key === discordLast) return;
     discordLast = key;
     Api.discordActivity(a);
+  }
+  // --- Settings: import settings from another client (launcher 0.20.1, PR-15; src-tauri/src/keyimport.rs reads the file as data only) ---
+  async function keyImportLook(text) {
+    const st = S.keyImport;
+    Object.assign(st, { phase: "busy", working: "look", error: null, text, report: null });
+    render();
+    const r = await Api.keyImportPreview(text);
+    if (!r.ok) { Object.assign(st, { phase: "idle", error: KeyImport.errorOf(r) }); return render(); }
+    Object.assign(st, { phase: "preview", report: r, keys: (r.keys || 0) + (r.debugKeys || 0) > 0, settings: (r.settings || []).length > 0, error: null });
+    render();
+  }
+  async function keyImportChosen(input) {
+    const file = input.files && input.files[0];
+    input.value = "";
+    const got = await KeyImport.readFile(file);
+    if (got.code) { S.keyImport = Object.assign(KeyImport.newState(), { error: { code: got.code, detail: "" } }); return render(); }
+    return keyImportLook(got.text);
+  }
+  async function keyImportApply() {
+    const st = S.keyImport;
+    Object.assign(st, { phase: "busy", working: "apply", error: null });
+    render();
+    const r = await Api.keyImportApply(st.text, st.keys, st.settings);
+    if (!r.ok) { Object.assign(st, { phase: "preview", error: KeyImport.errorOf(r) }); return render(); }
+    Object.assign(st, { phase: "done", result: r, error: null, text: null });
+    render();
   }
   async function toggleDiscord() {
     await Api.discordSet(!(S.discord && S.discord.on));

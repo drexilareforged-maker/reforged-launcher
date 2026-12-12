@@ -15,6 +15,10 @@ pub const LIVE_EVERY: Duration = Duration::from_secs(10);
 pub const FOLLOW_EVERY: Duration = Duration::from_secs(5);
 /// (0.13.0) While a player comes back into the battle: how often the others send, and the comer asks
 pub const REJOIN_EVERY: Duration = Duration::from_secs(1);
+/// (0.19.1) A watcher's launcher stops asking after this long without one answer
+pub const FOLLOW_GIVE_UP: Duration = Duration::from_secs(300);
+/// (0.19.1) The last part (the end) tried this many times, 2 s apart
+const LAST_TRIES: u32 = 5;
 
 fn url_escape(text: &str) -> String {
     text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) }).collect()
@@ -27,6 +31,13 @@ fn read_from(file: &Path, from: u64) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::new();
     f.take(8 * 1024 * 1024).read_to_end(&mut out)?;
     Ok(out)
+}
+
+/// (0.19.1) A refusal that holds for the whole game. Anything else (the server out of reach, a dropped connection, a
+/// busy server) is tried again at the next round: one lost part no longer stops a game's live replay for good, which
+/// left its watchers' games frozen.
+fn refused_for_good(e: &str) -> bool {
+    ["aren't in that game", "isn't a Forged Alliance replay", "too large", "isn't under way"].iter().any(|w| e.contains(w))
 }
 
 /// An online game's replay sent to the server as the game writes it, for watchers (server/src/live.rs): the newest
@@ -50,11 +61,13 @@ impl LiveSender {
                 let mut offset = 0u64;
                 let mut file: Option<PathBuf> = None;
                 let mut refused = false;
+                let mut last_tries = 0;
                 loop {
                     let last = s.load(Ordering::Relaxed);
                     if file.is_none() {
                         file = crate::session::newest_replay(&dir, since);
                     }
+                    let mut failed = false;
                     if let (Some(f), false) = (&file, refused) {
                         // (the file as it is; a last round marked as the end)
                         loop {
@@ -70,11 +83,13 @@ impl LiveSender {
                                     *n.lock().unwrap() = offset;
                                 }
                                 Err(e) => {
-                                    // ("send from N": the server's stream is elsewhere; anything else: no live replay for this game)
+                                    // ("send from N": the server's stream is elsewhere, sent from there next; a refusal
+                                    // for good: no live replay for this game; anything else: tried again next round)
                                     match e.strip_prefix("send from ").and_then(|x| x.trim().parse::<u64>().ok()) {
-                                        Some(at) if at != offset => offset = at,
-                                        _ => refused = true,
+                                        Some(at) => offset = at,
+                                        None => refused = refused_for_good(&e),
                                     }
+                                    failed = true;
                                     break;
                                 }
                             }
@@ -84,7 +99,13 @@ impl LiveSender {
                         }
                     }
                     if last {
-                        return;
+                        // (a last part that failed tried again, a few times, until the end is told)
+                        last_tries += 1;
+                        if !failed || refused || last_tries >= LAST_TRIES {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_secs(2));
+                        continue;
                     }
                     // (every LIVE_EVERY; every REJOIN_EVERY while a player comes back: they need the newest beats)
                     let hurried = h.lock().unwrap().map_or(false, |t| Instant::now() < t);
@@ -161,11 +182,13 @@ pub fn follow_live_as(api: &Api, token: &str, game: &str, file: &Path, stop: &At
     let rejoin = rejoin_as.is_some();
     let mut have = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
     let mut out = std::fs::OpenOptions::new().create(true).append(true).open(file).map_err(|e| format!("{}: {}", file.display(), e))?;
-    let mut failures = 0;
+    // (0.19.1: given up after FOLLOW_GIVE_UP without an answer, not after 12 failed asks: a server that is slow to
+    // answer used up 12 in a minute, and the watcher's game stayed frozen while the battle went on)
+    let mut failing_since: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         match api.get_bytes(&format!("/api/v1/live/{}?from={}{}", url_escape(game), have, if rejoin { "&rejoin=1" } else { "" }), Some(token), &["x-live-total", "x-live-ended", "x-live-sender"]) {
             Ok((bytes, heads)) => {
-                failures = 0;
+                failing_since = None;
                 if let Some(me) = rejoin_as {
                     if heads.get(2).and_then(|t| t.parse::<i64>().ok()) == Some(me) {
                         std::thread::sleep(Duration::from_millis(500));
@@ -189,8 +212,8 @@ pub fn follow_live_as(api: &Api, token: &str, game: &str, file: &Path, stop: &At
                 }
             }
             Err(e) => {
-                failures += 1;
-                if failures > 12 || e.contains("isn't live") {
+                let since = *failing_since.get_or_insert_with(Instant::now);
+                if since.elapsed() > FOLLOW_GIVE_UP || e.contains("isn't live") {
                     return Err(e);
                 }
             }
@@ -268,5 +291,88 @@ mod tests {
         let rtts = relay_ping(addr, 5, Duration::from_millis(10)).unwrap();
         assert_eq!(rtts.len(), 5);
         assert!(rtts.iter().all(|r| *r < 1000.0));
+    }
+
+    /// (0.19.1) A server that drops the first live part's connection unanswered, then keeps the stream as the real one
+    /// does (server/src/live.rs: "send from N" when a part starts past its end): what it ended up with, and whether the
+    /// end was told.
+    fn flaky_live_server() -> (String, Arc<Mutex<(Vec<u8>, bool, usize)>>) {
+        use std::io::BufRead;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let kept = Arc::new(Mutex::new((Vec::new(), false, 0usize)));
+        let k = kept.clone();
+        std::thread::spawn(move || {
+            for (i, c) in l.incoming().enumerate() {
+                let Ok(c) = c else { continue };
+                let mut r = std::io::BufReader::new(c);
+                let (mut head, mut len) = (String::new(), 0usize);
+                if r.read_line(&mut head).is_err() {
+                    continue;
+                }
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).is_err() || h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; len];
+                if r.read_exact(&mut body).is_err() {
+                    continue;
+                }
+                k.lock().unwrap().2 += 1;
+                if i == 0 {
+                    continue; // (the first part's connection dropped, unanswered: a network blip)
+                }
+                let q = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let offset: usize = q.split("offset=").nth(1).and_then(|x| x.split('&').next()).and_then(|x| x.parse().ok()).unwrap_or(0);
+                let (code, answer) = {
+                    let mut s = k.lock().unwrap();
+                    if offset > s.0.len() {
+                        (400, json!({ "error": format!("send from {}", s.0.len()) }))
+                    } else {
+                        let new = body[(s.0.len() - offset).min(body.len())..].to_vec();
+                        s.0.extend_from_slice(&new);
+                        if q.contains("end=1") {
+                            s.1 = true;
+                        }
+                        (200, json!({ "have": s.0.len() }))
+                    }
+                };
+                let text = answer.to_string();
+                let mut c = r.into_inner();
+                let _ = write!(c, "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", code, text.len(), text);
+            }
+        });
+        (base, kept)
+    }
+
+    #[test]
+    fn live_replay_sent_on_after_a_dropped_part() {
+        let dir = std::env::temp_dir().join(format!("sc64-live-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let since = SystemTime::now() - Duration::from_secs(5);
+        let file = dir.join("LastGame.SCFAReplay");
+        let mut data = b"Supreme Commander v1.50.3696 replay ".to_vec();
+        data.extend((0..2000u32).map(|i| (i % 251) as u8));
+        std::fs::write(&file, &data).unwrap();
+        let (base, kept) = flaky_live_server();
+        let api = Api::new(&base, "").unwrap();
+        let sender = LiveSender::start(api, "token".into(), "g1".into(), dir.clone(), since);
+        // (the first round's part is dropped; the game goes on writing)
+        std::thread::sleep(LIVE_EVERY + Duration::from_millis(1500));
+        let more: Vec<u8> = (0..500u32).map(|i| (i % 7) as u8).collect();
+        std::fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(&more).unwrap();
+        data.extend_from_slice(&more);
+        let sent = sender.finish();
+        let (got, ended, asked) = kept.lock().unwrap().clone();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(asked >= 2, "the sender tried once and stopped ({} request(s))", asked);
+        assert_eq!(got.len(), data.len(), "the server's stream stopped at {} of {} bytes", got.len(), data.len());
+        assert!(got == data && ended && sent == data.len() as u64);
     }
 }

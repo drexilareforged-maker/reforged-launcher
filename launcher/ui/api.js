@@ -209,6 +209,10 @@ window.Api = (() => {
     contentFile: (id, bytes) => tauri.invoke("content_file", bytes, { headers: { "x-content-id": id } }),
     contentFilePath: (id, path) => invoke("content_file_path", { id, path }),
     routesInfo: () => invoke("routes_info"),
+    // Launcher 0.20.1 (src-tauri/src/keyimport.rs): Settings > "Import settings from another client". `text`: the
+    // text of a file the player chose (read on the page), or null for the other client's default file; read as data only
+    keyImportPreview: (text) => invoke("keyimport_preview", { text: text == null ? null : String(text) }),
+    keyImportApply: (text, keys, settings) => invoke("keyimport_apply", { text: text == null ? null : String(text), keys: !!keys, settings: !!settings }),
     // [mapgen] Launcher 0.19.0 (src-tauri/src/mapgen.rs): the map generator: its versions (downloaded or not), its own
     // option lists, a map made (new, or the one a generated map's name names, as a lobby's or a replay's), a map played
     mapgenInfo: () => invoke("mapgen_info"),
