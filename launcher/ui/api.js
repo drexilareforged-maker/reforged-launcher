@@ -250,6 +250,10 @@ window.Session = (() => {
     const D = window.LAUNCHER_DATA;
     const factionIds = [1, 2, 3, 4];
     const mods = new Set();
+    // ([online4] PR-87) the game's Team of a free-for-all army is its own: i + 2 (as before) when no army is on a numbered team;
+    // else i + 6, since the numbered teams 1 to 4 are the game's 2 to 5, and a free-for-all army's i + 2 was one of those (the
+    // first army, free for all, with an army on "Team 1": both Team 2, allies)
+    const numbered = config.slots.some((s) => s.kind !== "open" && s.team > 0);
     const players = config.slots
       .filter((s) => s.kind !== "open")
       .map((s, i) => {
@@ -273,7 +277,7 @@ window.Session = (() => {
           OwnerID: s.kind === "human" ? (s.owner || "1") : (config.aiOwner || ""),
           PlayerName: s.kind === "human" ? (s.name || config.playerName) : (ai ? ai.name : "AI"),
           StartSpot: s.spot,
-          Team: s.team === 0 ? i + 2 : s.team + 1,
+          Team: s.team === 0 ? i + (numbered ? 6 : 2) : s.team + 1,
           Ready: true,
         };
       });

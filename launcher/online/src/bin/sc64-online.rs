@@ -75,6 +75,8 @@ fn test_session(lobby: &Value, defaults: &Value) -> String {
     out.push("  },".into());
     out.push("  PlayerOptions = {".into());
     let mut army = 0;
+    // ([online4] PR-87) a free-for-all army's own team is army + 2, or army + 6 when an army is on a numbered team (those are the game's 2 to 5)
+    let numbered = setup["slots"].as_array().map_or(false, |l| l.iter().any(|s| matches!(s["kind"].as_str(), Some("player" | "ai")) && s["team"].as_u64().unwrap_or(0) > 0));
     for slot in setup["slots"].as_array().cloned().unwrap_or_default() {
         let kind = slot["kind"].as_str().unwrap_or("open");
         if kind != "player" && kind != "ai" {
@@ -82,7 +84,7 @@ fn test_session(lobby: &Value, defaults: &Value) -> String {
         }
         let spot = slot["spot"].as_u64().unwrap_or(1);
         let team = slot["team"].as_u64().unwrap_or(0);
-        let team = if team == 0 { army + 2 } else { team + 1 };
+        let team = if team == 0 { army + if numbered { 6 } else { 2 } } else { team + 1 };
         army += 1;
         let faction = slot["faction"].as_u64().filter(|f| *f >= 1).unwrap_or(1);
         let color = slot["color"].as_u64().unwrap_or(1);

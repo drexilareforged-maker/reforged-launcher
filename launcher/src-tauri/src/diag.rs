@@ -623,12 +623,26 @@ pub fn keep_launch(child: Child, log: Option<PathBuf>) {
     *LAUNCHED.lock().unwrap() = Some(Launched { child, at: Instant::now(), log });
 }
 
-/// The code a game's log and its exit code say: RF-504 the graphics card or driver (Direct3D 12 refused), RF-503 a
-/// crash or an error line, RF-502 Windows ended it at once (a DLL missing, blocked)
+/// The code a game's log and its exit code say: RF-505 a map the game can't read, RF-504 the graphics card or driver
+/// (Direct3D 12 refused), RF-503 a crash or an error line, RF-502 Windows ended it at once (a DLL missing, blocked)
 pub fn launch_verdict(exit: Option<i32>, log: &str) -> Option<String> {
     let errors: Vec<&str> = log.lines().filter(|l| l.starts_with("error:")).collect();
     let low = log.to_lowercase();
-    if low.contains("d3d12createdevice failed") || low.contains("0x887a0004") || (low.contains("error:") && low.contains("feature level")) {
+    // [launch3] (0.20.3, PR-82) exit code 4 = the game's own word (ui/app/main.cpp since ui-70): its menus could not be set
+    // up (uimain.SetupUI failed); named as such, with the log's last error lines, whatever else the log holds.
+    if exit == Some(4) {
+        let last = errors.iter().rev().take(2).cloned().collect::<Vec<_>>().join(" / ");
+        return Some(coded("RF-506", format!("the game could not set up its menus; please send a problem report (exit code 4){}", if last.is_empty() { String::new() } else { format!(": {}", last) })));
+    }
+    // [launch2] (0.20.3, PR-59) A map the game can't read is the map's fault, said as such (RF-505), never the card's:
+    // until 0.20.2 "unsupported scmap version" was shown as RF-504 "Graphics card not supported" to a GTX 1060's owner,
+    // because "feature level" was looked for in the whole log, and every log has it in the card's report
+    // ("info: render: card: ... feature level 12_1"); now only in the error lines.
+    if let Some(map) = errors.iter().rev().find(|e| { let l = e.to_lowercase(); l.contains("cannot load map") || l.contains("scmap") }) {
+        return Some(coded("RF-505", map.to_string()));
+    }
+    let error_low = errors.join("\n").to_lowercase();
+    if low.contains("d3d12createdevice failed") || low.contains("0x887a0004") || error_low.contains("feature level") {
         return Some(coded("RF-504", errors.iter().rev().take(3).cloned().collect::<Vec<_>>().join(" / ")));
     }
     if log.contains("error: crash: ") {
@@ -1094,22 +1108,39 @@ fn logs_text(root: &Path, code: &str) -> String {
         }
         None => out.push("[Launcher log: none yet]".into()),
     }
-    // (the game's own log, for a start that failed)
-    if code.starts_with("RF-5") {
-        let logs = crate::logs_of(root);
-        match logs.first() {
-            Some(f) => {
-                let p = Path::new(f);
-                let text = crate::tail(p, 2 << 20);
-                let lines = clean_lines(&text);
-                let errors: Vec<&String> = lines.iter().filter(|l| l.starts_with("error:")).collect();
-                out.push(format!("[Game log: {}, every error line ({})]", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), errors.len()));
-                out.extend(errors.into_iter().take(200).cloned());
-                out.push(format!("[Game log: last {} lines]", lines.len().min(150)));
-                out.extend(lines.iter().skip(lines.len().saturating_sub(150)).cloned());
-            }
-            None => out.push("[Game log: none found]".into()),
+    // (the game's own log, the newest: for every report since PR-50, whose reports of a graphics driver that timed out
+    // in a game came with code RF-900 and no game log at all; its graphics lines first: the card, the driver, a lost
+    // device, the card's last passes, Safe Graphics)
+    let _ = code;
+    let logs = crate::logs_of(root);
+    match logs.first() {
+        Some(f) => {
+            let p = Path::new(f);
+            let text = crate::tail(p, 2 << 20);
+            let lines = clean_lines(&text);
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let when = fs::metadata(p).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok())
+                .map(|d| format!(", written {} min ago", d.as_secs() / 60)).unwrap_or_default();
+            let graphics = regex::Regex::new(r"render: (card|Direct3D|Vulkan|D3D12)|Safe Graphics|graphics device|breadcrumbs").unwrap();
+            let gfx: Vec<&String> = lines.iter().filter(|l| graphics.is_match(l)).collect();
+            out.push(format!("[Game log: {}{}, its graphics lines ({})]", name, when, gfx.len()));
+            out.extend(gfx.into_iter().take(120).cloned());
+            let errors: Vec<&String> = lines.iter().filter(|l| l.starts_with("error:")).collect();
+            out.push(format!("[Game log: {}, every error line ({})]", name, errors.len()));
+            out.extend(errors.into_iter().take(200).cloned());
+            out.push(format!("[Game log: last {} lines]", lines.len().min(150)));
+            out.extend(lines.iter().skip(lines.len().saturating_sub(150)).cloned());
         }
+        None => out.push("[Game log: none found]".into()),
+    }
+    // (the game's Safe Graphics setting: %LOCALAPPDATA%\FA Remastered\safe-graphics.txt, written by the game)
+    let safe = PathBuf::from(crate::local_app_data()).join("FA Remastered").join("safe-graphics.txt");
+    match fs::read_to_string(&safe) {
+        Ok(t) => {
+            out.push("[Safe Graphics]".into());
+            out.extend(t.lines().take(3).map(|l| format!("  {}", mask(l))));
+        }
+        Err(_) => out.push("[Safe Graphics] no setting (off)".into()),
     }
     out.join("\n")
 }
@@ -1436,6 +1467,20 @@ mod tests {
     fn launch_verdicts() {
         assert_eq!(launch_verdict(Some(0), "info: hi\n"), None);
         assert!(launch_verdict(Some(1), "error: Direct3D 12: D3D12CreateDevice failed (0x887a0004)\n").unwrap().starts_with("RF-504|"));
+        // [launch2] (PR-59) the card's report is in every log: an error of another kind is not the card's
+        let card = "info: render: card: backend: Direct3D 12, the card's highest feature level 12_1 (the device made at 11_0)\n";
+        let map = "error: moho64ui: the game did not load: the simulation did not start; back to the front end\nerror: moho64: cannot load map /maps/astro_crater_battles/astro_crater_battles.scmap: unsupported scmap version at byte 262310\n";
+        let v = launch_verdict(None, &format!("{}{}", card, map)).unwrap();
+        assert!(v.starts_with("RF-505|") && v.contains("astro_crater_battles.scmap"), "{}", v);
+        let noconfig = format!("{}error: moho64ui: --session C:\\x\\play\\sessions\\s.lua: NoConfig\n", card);
+        assert!(launch_verdict(Some(1), &noconfig).unwrap().starts_with("RF-503|"));
+        assert!(launch_verdict(Some(1), &format!("{}error: Direct3D 12: the card's feature level 11_0 is below 12_0\n", card)).unwrap().starts_with("RF-504|"));
+        assert!(launch_verdict(None, card).is_none());
+        // [launch3] (PR-82) exit code 4: the menus could not be set up, whatever the log holds
+        let v4 = launch_verdict(Some(4), &format!("{}error: uimain.SetupUI FAILED\n", card)).unwrap();
+        assert!(v4.starts_with("RF-506|") && v4.contains("exit code 4") && v4.contains("SetupUI"), "{}", v4);
+        assert!(launch_verdict(Some(4), "").unwrap().starts_with("RF-506|the game could not set up its menus; please send a problem report (exit code 4)"));
+        assert!(launch_verdict(Some(5), "").unwrap().starts_with("RF-502|"));
         assert!(launch_verdict(None, "info: a\nerror: crash: access violation at 0x1\n").unwrap().starts_with("RF-503|"));
         assert!(launch_verdict(Some(0xC0000135u32 as i32), "").unwrap().starts_with("RF-502|the game ended at once: a DLL"));
         assert!(launch_verdict(Some(3), "error: a script failed\n").unwrap().starts_with("RF-503|"));
