@@ -104,6 +104,11 @@ fn write_record(root: &Path, folder: &str, entry: Option<Value>) {
     let _ = fs::write(&f, serde_json::to_string_pretty(&Value::Object(r)).unwrap_or_default());
 }
 
+/// (vault3) A mod fetched from the community vault recorded as a vault mod's install is: { uid, version, content }
+pub(crate) fn record_install(root: &Path, folder: &str, entry: Value) {
+    write_record(root, folder, Some(entry));
+}
+
 /// The content hash a vault mod in `folder` was unpacked with, if the record has that folder with this uid and
 /// version (another copy put there by hand since: its version or uid differs, and nothing is claimed)
 pub(crate) fn recorded_content(root: &Path, folder: &str, uid: &str, version: &str) -> Option<String> {

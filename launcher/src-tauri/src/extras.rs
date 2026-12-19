@@ -366,15 +366,18 @@ fn scmaps(dir: &Path) -> Vec<PathBuf> {
 /// the install's. It waits for an admin before others see it.
 #[tauri::command]
 pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author: String, permission: String, note: String, description: String,
-                             licence_accepted: Option<bool>, edits: Option<String>) -> Result<Value, String> {
+                             terms: Option<String>, rights: Option<bool>, licence: Option<String>, credit: Option<Value>) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok((|| {
-        // (2026-12-18, the Map Maker's sharing licence, mapmaker.rs LICENCE_*: accepted by the uploader before anything is
-        // sent; recorded in a file beside the map's own, in the vault's description and in the request's licence fields)
-        if licence_accepted != Some(true) {
-            return Err("Accept the Reforged map-sharing licence to put a map in the vault.".into());
+        // (vault3, 2026-12-19: the vault's upload terms accepted and the right to share claimed before anything is sent;
+        // recorded in a file beside the map's own and in the request, which the server keeps with the map)
+        if terms.as_deref() != Some(crate::communityvault::TERMS_VERSION) {
+            return Err("Accept the vault's upload terms to put a map in the vault.".into());
         }
-        let edits = edits.unwrap_or_default();
+        if rights != Some(true) {
+            return Err("Tick that you made this map or have the right to share it.".into());
+        }
+        let edits = licence.unwrap_or_default();
         if !edits.is_empty() && crate::mapmaker::edit_choice(&edits).is_none() {
             return Err("That isn't one of the licences offered for changed copies.".into());
         }
@@ -400,6 +403,8 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
                 }
             }
         }
+        // (every file of the folder against the install's own archives, and no program in it)
+        crate::communityvault::check_map_folder(&root, &folder)?;
         let entry = catalog_entry(&root, &folder).unwrap_or(Value::Null);
         // (the licence's record, in the map's folder, so it travels with every copy of the zip)
         let record = crate::mapmaker::licence_file(&folder, author.trim(), &permission, note.trim(), &edits, &crate::mapmaker::now_text());
@@ -417,13 +422,10 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
         let _ = fs::remove_file(&tmp);
         let size = entry["size"].as_array().map(|s| format!("{}x{}", s[0].as_u64().unwrap_or(0) / 51, s[1].as_u64().unwrap_or(0) / 51)).unwrap_or_default();
         let name = entry["name"].as_str().unwrap_or(&folder).to_string();
-        // (the server has no licence field yet: the licence's line closes the description it keeps, and the request names the
-        // licence too, for a server that does)
-        let line = crate::mapmaker::licence_line(&edits);
-        let about: String = description.trim().chars().take(1000usize.saturating_sub(line.chars().count() + 1)).collect();
-        let about = if about.is_empty() { line } else { format!("{} {}", about.trim(), line) };
-        let path = format!("/api/v1/maps?folder={}&name={}&author={}&players={}&size={}&permission={}&note={}&description={}&license={}&license_edits={}", q(&folder), q(&name), q(author.trim()),
-                           entry["players"].as_u64().unwrap_or(0), q(&size), q(&permission), q(note.trim()), q(&about), q(crate::mapmaker::LICENCE_VERSION), q(&edits));
+        let about: String = description.trim().chars().take(1000).collect();
+        let path = format!("/api/v1/maps?folder={}&name={}&author={}&players={}&size={}&permission={}&note={}&description={}&licence={}&terms={}&rights=1{}", q(&folder), q(&name), q(author.trim()),
+                           entry["players"].as_u64().unwrap_or(0), q(&size), q(&permission), q(note.trim()), q(&about), q(&edits), crate::communityvault::TERMS_VERSION,
+                           crate::communityvault::credit_query(&credit.unwrap_or(Value::Null)));
         let (api, token) = (api(&root)?, token(&root)?);
         let v = api.post_bytes(&path, &token, &bytes)?;
         let id = v["id"].as_i64().ok_or("The server didn't say the map's number.")?;

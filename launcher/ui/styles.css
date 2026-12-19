@@ -826,7 +826,8 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 
 /* ---- the Multiplayer page (launcher 0.17): tabs with counts, the toolbar, the games as cards or a list, the pane ---- */
 .view { container-type: inline-size; container-name: page; }
-.mp-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.mp-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }  /* (vault3: a fourth tab, in Russian, no longer runs under the buttons: they go to a line of their own) */
+.vault-map .tag { white-space: normal; max-width: 100%; }  /* (vault3: a long status, "Hidden after a report ...", wraps inside its card) */
 .mp-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .mp-tabs::-webkit-scrollbar { display: none; }
 .mp-tab {
@@ -1345,3 +1346,6 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 .mp-list.list .gc-watch { margin-left: 0; }
 @media (max-width: 760px) { .lg-main { grid-template-columns: minmax(0, 1fr) auto; } .lg-main .gc-tags { grid-column: 1 / -1; } }
 #mpBrowse .mp-count { display: inline-block; margin-left: 8px; vertical-align: middle; }
+/* launcher 0.21.2 (PR-151): Settings > Back up and restore my settings: the labels are longer than the import panel's */
+#sbPanel .ki-kv { grid-template-columns: minmax(150px, 250px) 1fr; }
+#sbPanel .ki-kv dd { overflow-wrap: anywhere; }

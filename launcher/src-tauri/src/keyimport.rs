@@ -42,13 +42,13 @@ pub enum Val {
     Table(Vec<(Key, Val)>),
 }
 
-type Table = Vec<(Key, Val)>;
+pub(crate) type Table = Vec<(Key, Val)>;
 
-fn get<'a>(t: &'a [(Key, Val)], name: &str) -> Option<&'a Val> {
+pub(crate) fn get<'a>(t: &'a [(Key, Val)], name: &str) -> Option<&'a Val> {
     t.iter().find(|(k, _)| matches!(k, Key::Str(s) if s == name)).map(|(_, v)| v)
 }
 
-fn get_idx(t: &[(Key, Val)], n: usize) -> Option<&Val> {
+pub(crate) fn get_idx(t: &[(Key, Val)], n: usize) -> Option<&Val> {
     t.iter().find(|(k, _)| matches!(k, Key::Num(x) if *x == n as f64)).map(|(_, v)| v)
 }
 
@@ -563,7 +563,7 @@ pub fn write(top: &[(Key, Val)]) -> String {
 // --- what is taken ---
 
 #[derive(Clone, Copy)]
-enum Spec {
+pub(crate) enum Spec {
     Bool,
     /// a whole number from .. to
     Int(i64, i64),
@@ -576,7 +576,7 @@ const FLAG: Spec = Spec::Int(0, 1);
 
 // The options of a profile taken over (the keys the Options dialog of both clients shares): input, camera, interface and
 // sound behaviour. Not the graphics, the adapters, the language, the logging, the paths, or anything not listed here.
-const WHITELIST: &[(&str, Spec)] = &[
+pub(crate) const WHITELIST: &[(&str, Spec)] = &[
     ("arrow_keys_pan_main_view", FLAG),
     ("screen_edge_pans_main_view", FLAG),
     ("keyboard_pan_speed", Spec::Int(1, 1000)),
@@ -630,7 +630,7 @@ const WHITELIST: &[(&str, Spec)] = &[
     ("gui_visible_template_names", FLAG),
 ];
 
-fn spec_ok(spec: Spec, v: &Val) -> bool {
+pub(crate) fn spec_ok(spec: Spec, v: &Val) -> bool {
     match (spec, v) {
         (Spec::Bool, Val::Bool(_)) => true,
         (Spec::Int(a, b), Val::Num(x)) => *x == x.floor() && *x >= a as f64 && *x <= b as f64,
@@ -687,7 +687,7 @@ pub struct Plan {
     pub own_actions: usize,                   // UserKeyActions entries, never taken
 }
 
-fn valid_key(k: &str) -> bool {
+pub(crate) fn valid_key(k: &str) -> bool {
     !k.is_empty() && k.len() <= 40 && k.bytes().all(|c| (0x21..=0x7e).contains(&c) && c != b'"')
 }
 
@@ -695,11 +695,11 @@ fn valid_action(a: &str) -> bool {
     !a.is_empty() && a.len() <= 80 && a.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-fn plain_name(s: &str) -> String {
+pub(crate) fn plain_name(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(40).collect()
 }
 
-fn judge(names: &Names, action: &str) -> Result<String, &'static str> {
+pub(crate) fn judge(names: &Names, action: &str) -> Result<String, &'static str> {
     if !valid_action(action) {
         return Err("not_an_action");
     }
@@ -852,7 +852,7 @@ pub fn merged(ours: &[(Key, Val)], plan: &Plan, keys: bool, settings: bool) -> R
     Ok(top)
 }
 
-fn write_whole(path: &Path, text: &str) -> R<()> {
+pub(crate) fn write_whole(path: &Path, text: &str) -> R<()> {
     let tmp = PathBuf::from(format!("{}.tmp", path.display()));
     std::fs::write(&tmp, text).map_err(|e| format!("{}: {}", tmp.display(), e))?;
     match std::fs::read(&tmp) {
@@ -900,7 +900,7 @@ fn other_default_file() -> PathBuf {
     PathBuf::from(crate::local_app_data()).join("Gas Powered Games").join("Supreme Commander Forged Alliance").join("Game.prefs")
 }
 
-fn our_file() -> PathBuf {
+pub(crate) fn our_file() -> PathBuf {
     PathBuf::from(crate::local_app_data()).join("FA Remastered").join("Game.prefs")
 }
 

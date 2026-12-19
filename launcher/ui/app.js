@@ -92,6 +92,8 @@
     mutedNames: store.get("mutedNames", []), hideModded: store.get("hideModded", false), discord: null, notice: null,
     // (launcher 0.20.1, PR-15: Settings > Import settings from another client; keyimport.js)
     keyImport: KeyImport.newState(),
+    // (launcher 0.21.2, PR-151: Settings > Back up and restore my settings; settingsbackup.js)
+    sbk: SettingsBackup.newState(),
     // (launcher 0.13.0)
     friends: null, friendDraft: "", queue: null, presets: store.get("presets", []), presetDraft: "", crash: null, forgot: false, chatSeen: 0,
     // (launcher 0.17: the Multiplayer page's tab, search, filters, sort and grid or list, kept on this PC; the game picked
@@ -520,14 +522,17 @@
       const o = S.online;
       const vaultOk = !!(Api.vaultMaps && o && o.configured && o.user);
       const vault = S.mapTab === "vault" && vaultOk;
+      const cmodsOk = !!(window.CVault && Api.cvMods && o && o.configured && o.user);  // (vault3: the community vault's mods)
+      const cmods = S.mapTab === "cmods" && cmodsOk;
       const maker = S.mapTab === "maker" && mmOffered();  // ([mapmaker] 0.21.0)
-      const right = vault ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
+      const right = vault || cmods ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
       // (0.17.0-test.2: Your maps and the Map vault as the head's tabs, the Multiplayer page's; without the vault, the page's name)
       const vn = S.vaultMaps ? S.vaultMaps.filter((v) => v.status === "approved").length : null;
-      const tabList = [["yours", "Your maps", S.maps.length]].concat(vaultOk ? [["vault", "Map vault", vn]] : [], mmOffered() ? [["maker", "Map Maker", null]] : []);
-      const here = vault ? "vault" : maker ? "maker" : "yours";
+      const tabList = [["yours", "Your maps", S.maps.length]].concat(vaultOk ? [["vault", "Map vault", vn]] : [], cmodsOk ? [["cmods", "Community mods", null]] : [], mmOffered() ? [["maker", "Map Maker", null]] : []);
+      const here = vault ? "vault" : cmods ? "cmods" : maker ? "maker" : "yours";
       const tabs = tabList.length > 1 ? `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Maps">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-maptab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>` : "";
       if (maker) return mapMakerView(tabs);
+      if (cmods) return CVault.modsView(tabs);
       if (vault) return mapVaultView(tabs);
       const maps = filteredMaps();
       return `${tabs || pageHead("Maps", "", right, phCount(S.maps.length))}<p class="ph-note">From your own game and your maps folder. Put a downloaded map in your maps folder, as its folder or as its .zip: it shows here by itself. Click a map to set up a battle on it.</p>
@@ -569,6 +574,7 @@
             <button class="btn" id="useGameDir">Use</button>${i.setDir ? `<button class="btn ghost" id="autoGameDir">Find it again</button>` : ""}</div></dd>` : ""}</dl>
           <p class="faint" style="font-size:12.5px; margin-top:12px">You need your own copy of Supreme Commander: Forged Alliance. The launcher only reads its folder: it never changes or copies the game's files.</p></div></div>
         ${Api.keyImportPreview ? KeyImport.panel(S.keyImport) : ""}
+        ${Api.settingsBackup ? SettingsBackup.panel(S.sbk) : ""}
         ${S.content.length ? `<div class="panel"><div class="panel-head"><span class="panel-title">Downloads</span></div><div class="panel-body">
           ${S.content.map((c) => `<div class="dl-item"><span><b>${esc(c.name)}</b><br><span class="faint" style="font-size:12.5px">${c.downloadBytes ? esc(mb(c.downloadBytes)) + ", once" : ""}</span></span>
             <span>${c.installed ? `<span class="tag accent">Ready</span>` : c.installable ? `<button type="button" class="btn" data-content="${esc(c.id)}" ${S.contentBusy ? "disabled" : ""}>Get it</button>` : `<span class="tag soon">Missing</span>`}</span></div>
@@ -1275,7 +1281,7 @@
     }
     if (view === "replays") loadVault();
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
-    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (S.mapTab === "maker" && mmOffered()) mmEnter(); }
+    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault && (S.mapTab === "vault" || S.mapTab === "cmods")) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); }
     if (view === "multiplayer") refreshLive();
     if (view === "multiplayer" && Api.lanInfo) {  // (this PC's address: it can change between visits, as on a laptop)
       Api.lanInfo().then((lan) => {
@@ -1426,17 +1432,16 @@
     if (t.dataset.rehost !== undefined) return rehost(t.dataset.rehost);
     if (t.dataset.vaultrehost) return rehostVault(+t.dataset.vaultrehost);
     if (t.id === "vfGo") return searchVault();
-    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (S.mapTab === "maker") mmEnter(); return render(); }
+    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault && (S.mapTab === "vault" || S.mapTab === "cmods")) CVault.enter(S.mapTab); if (S.mapTab === "maker") mmEnter(); return render(); }
     // ([mapmaker] 0.21.0) the Map Maker's buttons
     if (t.id === "mmMake" || t.id === "mmAnother") return mmMake();
     if (t.dataset.mmtool) { S.mm.tool = t.dataset.mmtool; return render(); }
     if (t.id === "mmSave") return mmSave();
     if (t.id === "mmPlay") return mmPlay();
     if (t.id === "mmShare") return mmShare();
-    if (t.dataset.shedits !== undefined) { S.share.edits = t.dataset.shedits; return render(); }
     if (t.dataset.vmget) return getVaultMap(+t.dataset.vmget, t);
     if (t.dataset.vmreview) return reviewMap(+t.dataset.vmreview, t.dataset.status);
-    if (t.dataset.share) { S.share = { folder: t.dataset.share, author: (S.online && S.online.user) || "", permission: "author", note: "", description: "", accepted: false, edits: "" }; mmInfo().then(() => { if (S.share) render(); }); return render(); }
+    if (t.dataset.share) { S.share = { folder: t.dataset.share, author: (S.online && S.online.user) || "", permission: "author", note: "", description: "", terms: false, rights: false, licence: "" }; mmInfo().then(() => { if (S.share) render(); }); return render(); }
     if (t.dataset.shperm) { S.share.permission = t.dataset.shperm; return render(); }
     if (t.id === "shCancel") { S.share = null; return render(); }
     if (t.id === "shSend") return shareMap();
@@ -1452,6 +1457,11 @@
     if (t.id === "kiChoose") { const f = $("#kiFile"); if (f) f.click(); return; }
     if (t.id === "kiApply") return keyImportApply();
     if (t.id === "kiCancel") { S.keyImport = KeyImport.newState(); return render(); }
+    // (launcher 0.21.2, PR-151)
+    if (t.id === "sbBackup") return settingsBackupMake();
+    if (t.id === "sbChoose") { const f = $("#sbFile"); if (f) f.click(); return; }
+    if (t.id === "sbApply") return settingsRestoreApply();
+    if (t.id === "sbCancel") { S.sbk = SettingsBackup.newState(); return render(); }
     // (launcher 0.13.0)
     if (t.id === "friendAdd") return friendChange((($("#friendName") || {}).value || "").trim(), true);
     // (launcher 0.15.0: the chat)
@@ -1556,11 +1566,12 @@
   document.addEventListener("change", (e) => {
     const t = e.target;
     if (t.id === "kiFile") return keyImportChosen(t);  // (0.20.1, PR-15)
+    if (t.id === "sbFile") return settingsRestoreChosen(t);  // (0.21.2, PR-151)
+    if (t.id === "sbKeys" || t.id === "sbSettings" || t.id === "sbLauncher") { S.sbk[t.id === "sbKeys" ? "keys" : t.id === "sbSettings" ? "settings" : "launcher"] = t.checked; return render(); }
     if (t.id === "kiKeys" || t.id === "kiSettings") { S.keyImport[t.id === "kiKeys" ? "keys" : "settings"] = t.checked; return render(); }
     if (t.dataset.gen) return genField(t, false);  // ([mapgen] 0.19.0)
     if (t.dataset.mmcfg) return mmCfgField(t);  // ([mapmaker] 0.21.0)
     if (t.id === "mmOpenOwn") return t.value ? mmLoad(t.value) : undefined;
-    if (t.id === "shAccept" && S.share) { S.share.accepted = t.checked; return render(); }
     if (t.dataset.opt) {
       S.options[t.dataset.opt] = t.value;
       if (t.dataset.opt === "ReforgedMode" && isVanilla(t.value)) S.slots.forEach((x) => { if (x.kind === "ai" && vanillaAI[x.ai]) x.ai = vanillaAI[x.ai]; });
@@ -2023,7 +2034,7 @@
       ${o.notice ? `<div class="mp-banner warn" role="alert"><b>The last start was called off.</b><span>${esc(plainError(o.notice, "Try again."))}</span></div>` : ""}
       ${starting ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
         <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}`;
-    return `${pageHead(l.name || "Online game", note, right, marks, !!l.name)}${notes}${bar}${chooser}
+    return `${pageHead(l.name || "Online game", note, right, marks, !!l.name)}${notes}${window.CVault ? CVault.lobbyNotice() : ""}${bar}${chooser}
       <div class="lobby"><div class="lobby-main">${armiesPanel}${chatPanel}${starting || l.queue ? "" : `<section class="panel lobby-games" id="lobbyGames" aria-label="Other games">${lobbyGamesHtml()}</section>`}</div><div class="lobby-side">${mapPanel}${optsPanel}</div></div>`;
   }
   // (lobby6, PR-109) The games list inside the lobby's page, so a host or a guest sees the open games, and the battles to
@@ -3223,14 +3234,15 @@
       const img = S.vaultPreviews[v.id];
       return `<div class="vault-map panel"><div class="vm-img">${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : `<div class="noimg"></div>`}</div>
         <div class="vm-body"><b data-no-i18n>${esc(v.name)}</b><div class="faint" style="font-size:12px"><span data-no-i18n>${esc(v.author)}</span> · ${v.players || "?"} players${v.size ? " · " + esc(v.size) + " km" : ""} · ${fileSize(v.bytes)} · ${v.downloads} download${v.downloads === 1 ? "" : "s"}</div>
-          <div class="faint" style="font-size:12px">${v.permission === "author" ? `Shared by its author, ${esc(v.uploader)}` : `Shared by ${esc(v.uploader)} with its author's leave: ${esc(v.note)}`}</div>
+          ${CVault.sharedLine(v)}
           ${v.description ? `<div style="font-size:12.5px; margin-top:4px" data-no-i18n>${esc(v.description)}</div>` : ""}
-          <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${v.status !== "approved" ? `<span class="tag ${v.status === "rejected" ? "warn" : "gold"}">${v.status === "pending" ? "Waiting for an admin" : "Rejected" + (v.review ? ": " + esc(v.review) : "")}</span>` : ""}
+          <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${CVault.statusTag(v)}${CVault.reportButton(v)}
             ${have ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     };
     return `${tabs}<p class="ph-note">Maps made by players, shared with their authors' leave. One you get goes in your maps folder.</p>
       <div class="filters"><input type="search" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}"></div>
+      ${CVault.panels("map")}
       ${!list ? (S.vaultMapsError ? failState(S.vaultMapsError, "The vault's maps", "vaultmaps") : listState("loading", "Looking in the map vault…"))
         : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", "Share a map you made, or one whose author allows it, from Your maps."))
         : `<div class="vault-grid">${list.map(card).join("")}</div>`}`;
@@ -3281,22 +3293,9 @@
     if (!Api.vaultMapShare || !(S.online && S.online.user)) return "";
     const own = S.maps.filter((m) => m.source === "yours");
     if (!own.length) return "";
+    if (window.CVault && !CVault.canShare()) return CVault.soonLine();   // (vault3: players' uploads are off on the server for now)
     return `<details class="more" style="margin-bottom:14px" ${S.share ? "open" : ""}><summary>Share one of your own maps to the map vault (${own.length} in your maps folder)</summary>
       <table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px"><span data-no-i18n>${esc(m.folder)}</span> · ${m.players} players</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-share="${esc(m.folder)}">Share</button></td></tr>`).join("")}</tbody></table></details>`;
-  }
-  // ([mapmaker] 0.21.0) The sharing licence, from the program (mapmaker.rs LICENCE_*): shown with the form, accepted before
-  // the map is sent, and recorded with it (a file in the map's folder, the vault's description)
-  function licenceHtml(f) {
-    const l = S.mm.info && S.mm.info.licence;
-    if (!l) return `<p class="faint" style="margin:12px 0 0">Loading the sharing licence…</p>`;
-    const choice = (l.edits || []).find((x) => x.id === f.edits);
-    return `<div class="panel" style="margin-top:14px; background:var(--bg-3)"><div class="panel-head"><span class="panel-title">${esc(l.title)}</span></div><div class="panel-body">
-      <p class="muted" style="margin:0 0 6px; font-size:13px">By putting this map in the vault you confirm and agree that:</p>
-      <ol style="margin:0 0 10px; padding-left:20px; font-size:13px; line-height:1.55">${l.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>
-      <span class="lbl">Optional: let others change the map</span>
-      <div class="seg" style="margin:6px 0"><button type="button" data-shedits="" class="${f.edits ? "" : "on"}">No changes</button>${(l.edits || []).map((x) => `<button type="button" data-shedits="${esc(x.id)}" class="${f.edits === x.id ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>
-      ${choice ? `<p class="faint" style="font-size:12.5px; margin:0 0 6px">${esc(choice.what)}</p>` : ""}
-      <label class="gen-check" style="margin-bottom:0"><input type="checkbox" id="shAccept" ${f.accepted ? "checked" : ""}> I accept this licence</label></div></div>`;
   }
   function shareFormHtml() {
     const f = S.share;
@@ -3308,8 +3307,8 @@
         <span class="lbl">Leave to share it</span><div class="seg"><button type="button" data-shperm="author" class="${f.permission === "author" ? "on" : ""}">I made this map</button><button type="button" data-shperm="allowed" class="${f.permission === "allowed" ? "on" : ""}">Its author allows sharing it</button></div>
         ${f.permission === "allowed" ? `<label class="lbl" for="shNote">Where they allow it</label><input type="text" id="shNote" maxlength="300" value="${esc(f.note || "")}" placeholder="A link to their words, or their words">` : ""}
         <label class="lbl" for="shDesc">About it (optional)</label><input type="text" id="shDesc" maxlength="1000" value="${esc(f.description || "")}"></div>
-      ${licenceHtml(f)}
-      <div class="row" style="gap:8px; margin-top:12px"><button type="button" class="btn primary" id="shSend" ${f.busy || !f.accepted ? "disabled" : ""}>${f.busy ? "Sending…" : "Share to the vault"}</button><button type="button" class="btn ghost" id="shCancel">Cancel</button></div></div></div>`;
+      ${CVault.shareBlock(f, "map")}
+      <div class="row" style="gap:8px; margin-top:12px"><button type="button" class="btn primary" id="shSend" ${f.busy || !f.terms || !f.rights ? "disabled" : ""}>${f.busy ? "Sending…" : "Share to the vault"}</button><button type="button" class="btn ghost" id="shCancel">Cancel</button></div></div></div>`;
   }
   async function loadVaultMaps() {
     if (!Api.vaultMaps || !S.online || !S.online.user) return;
@@ -3343,15 +3342,16 @@
     const f = S.share;
     if (!(f.author || "").trim()) return toast("Name the map's author.", 3500);
     if (f.permission === "allowed" && (f.note || "").trim().length < 4) return toast("Say where its author allows sharing it.", 4000);
+    if (!f.terms || !f.rights) return toast("Accept the terms and tick that you may share it first.", 3500);
+    if (CVault.creditMissing(f)) return toast("Name the original's author, its licence and a link to its source (or tick that it was made here).", 6000);
     f.busy = true;
     render();
-    if (!f.accepted) return toast("Accept the sharing licence first.", 3500);
-    const r = await Api.vaultMapShare({ folder: f.folder, author: f.author, permission: f.permission, note: f.note || "", description: f.description || "", licenceAccepted: true, edits: f.edits || "" });
+    const r = await Api.vaultMapShare({ folder: f.folder, author: f.author, permission: f.permission, note: f.note || "", description: f.description || "", terms: CVault.termsVersion(), rights: true, licence: f.licence || "", credit: CVault.creditOf(f) });
     f.busy = false;
     if (!r.ok) { render(); return toast(plainError(r.error, "Not shared."), 8000); }
     S.share = null;
     S.mapTab = "vault";
-    toast("Shared: it shows in the vault once an admin has looked at it.", 6000);
+    toast(r.status === "approved" ? "Added: it is in the vault now." : "Shared: it shows in the vault once an admin has looked at it.", 6000);
     render();
     loadVaultMaps();
   }
@@ -3392,6 +3392,57 @@
     if (key === discordLast) return;
     discordLast = key;
     Api.discordActivity(a);
+  }
+  // --- Settings: back up and restore my settings (launcher 0.21.2, PR-151; src-tauri/src/settingsbackup.rs) ---
+  // The page's own choices, as the backup keeps them (the Rust side drops what it does not know and checks the rest)
+  const settingsPageNow = () => ({ showRes: S.showRes, hideModded: S.hideModded, lobbyGames: S.lobbyGames, fullscreen: S.fullscreen, size: S.size, mp: S.mp, presets: S.presets });
+  async function settingsBackupMake() {
+    const st = S.sbk;
+    Object.assign(st, { phase: "busy", working: "backup", error: null, saved: null });
+    render();
+    const r = await Api.settingsBackup(settingsPageNow());
+    if (!r.ok) { Object.assign(st, { phase: "idle", error: SettingsBackup.errorOf(r) }); return render(); }
+    Object.assign(st, { phase: "idle", saved: r, error: null });
+    render();
+  }
+  async function settingsRestoreChosen(input) {
+    const file = input.files && input.files[0];
+    input.value = "";
+    const st = S.sbk;
+    const got = await SettingsBackup.readFile(file);
+    if (got.code) { S.sbk = Object.assign(SettingsBackup.newState(), { error: { code: got.code, detail: "" } }); return render(); }
+    Object.assign(st, { phase: "busy", working: "look", error: null, saved: null, text: got.text, report: null });
+    render();
+    const r = await Api.settingsRestorePreview(got.text, settingsPageNow());
+    if (!r.ok) { S.sbk = Object.assign(SettingsBackup.newState(), { error: SettingsBackup.errorOf(r) }); return render(); }
+    const g = r.game;
+    Object.assign(st, { phase: "preview", report: r, error: null, keys: !!g && (((g.keys || {}).file || 0) + ((g.debugKeys || {}).file || 0)) > 0, settings: !!g && g.settings.file > 0, launcher: !!r.launcher });
+    render();
+  }
+  async function settingsRestoreApply() {
+    const st = S.sbk;
+    Object.assign(st, { phase: "busy", working: "apply", error: null });
+    render();
+    const r = await Api.settingsRestoreApply(st.text, st.keys, st.settings, st.launcher);
+    if (!r.ok) { Object.assign(st, { phase: "preview", error: SettingsBackup.errorOf(r) }); return render(); }
+    // the launcher's own part: the page keeps its choices and tells the rest of the launcher
+    if (r.wroteLauncher) {
+      if (r.lang && window.I18N && window.I18N.lang !== r.lang) window.I18N.setLang(r.lang);
+      if (Array.isArray(r.muted)) { S.mutedNames = r.muted; store.set("mutedNames", r.muted); }
+      const pg = r.page || {};
+      for (const k of ["showRes", "hideModded", "lobbyGames", "fullscreen", "size"]) if (k in pg) { S[k] = pg[k]; store.set(k, pg[k]); }
+      if (pg.mp) { Object.assign(S.mp, pg.mp); mpSave(); }
+      if (Array.isArray(pg.presets)) { S.presets = pg.presets; store.set("presets", S.presets); }
+      if (r.mods) { try { S.mods = await Api.mods(); } catch { /* the list is read again later */ } }
+      if (typeof r.discord === "boolean" && Api.discordSet && S.discord && S.discord.configured && !!S.discord.on !== r.discord) {
+        await Api.discordSet(r.discord);
+        S.discord = await Api.discordState();
+        discordLast = "";
+        discordUpdate();
+      }
+    }
+    Object.assign(st, { phase: "done", result: r, error: null, text: null });
+    render();
   }
   // --- Settings: import settings from another client (launcher 0.20.1, PR-15; src-tauri/src/keyimport.rs reads the file as data only) ---
   async function keyImportLook(text) {
@@ -4594,7 +4645,7 @@
     const m = S.mm;
     if (!(S.online && S.online.user)) return toast("Sign in on the Multiplayer page to share a map.", 4500);
     if (!m.saved || m.dirty) { if (!(await mmSave())) return; }
-    S.share = { folder: m.saved.folder, author: S.online.user, permission: "author", note: "", description: m.desc || "", accepted: false, edits: "" };
+    S.share = { folder: m.saved.folder, author: S.online.user, permission: "author", note: "", description: m.desc || "", terms: false, rights: false, licence: "" };
     S.mapTab = "yours";
     mmInfo().then(() => { if (S.share) render(); });
     render();
@@ -4647,7 +4698,7 @@
         ${note ? `<p class="faint gen-hint">${note}</p>` : ""}
         <div class="row" style="gap:8px; margin-top:10px; flex-wrap:wrap"><button type="button" class="btn primary" id="mmSave" ${busy ? "disabled" : ""}>Save as my map</button>
           <button type="button" class="btn" id="mmPlay" ${busy ? "disabled" : ""}>Play it</button>
-          <button type="button" class="btn" id="mmShare" ${busy ? "disabled" : ""} title="${S.online && S.online.user ? "" : "Sign in on the Multiplayer page to share a map."}">Share to the vault</button></div>
+          <button type="button" class="btn" id="mmShare" ${busy || (window.CVault && !CVault.canShare()) ? "disabled" : ""} title="${window.CVault && !CVault.canShare() ? "Uploads open soon." : S.online && S.online.user ? "" : "Sign in on the Multiplayer page to share a map."}">Share to the vault</button></div>
       </div></div>`;
     }
     return `${tabs}${help}<div class="mm-grid">${left}${right}</div>`;
@@ -4663,7 +4714,11 @@
     if (!mapOf(st.map) && isGen(st.map) && Api.mapgenMake) genFromName(st.map);
     else if (!mapOf(st.map)) {
       let fromVault = false;
-      if (Api.vaultMaps) {
+      // (vault3: the community vault's copy is offered in a notice in the lobby, or fetched when the player chose "always";
+      // one a report took out is said so; any other answer goes on as before)
+      const offered = window.CVault && Api.cvLookup ? await CVault.lobbyMap(st.map) : { state: "none" };
+      if (offered.state !== "none") fromVault = true;
+      if (!fromVault && Api.vaultMaps) {
         const v = await Api.vaultMaps(st.map);
         const hit = v.ok && v.maps.find((x) => x.folder.toLowerCase() === st.map.toLowerCase() && x.status === "approved");
         if (hit) {
@@ -4682,6 +4737,7 @@
     if (lacking.length && Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
     for (const x of lacking) {
       if (vaultModOf(x.uid)) continue;
+      if (window.CVault && Api.cvLookup && (await CVault.lobbyMod(x)).state !== "none") continue;  // (vault3: the community vault has it, or took it out)
       const folder = ((x.info || {}).location || "").split("/").filter(Boolean).pop();
       if (folder) await Api.onlineWant("mod", folder);
     }
@@ -4752,6 +4808,11 @@
     if (!n) return toast("Type a replay's number (as #123).", 3000);
     if (how === "rehost") return rehostVault(n);
     return watchVault(n);
+  }
+  // ---- (vault3) the community vault's part of the page: its hooks ----
+  if (window.CVault) {
+    CVault.init({ S, render, toast, plainError, loadVaultMaps,
+      afterInstall: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); S.mods = await Api.mods(); drawMods(); render(); } });
   }
   // ---- launches watched (0.18.3): a launch refused says its code (RF-501/502); a game that ends in its first seconds
   // says why from its exit code and log (RF-502/503/504); the dock keeps it until the next start ----

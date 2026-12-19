@@ -171,6 +171,18 @@ window.Api = (() => {
     vaultMapGet: (id) => invoke("vault_map_get", { id }),
     vaultMapPreview: (id) => invoke("vault_map_preview", { id }),
     vaultMapShare: (o) => invoke("vault_map_share", o),
+    // vault3 (src-tauri/src/communityvault.rs): the community vault for maps and mods; terms, reports, the lobby's notice
+    cvInfo: () => invoke("cv_info"),
+    cvStatus: () => invoke("cv_status"),
+    cvMods: (search) => invoke("cv_mods", { search }),
+    cvLookup: (query) => invoke("cv_lookup", { query }),
+    cvMine: () => invoke("cv_mine"),
+    cvReport: (id, body) => invoke("cv_report", { id, body }),
+    cvCounter: (id, body) => invoke("cv_counter", { id, body }),
+    cvWithdraw: (id) => invoke("cv_withdraw", { id }),
+    cvAdmin: (action, body) => invoke("cv_admin", { action, body: body || {} }),
+    cvModGet: (id) => invoke("cv_mod_get", { id }),
+    cvModShare: (req) => invoke("cv_mod_share", { req }),
     modInstall: (path) => invoke("mod_install", { path }),
     modRemove: (uid) => invoke("mod_remove", { uid }),
     // Launcher 0.18.0 (src-tauri/src/vaultmods.rs): the mod vault (mods too large to pass on in a lobby, published once)
@@ -215,6 +227,12 @@ window.Api = (() => {
     // text of a file the player chose (read on the page), or null for the other client's default file; read as data only
     keyImportPreview: (text) => invoke("keyimport_preview", { text: text == null ? null : String(text) }),
     keyImportApply: (text, keys, settings) => invoke("keyimport_apply", { text: text == null ? null : String(text), keys: !!keys, settings: !!settings }),
+    // Launcher 0.21.2 (src-tauri/src/settingsbackup.rs, PR-151): Settings > "Back up and restore my settings". `page`: the page's own
+    // choices (what it keeps in its storage); the backup asks where to save in a Windows "Save as" window; a restore is read first
+    // (settingsRestorePreview: nothing written), then written for the parts ticked (settingsRestoreApply)
+    settingsBackup: (page) => invoke("settings_backup", { page: page || {} }),
+    settingsRestorePreview: (text, page) => invoke("settings_restore_preview", { text: String(text), page: page || {} }),
+    settingsRestoreApply: (text, keys, settings, launcher) => invoke("settings_restore_apply", { text: String(text), keys: !!keys, settings: !!settings, launcher: !!launcher }),
     // [mapgen] Launcher 0.19.0 (src-tauri/src/mapgen.rs): the map generator: its versions (downloaded or not), its own
     // option lists, a map made (new, or the one a generated map's name names, as a lobby's or a replay's), a map played
     mapgenInfo: () => invoke("mapgen_info"),

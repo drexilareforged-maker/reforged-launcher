@@ -15,14 +15,14 @@
 // area, no start in the water, no two spots on top of each other (a spot the player did not touch is never refused: only
 // what was moved or added is checked), no more spots than a map can hold.
 //
-// The sharing licence the vault asks for is in this file too (LICENCE_*), so the page and the record are one text.
+// The record of the vault's upload terms and licence choice written beside a shared map is in this file too (licence_file).
 //
 // Commands (the page's api.js):
 //   mapmaker_open   folder      the markers of a generated map or of one of the player's own: starts, mass, hydro, the
 //                               playable area, the size, the name and description
 //   mapmaker_save   req         the adjusted map saved as the player's own ({ source, name, description, starts, mass,
 //                               hydro, replace? }); then the map catalog made again
-//   mapmaker_info               the maps folder, and the sharing licence's version and words (for the share form)
+//   mapmaker_info               the maps folder, and the vault terms' version and the licences offered (for the share form)
 use crate::online::{ok, root_of};
 use crate::{make_catalog_full, player_maps, App};
 use regex::Regex;
@@ -31,18 +31,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-// --- the sharing licence (DRAFT: the owner approves the wording before a release) ---
+// --- the vault's upload terms and the licence choice (vault3, 2026-12-19; the terms: ui/legal/vault-terms-N.md) ---
 
-pub const LICENCE_VERSION: &str = "reforged-share-0.1-draft";
-pub const LICENCE_TITLE: &str = "Reforged map-sharing licence (DRAFT 0.1)";
-pub const LICENCE_POINTS: [&str; 5] = [
-    "You made this map, or its author has given you permission to share it here.",
-    "You keep ownership of the map. Putting it in the vault does not hand it to anyone.",
-    "You allow Reforged and its players to download, copy, play and share the map, unchanged and for free, with credit to its author.",
-    "Nobody else may change the map and pass it on, unless you allow that below.",
-    "The map is shared as it is, with no promise that it works.",
-];
-/// The optional extra: others may change the map and share the changes, with credit, under one of these licences
+/// The optional extra: others may change the map or mod and share the changes, with credit, under one of these licences
 pub const EDIT_CHOICES: [(&str, &str, &str); 2] = [
     ("cc-by-sa-4.0", "CC BY-SA 4.0", "Others may change it and share the changed copies, with credit to you, under the same licence."),
     ("cc-by-nc-sa-4.0", "CC BY-NC-SA 4.0", "As CC BY-SA 4.0, and the changed copies may not be sold or used commercially."),
@@ -52,28 +43,20 @@ pub fn edit_choice(id: &str) -> Option<(&'static str, &'static str)> {
     EDIT_CHOICES.iter().find(|c| c.0 == id).map(|c| (c.1, c.2))
 }
 
-/// The licence as a text file for the map's folder: what was accepted, by whom it was made, when
-pub fn licence_file(folder: &str, author: &str, permission: &str, note: &str, edits: &str, when: &str) -> String {
-    let mut t = format!("{}\r\nVersion: {}\r\n\r\n", LICENCE_TITLE, LICENCE_VERSION);
-    t.push_str("By putting this map in the Reforged map vault, the uploader confirmed and agreed that:\r\n");
-    for (i, p) in LICENCE_POINTS.iter().enumerate() {
-        t.push_str(&format!("{}. {}\r\n", i + 1, p));
+/// The record of what was accepted, as a text file for the map's or mod's folder: who made it, which terms, which
+/// licence, when. `licence` is "" (none beyond the terms) or one of EDIT_CHOICES' ids.
+pub fn licence_file(folder: &str, author: &str, permission: &str, note: &str, licence: &str, when: &str) -> String {
+    let mut t = format!("Shared in the Reforged vault\r\nUpload terms accepted: version {} of the Reforged Vault Upload Terms\r\n\r\n", crate::communityvault::TERMS_VERSION);
+    t.push_str("By putting this in the vault, the uploader confirmed that they made it or have the right to share it, that it holds no file of the original game,\r\n");
+    t.push_str("and gave Reforged and its players the licences the terms describe (host it; download, play and share unchanged copies with credit to its author).\r\n");
+    match edit_choice(licence) {
+        Some((name, what)) => t.push_str(&format!("Licence chosen by the uploader: {}. {}\r\n", name, what)),
+        None => t.push_str("Licence chosen by the uploader: none beyond the terms (changed copies are not allowed).\r\n"),
     }
-    match edit_choice(edits) {
-        Some((name, what)) => t.push_str(&format!("Optional extra, allowed by the uploader: changed copies under {}. {}\r\n", name, what)),
-        None => t.push_str("Optional extra (changed copies): not allowed.\r\n"),
-    }
-    t.push_str(&format!("\r\nMap folder: {}\r\nAuthor: {}\r\nUploaded as: {}{}\r\nAccepted: {} (UTC)\r\n", folder, author, if permission == "author" { "made by the uploader" } else { "its author allows sharing it" },
-                        if note.is_empty() { String::new() } else { format!(" ({})", note) }, when));
+    t.push_str(&format!("\r\nFolder: {}\r\nAuthor: {}\r\nUploaded as: {}{}\r\nAccepted: {} (UTC)\r\nCopyright notices: {}\r\n", folder, author,
+                        if permission == "author" { "made by the uploader" } else { "its author allows sharing it" },
+                        if note.is_empty() { String::new() } else { format!(" ({})", note) }, when, crate::communityvault::NOTICE_EMAIL));
     t
-}
-
-/// One line for the vault's description, which the server keeps (it has no licence field)
-pub fn licence_line(edits: &str) -> String {
-    match edit_choice(edits) {
-        Some((name, _)) => format!("Licence: Reforged map-sharing licence ({}); changed copies: {}.", LICENCE_VERSION, name),
-        None => format!("Licence: Reforged map-sharing licence ({}); changed copies: not allowed.", LICENCE_VERSION),
-    }
 }
 
 // --- the .scmap: the height field and the water ---
@@ -973,11 +956,11 @@ pub async fn mapmaker_save(app: tauri::State<'_, App>, req: Value) -> Result<Val
     Ok(ok(r))
 }
 
-/// The player's maps folder, and the sharing licence's version, title, points and the optional extra's choices
+/// The player's maps folder, the vault terms' version and the licences offered
 #[tauri::command]
 pub fn mapmaker_info() -> Value {
     json!({ "ok": true, "maps_folder": player_maps().map(|p| p.display().to_string()),
-            "licence": { "version": LICENCE_VERSION, "title": LICENCE_TITLE, "points": LICENCE_POINTS,
+            "licence": { "version": crate::communityvault::TERMS_VERSION, "email": crate::communityvault::NOTICE_EMAIL,
                          "edits": EDIT_CHOICES.iter().map(|c| json!({ "id": c.0, "name": c.1, "what": c.2 })).collect::<Vec<_>>() } })
 }
 
@@ -1270,12 +1253,9 @@ mod tests {
     #[test]
     fn the_licence_is_one_text() {
         let t = licence_file("My_map", "Someone", "author", "", "cc-by-sa-4.0", "2026-12-18 12:00");
-        assert!(t.contains(LICENCE_VERSION) && t.contains("CC BY-SA 4.0") && t.contains("made by the uploader") && t.contains("2026-12-18 12:00"));
-        for p in LICENCE_POINTS {
-            assert!(t.contains(p));
-        }
+        assert!(t.contains("version 1") && t.contains("CC BY-SA 4.0") && t.contains("made by the uploader") && t.contains("2026-12-18 12:00") && t.contains(crate::communityvault::NOTICE_EMAIL));
         assert!(licence_file("m", "a", "allowed", "https://x", "", "now").contains("not allowed"));
-        assert!(licence_line("cc-by-nc-sa-4.0").contains("CC BY-NC-SA 4.0") && licence_line("").contains("not allowed"));
+        assert!(licence_file("m", "a", "allowed", "https://x", "cc-by-nc-sa-4.0", "now").contains("CC BY-NC-SA 4.0"));
         assert!(edit_choice("mit").is_none());
         assert!(now_text().len() == 16);
     }

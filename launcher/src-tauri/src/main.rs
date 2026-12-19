@@ -20,11 +20,13 @@
 
 mod catalog;
 mod chat;
+mod communityvault;
 mod diag;
 mod discord;
 mod extras;
 mod extras2;
 mod keyimport;
+mod settingsbackup;
 mod factions;
 mod lan;
 mod mapfix;
@@ -2621,10 +2623,14 @@ fn main() {
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
                                                  keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
+                                                 settingsbackup::settings_backup, settingsbackup::settings_restore_preview, settingsbackup::settings_restore_apply,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
                                                  vaultmods::vault_mod_remove,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,
-                                                 diag::report_save, diag::content_file, diag::content_file_path, diag::routes_info])
+                                                 diag::report_save, diag::content_file, diag::content_file_path, diag::routes_info,
+                                                 communityvault::cv_info, communityvault::cv_status, communityvault::cv_mods, communityvault::cv_lookup,
+                                                 communityvault::cv_mine, communityvault::cv_report, communityvault::cv_counter, communityvault::cv_withdraw,
+                                                 communityvault::cv_admin, communityvault::cv_mod_get, communityvault::cv_mod_share])
         .run(tauri::generate_context!())
         .expect("the launcher's window could not be opened");
 }
