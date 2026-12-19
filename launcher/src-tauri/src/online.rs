@@ -188,6 +188,13 @@ pub(crate) fn root_of(app: &App) -> Result<PathBuf, String> {
     app.root.clone().ok_or_else(|| "The project folder was not found (set SC64_PROJECT to it).".to_string())
 }
 
+/// (launcher 0.20.4, PR-79) Blocking work, a call to a server that may never answer, run on the blocking pool and not on the
+/// async runtime's own threads: those few threads also carry the window's drag, minimise and resize calls, so a slow route
+/// held on all of them left the window unmovable until the call gave up. Used by the calls made at start and on a timer.
+pub(crate) async fn off<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())
+}
+
 pub(crate) fn ok(v: Result<Value, String>) -> Value {
     match v {
         Ok(mut v) => {
@@ -257,7 +264,7 @@ pub(crate) fn signed_call(root: &Path, method: &str, path: &str, body: Option<&V
 #[tauri::command]
 pub async fn online_lobbies(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(signed_call(&root, "GET", "/api/v1/lobbies", None)))
+    off(move || ok(signed_call(&root, "GET", "/api/v1/lobbies", None))).await
 }
 
 /// (launcher 0.17) One open lobby's starts, options and mods, for the games list's details pane (server 0.7.1's
@@ -1059,26 +1066,32 @@ pub(crate) fn manifest(root: &Path) -> Result<(Value, Config), String> {
 #[tauri::command]
 pub async fn update_check(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    let c = config(&root);
+    // (launcher 0.20.4, PR-79: on the blocking pool, and each route given 6 s to connect and 15 s to answer, so a blocked
+    // route (some countries') costs a few seconds in the background, never the window)
+    off(move || update_check_now(&root)).await?
+}
+
+fn update_check_now(root: &Path) -> Result<Value, String> {
+    let c = config(root);
     if c.server.is_empty() {
         return Ok(json!({ "ok": true, "configured": false }));
     }
     // (0.16.1) a game build without its exe (taken by an antivirus, or unpacked part way) isn't installed: offered
     // again, or the dock said "Game not installed" with nothing to press
     // (0.18.3, game ui-56) nor one that brings its own shader compiler and has lost it (an antivirus): offered again
-    let exe = crate::diag::game_exe(&root);
-    let game_have = if exe.is_file() && !compiler_lost(&root) { game_version(&root) } else { String::new() };
+    let exe = crate::diag::game_exe(root);
+    let game_have = if exe.is_file() && !compiler_lost(root) { game_version(root) } else { String::new() };
     // (a copy installed before 0.18.3 gets its install marker now, while its program is there)
-    if !game_have.is_empty() && crate::diag::marker(&root).is_none() && !dev_checkout(&root) {
-        crate::diag::write_marker(&root, &game_have, "found");
+    if !game_have.is_empty() && crate::diag::marker(root).is_none() && !dev_checkout(root) {
+        crate::diag::write_marker(root, &game_have, "found");
     }
-    let vanished = crate::diag::game_vanished(&root);
-    let (routes, _) = crate::diag::update_routes(&root);
-    let (m, i, tries) = match crate::diag::fetch_manifest(&root, &routes, &c.update_key) {
+    let vanished = crate::diag::game_vanished(root);
+    let (routes, _) = crate::diag::update_routes_timed(root, Duration::from_secs(6), Duration::from_secs(15));
+    let (m, i, tries) = match crate::diag::fetch_manifest(root, &routes, &c.update_key) {
         Ok(x) => x,
         Err((e, tries)) => return Ok(json!({ "ok": false, "error": e, "routes": tries, "vanished": vanished })),
     };
-    let mut out = json!({ "ok": true, "configured": true, "dev": dev_checkout(&root), "launcher": null, "game": null,
+    let mut out = json!({ "ok": true, "configured": true, "dev": dev_checkout(root), "launcher": null, "game": null,
                           "route": routes[i].name, "routes": tries, "vanished": vanished });
     for (kind, have) in [("launcher", env!("CARGO_PKG_VERSION").to_string()), ("game", game_have)] {
         match update::entry(&m, kind, &c.update_key) {

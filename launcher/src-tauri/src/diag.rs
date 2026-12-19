@@ -281,10 +281,16 @@ pub fn system_proxy() -> Option<String> {
 
 /// The routes in order; those that can't be made (no pin, an address that isn't HTTPS) are left out, said in `skipped`
 pub fn update_routes(root: &Path) -> (Vec<Route>, Vec<(String, String)>) {
+    update_routes_timed(root, Duration::from_secs(10), Duration::from_secs(45))
+}
+
+/// The same with the connect and read timeouts given (launcher 0.20.4, PR-79: the check made at start and by the Check for
+/// updates button gives each route a few seconds, not the downloads' 10 and 45)
+pub fn update_routes_timed(root: &Path, connect: Duration, read: Duration) -> (Vec<Route>, Vec<(String, String)>) {
     let c = config(root);
     let mut out = Vec::new();
     let mut skipped = Vec::new();
-    match Api::new(&c.server, &c.pin) {
+    match Api::with(&c.server, &c.pin, connect, read) {
         Ok(a) => out.push(Route { name: "16500", api: a, github: false }),
         Err(e) => skipped.push(("16500".to_string(), e)),
     }
@@ -293,7 +299,7 @@ pub fn update_routes(root: &Path) -> (Vec<Route>, Vec<(String, String)>) {
         if base.eq_ignore_ascii_case("off") {
             continue;
         }
-        match Api::public(&base, proxy.as_deref(), Duration::from_secs(10), Duration::from_secs(45)) {
+        match Api::public(&base, proxy.as_deref(), connect, read) {
             Ok(a) => out.push(Route { name, api: a, github }),
             Err(e) => skipped.push((name.to_string(), e)),
         }

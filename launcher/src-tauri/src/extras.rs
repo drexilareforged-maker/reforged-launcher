@@ -30,7 +30,7 @@ pub(crate) fn q(text: &str) -> String {
 #[tauri::command]
 pub async fn online_me(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(signed_call(&root, "GET", "/api/v1/me", None)))
+    crate::online::off(move || ok(signed_call(&root, "GET", "/api/v1/me", None))).await
 }
 
 #[tauri::command]
@@ -96,13 +96,13 @@ pub async fn online_admin(app: tauri::State<'_, App>, action: String, body: Valu
 #[tauri::command]
 pub async fn online_notice(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/info", None, None)).map_err(crate::online::online_err)))
+    crate::online::off(move || ok(api(&root).and_then(|a| a.call("GET", "/api/v1/info", None, None)).map_err(crate::online::online_err))).await
 }
 
 #[tauri::command]
 pub async fn online_status(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(api(&root).and_then(|a| a.call("GET", "/api/v1/status", None, None)).map_err(crate::online::online_err)))
+    crate::online::off(move || ok(api(&root).and_then(|a| a.call("GET", "/api/v1/status", None, None)).map_err(crate::online::online_err))).await
 }
 
 // --- live replays: the games under way, one followed into a growing replay the game plays as it grows ---
@@ -365,9 +365,19 @@ fn scmaps(dir: &Path) -> Vec<PathBuf> {
 /// Never one of the original game's: refused by its folder's name, and by any .scmap that is byte for byte one of
 /// the install's. It waits for an admin before others see it.
 #[tauri::command]
-pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author: String, permission: String, note: String, description: String) -> Result<Value, String> {
+pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author: String, permission: String, note: String, description: String,
+                             licence_accepted: Option<bool>, edits: Option<String>) -> Result<Value, String> {
     let root = root_of(&app)?;
     Ok(ok((|| {
+        // (2026-12-18, the Map Maker's sharing licence, mapmaker.rs LICENCE_*: accepted by the uploader before anything is
+        // sent; recorded in a file beside the map's own, in the vault's description and in the request's licence fields)
+        if licence_accepted != Some(true) {
+            return Err("Accept the Reforged map-sharing licence to put a map in the vault.".into());
+        }
+        let edits = edits.unwrap_or_default();
+        if !edits.is_empty() && crate::mapmaker::edit_choice(&edits).is_none() {
+            return Err("That isn't one of the licences offered for changed copies.".into());
+        }
         if folder.is_empty() || folder.contains(['/', '\\', ':']) || folder.contains("..") {
             return Err("That isn't a map folder's name.".into());
         }
@@ -391,6 +401,9 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
             }
         }
         let entry = catalog_entry(&root, &folder).unwrap_or(Value::Null);
+        // (the licence's record, in the map's folder, so it travels with every copy of the zip)
+        let record = crate::mapmaker::licence_file(&folder, author.trim(), &permission, note.trim(), &edits, &crate::mapmaker::now_text());
+        fs::write(dir.join("LICENSE-REFORGED.txt"), record).map_err(|e| format!("The licence file couldn't be written in the map's folder: {}", e))?;
         let tmp = root.join("launcher").join("cache").join("vault").join("upload.zip");
         fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&tmp);
@@ -404,8 +417,13 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
         let _ = fs::remove_file(&tmp);
         let size = entry["size"].as_array().map(|s| format!("{}x{}", s[0].as_u64().unwrap_or(0) / 51, s[1].as_u64().unwrap_or(0) / 51)).unwrap_or_default();
         let name = entry["name"].as_str().unwrap_or(&folder).to_string();
-        let path = format!("/api/v1/maps?folder={}&name={}&author={}&players={}&size={}&permission={}&note={}&description={}", q(&folder), q(&name), q(author.trim()),
-                           entry["players"].as_u64().unwrap_or(0), q(&size), q(&permission), q(note.trim()), q(description.trim()));
+        // (the server has no licence field yet: the licence's line closes the description it keeps, and the request names the
+        // licence too, for a server that does)
+        let line = crate::mapmaker::licence_line(&edits);
+        let about: String = description.trim().chars().take(1000usize.saturating_sub(line.chars().count() + 1)).collect();
+        let about = if about.is_empty() { line } else { format!("{} {}", about.trim(), line) };
+        let path = format!("/api/v1/maps?folder={}&name={}&author={}&players={}&size={}&permission={}&note={}&description={}&license={}&license_edits={}", q(&folder), q(&name), q(author.trim()),
+                           entry["players"].as_u64().unwrap_or(0), q(&size), q(&permission), q(note.trim()), q(&about), q(crate::mapmaker::LICENCE_VERSION), q(&edits));
         let (api, token) = (api(&root)?, token(&root)?);
         let v = api.post_bytes(&path, &token, &bytes)?;
         let id = v["id"].as_i64().ok_or("The server didn't say the map's number.")?;
@@ -426,7 +444,7 @@ fn player_mods_dir(root: &Path) -> Result<PathBuf, String> {
     crate::player_mods_folder(root)
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("{}: {}", to.display(), e))?;
     for e in fs::read_dir(from).map_err(|e| format!("{}: {}", from.display(), e))?.flatten() {
         let (p, q) = (e.path(), to.join(e.file_name()));

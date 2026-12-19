@@ -689,7 +689,10 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .chat-online { max-height: 320px; overflow-y: auto; }
 .chat-legend { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11.5px; }
 .chat-menu { position: fixed; z-index: 60; display: grid; min-width: 180px; padding: 6px; border: 1px solid var(--line-2); background: var(--bg-2); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); }
-.chat-menu-name { padding: 4px 8px 6px; font-weight: 600; color: var(--text); border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.chat-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.chat-menu-name { padding: 4px 8px 6px; font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-menu .chat-menu-x { flex: none; width: 24px; height: 24px; padding: 0; margin: 0 0 2px; text-align: center; font-size: 16px; line-height: 1; color: var(--text-3); }
+.chat-menu .chat-menu-x:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
 .chat-menu button { background: none; border: 0; padding: 6px 8px; text-align: left; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; }
 .chat-menu button:hover { background: rgba(63, 140, 255, 0.12); color: var(--text); }
 .chat-menu button.warn { color: var(--warn); }
@@ -1272,3 +1275,31 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 .ki-more .slots { margin-top: 6px; }
 .ki-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
 .ki-note { font-size: 12.5px; margin: 6px 0; }
+
+/* ---- [mapmaker] (launcher 0.21.0) the Map Maker: the picture with its markers, the legend ---- */
+.mm-grid { display: grid; grid-template-columns: minmax(250px, 330px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .mm-grid { grid-template-columns: minmax(0, 1fr); } }
+.mm-stage { position: relative; width: 100%; max-width: min(620px, 72vh); aspect-ratio: 1 / 1; margin: 0 auto; touch-action: none; user-select: none; -webkit-user-select: none; border: 1px solid var(--line-2); background: var(--bg-3); }
+.mm-stage img { width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; }
+.mm-stage.tool-mass, .mm-stage.tool-hydro { cursor: crosshair; }
+.mm-stage.tool-erase .mm-pt { cursor: not-allowed; }
+.mm-stage .spot-mark { cursor: grab; touch-action: none; }
+.mm-stage .spot-mark:active { cursor: grabbing; }
+.mm-pt { position: absolute; transform: translate(-50%, -50%); border: 1px solid rgba(4, 7, 13, 0.9); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5); cursor: grab; touch-action: none; }
+.mm-mass { width: 9px; height: 9px; border-radius: 50%; background: var(--gold); }
+.mm-hydro { width: 13px; height: 13px; border-radius: 2px; background: #37d27a; }
+.mm-stage.tool-erase .mm-pt:hover { box-shadow: 0 0 0 2px var(--warn); }
+.mm-key { display: inline-block; vertical-align: middle; width: 10px; height: 10px; border: 1px solid rgba(4, 7, 13, 0.9); margin: 0 2px 0 6px; }
+.mm-key-s { border-radius: 50%; background: var(--cyan); }
+.mm-key-m { border-radius: 50%; background: var(--gold); }
+.mm-key-h { border-radius: 2px; background: #37d27a; }
+
+/* ---- launcher 0.20.4 (PR-79, PR-145, PR-146) ---- */
+/* the dock's update line: the Check for updates button and what the check did */
+.dock-upd { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 11.5px; white-space: nowrap; }
+.dock-upd .btn.tiny { padding: 1px 10px; font-size: 11.5px; }
+.friend-acts { gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.name-line { color: var(--text); font-weight: 600; }
+
+/* Survival (2026-12-19): the line under the Survival options */
+.survival-note { margin: 6px 0 2px; padding: 6px 8px; border-left: 3px solid var(--accent, #3b82f6); background: rgba(127, 127, 127, 0.1); font-size: 12px; line-height: 1.4; }

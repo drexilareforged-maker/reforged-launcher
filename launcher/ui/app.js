@@ -146,6 +146,12 @@
   const nowAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.out && a.now ? a.now : key; };
   // (0.13.0: the game options this game build has, and of each the values it has: `since: n` / a value's third item)
   const optList = (mode) => D.options.filter((o) => !o.out && (!o.since || buildNo() >= o.since) && !(isVanilla(mode) && o.reforged));
+  // (Survival, 2026-12-19: an option marked `needs: [key, value]` is shown only while that other option has that value: the
+  // wave settings while Survival is on. `opts` is the page's or the lobby's options.)
+  const optShown = (o, opts) => !o.needs || String((opts || {})[o.needs[0]] ?? (D.options.find((x) => x.key === o.needs[0]) || {}).def) === o.needs[1];
+  // (the line under the Survival options while it is on: the game turns the enemy AI slots into the wave army)
+  const survivalOn = (opts) => String((opts || {}).ReforgedSurvival) === "on" && !isVanilla((opts || {}).ReforgedMode) && optList((opts || {}).ReforgedMode).some((o) => o.key === "ReforgedSurvival");
+  const survivalNote = (opts) => survivalOn(opts) ? `<div class="survival-note" data-survnote="1">Survival is on: the enemy AI slots become the wave army. Players, and AIs on a player's team, defend; add at least one AI slot on another team.</div>` : "";
   // (U3: a value whose 5th item is "offline" is the Skirmish page's alone, never an online lobby's: `online`)
   const optValues = (o, mode, online = false) => o.values.filter((v) => (!v[2] || buildNo() >= v[2]) && !(isVanilla(mode) && v[3] === "reforged") && !(online && v[4] === "offline"));
   // (flow fields, 2026-12-09) An option marked `skirmishOnly` (Pathfinding) is the Skirmish page's alone: a battle from that
@@ -276,6 +282,21 @@
     store.set("playerName", S.playerName); store.set("fullscreen", S.fullscreen); store.set("size", S.size);
   }
 
+  // (launcher 0.20.4, PR-144: the name in skirmish and LAN games follows the account's while the player has never typed one of
+  // their own, so the name this launcher shows is the name the game plays under; the game's own profile name is said in Settings)
+  function syncPlayerName(o) {
+    if (!o || !o.user || store.get("playerNameSet", false)) return;
+    if (S.playerName && S.playerName !== "Commander" && S.playerName !== o.user) { store.set("playerNameSet", true); return; }
+    if (S.playerName !== o.user) { S.playerName = o.user; save(); if (S.view === "play" || S.view === "settings") render(); }
+  }
+  async function loadGameProfile() {
+    if (!Api.gameProfile) return;
+    const r = await Api.gameProfile().catch(() => null);
+    const was = S.gameProfile;
+    S.gameProfile = r && r.ok ? r.name || "" : "";
+    if (was !== S.gameProfile && ["settings", "replays"].includes(S.view)) render();
+  }
+
   // ---- views ----
   const views = {
     home() {
@@ -300,13 +321,15 @@
       const lastState = !last ? ["None yet", "Your last game shows here", ""] : [esc(last.started || last.date || ""), (LOG_STATUS[last.status] || [last.status])[0], last.status === "crashed" ? "warn" : ""];
       const tile = (k, [v, s, tone]) => `<div class="panel home-tile"><div class="k">${k}</div><div class="v ${tone}">${v}</div><div class="s">${s}</div></div>`;
       const friendsOn = (S.friends || []).filter((f) => f.online);
+      // (0.20.4, PR-145: the panel's two ways on, in one row at its foot: the friends' own page and the games list)
+      const friendActs = `<div class="row friend-acts"><button type="button" class="btn tiny" data-go="players">${S.friends && S.friends.length ? "All friends" : "Add friends"}</button><button type="button" class="btn tiny ghost" data-go="multiplayer">Find a game</button></div>`;
       const onlineCard = !o || !o.configured ? "" : `<div class="panel"><div class="panel-head"><span class="panel-title">Friends</span>
           ${o.user && S.friends ? `<span class="faint" style="font-size:12px">${friendsOn.length} online</span>` : `<span class="tag">Signed out</span>`}</div>
         <div class="panel-body">${!o.user ? `<p class="muted" style="margin:0 0 14px; font-size:13.5px">Sign in to play online and see your friends.</p><button class="btn mag" data-go="multiplayer">Sign in</button>`
           : !S.friends ? (S.friendsError ? listState("unreachable", UNREACHABLE, "Your friends show here once it answers.") : listState("loading", "Looking for your friends…"))
-          : !friendsOn.length ? `<p class="faint" style="margin:0 0 12px; font-size:13px">${S.friends.length ? "None of your friends is online." : "No friends yet. Add one on the Players page."}</p><button class="btn" data-go="multiplayer">Find a game</button>`
+          : !friendsOn.length ? `<p class="faint" style="margin:0; font-size:13px">${S.friends.length ? "None of your friends is online." : "No friends yet. Add one on the Players page."}</p>${friendActs}`
           : friendsOn.slice(0, 6).map((f) => `<div class="mod-row"><div>${pdot(true)} ${nameLink(f.name)}<div class="faint" style="font-size:12px">${f.lobby ? (f.lobby.in_game ? "In a battle" : `In ${esc(f.lobby.name || "a lobby")}`) : "Online"}</div></div>
-              ${f.lobby && !f.lobby.in_game && !f.lobby.locked && !f.lobby.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${f.lobby.id}">Join</button>` : ""}</div>`).join("")}</div></div>`;
+              ${f.lobby && !f.lobby.in_game && !f.lobby.locked && !f.lobby.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${f.lobby.id}">Join</button>` : ""}</div>`).join("") + friendActs}</div></div>`;
       const news = (D.updates || []).slice(0, 3).map((n) => `<div class="news-item"><div class="news-date">${esc(n.date)}</div><div><h3>${esc(n.title)}</h3><ul class="news-list">${n.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`).join("");
       return `${crashed}${crashHtml()}
       <section class="hero home-hero">
@@ -377,7 +400,7 @@
               <tbody>${S.slots.map(slotRow).join("")}</tbody></table>
               ${S.spectate ? `<div class="spectate-note"><b>You're spectating.</b> You'll see the whole map. In the game, click a player's name in the score list (top right) to see only what they see; click <i>Observer</i> to see everything again. To play, pick yourself in a slot, or press Spectating ✓.</div>` : ""}</div></div>
           <div class="panel"><div class="panel-head"><span class="panel-title">Game options</span></div>
-            <div class="panel-body"><div class="opts">${groups.map((g) => `<div class="opt-group">${esc(g)}</div>` + optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online).map(optField).join("")).join("")}</div>
+            <div class="panel-body"><div class="opts">${groups.map((g) => { const rows = optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online && optShown(o, S.options)).map(optField).join(""); return rows || g !== "Survival" ? `<div class="opt-group">${esc(g)}</div>` + rows + (g === "Survival" ? survivalNote(S.options) : "") : ""; }).join("")}</div>
               ${restrictHtml(S.options.RestrictedCategories, true, S.options.ReforgedMode)}</div></div>
         </div>
       </div>`;
@@ -438,7 +461,7 @@
       const saveAction = (r) => r.online ? (signedIn ? `<button class="btn primary" data-resume="${esc(r.file)}" title="Host a lobby of it: its players take their seats back">Resume online</button>` : `<span class="faint">Sign in to resume it</span>`)
         : can("continue") ? `<button class="btn primary" data-continue="${esc(r.file)}">Continue</button>` : "";
       const savesHtml = saves.length ? `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Saved games</span><span class="tag">${saves.length}</span></div>
-          <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th>Profile</th><th>Saved</th><th>Size</th><th></th></tr></thead><tbody>
+          <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th title="The game's own profile: the folder the game files this under. Games started here are played under your account's name (online) or the name in Settings (skirmish and LAN).">Game profile</th><th>Saved</th><th>Size</th><th></th></tr></thead><tbody>
           ${saves.map((r) => `<tr title="${esc(r.file || "")}"><td><b data-no-i18n>${esc(r.name)}</b>${r.online ? `<br><span class="faint" style="font-size:12px">Online · ${esc(seatNames(r.online))}</span>` : ""}</td><td class="muted" data-no-i18n>${esc(r.profile || "")}</td>
             <td>${esc(r.date || "")}</td><td class="muted">${esc(fileSize(r.bytes || 0))}</td>
             <td style="text-align:right">${saveAction(r)}</td></tr>`).join("")}
@@ -447,7 +470,7 @@
       const head = pageHead("Replays", "Every game is recorded. Your online games are also kept on the server, for the players who were in them.", "", phCount(replays.length));
       if (replays.length) {
         return head + vaultHtml() + savesHtml + `<div class="panel"><div class="panel-head"><span class="panel-title">Your replays</span><span class="tag">${replays.length}</span></div>
-          <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th>Profile</th><th>Recorded</th><th>Size</th><th></th></tr></thead><tbody>
+          <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th title="The game's own profile: the folder the game files this under. Games started here are played under your account's name (online) or the name in Settings (skirmish and LAN).">Game profile</th><th>Recorded</th><th>Size</th><th></th></tr></thead><tbody>
           ${replays.map((r) => `<tr title="${esc(r.file || "")}"><td><b data-no-i18n>${esc(r.name)}</b></td><td class="muted" data-no-i18n>${esc(r.profile || "")}</td>
             <td>${esc(r.date || "")}</td><td class="muted">${esc(fileSize(r.bytes || 0))}</td>
             <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-rehost="${esc(r.file)}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}${can("replay") ? `<button class="btn ghost" data-watch="${esc(r.file)}">Watch</button>` : ""}</td></tr>`).join("")}
@@ -495,10 +518,14 @@
       const o = S.online;
       const vaultOk = !!(Api.vaultMaps && o && o.configured && o.user);
       const vault = S.mapTab === "vault" && vaultOk;
+      const maker = S.mapTab === "maker" && mmOffered();  // ([mapmaker] 0.21.0)
       const right = vault ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
       // (0.17.0-test.2: Your maps and the Map vault as the head's tabs, the Multiplayer page's; without the vault, the page's name)
       const vn = S.vaultMaps ? S.vaultMaps.filter((v) => v.status === "approved").length : null;
-      const tabs = vaultOk ? `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Maps">${[["yours", "Your maps", S.maps.length], ["vault", "Map vault", vn]].map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${(k === "vault") === vault ? "on" : ""}" data-maptab="${k}" aria-selected="${(k === "vault") === vault}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>` : "";
+      const tabList = [["yours", "Your maps", S.maps.length]].concat(vaultOk ? [["vault", "Map vault", vn]] : [], mmOffered() ? [["maker", "Map Maker", null]] : []);
+      const here = vault ? "vault" : maker ? "maker" : "yours";
+      const tabs = tabList.length > 1 ? `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Maps">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-maptab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>` : "";
+      if (maker) return mapMakerView(tabs);
       if (vault) return mapVaultView(tabs);
       const maps = filteredMaps();
       return `${tabs || pageHead("Maps", "", right, phCount(S.maps.length))}<p class="ph-note">From your own game and your maps folder. Put a downloaded map in your maps folder, as its folder or as its .zip: it shows here by itself. Click a map to set up a battle on it.</p>
@@ -524,8 +551,11 @@
           <div class="seg" id="langSeg" data-no-i18n>${[["en", "English"], ["ru", "Русский"]].map(([k, n]) => `<button type="button" data-setlang="${k}" lang="${k}" class="${(window.I18N ? window.I18N.lang : "en") === k ? "on" : ""}">${n}</button>`).join("")}</div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p></div></div>
         <div class="panel"><div class="panel-head"><span class="panel-title">You</span></div><div class="panel-body">
-          <label class="lbl" for="playerName">Name in skirmish and LAN games</label><input type="text" id="playerName" value="${esc(S.playerName)}" maxlength="24" style="width:260px">
-          <p class="faint" style="font-size:12.5px; margin:10px 0 0">Online, you play under your account's name.</p></div></div>
+          <label class="lbl" for="playerName">Name in skirmish and LAN games</label><div class="row" style="gap:8px; flex-wrap:wrap"><input type="text" id="playerName" value="${esc(S.playerName)}" maxlength="24" style="width:260px">
+            ${o.user && S.playerName !== o.user ? `<button type="button" class="btn tiny" id="useAccountName">Use my account's name</button>` : ""}</div>
+          <p class="faint" style="font-size:12.5px; margin:10px 0 0">Online, you play under your account's name.${o.user ? ` <span class="name-line" data-no-i18n>${esc(o.user)}</span>` : ""}</p>
+          ${S.gameProfile ? `<p class="faint" style="font-size:12.5px; margin:8px 0 0">The game's own profile: <span class="name-line" data-no-i18n>${esc(S.gameProfile)}</span></p>
+          <p class="faint" style="font-size:12.5px; margin:4px 0 0">The game's profile is its own name for you: it shows in the game's menus, and your replays and saved games are filed under it (the Game profile column). Games started here are played under the names above.</p>` : ""}</div></div>
         <div class="panel"><div class="panel-head"><span class="panel-title">Display</span></div><div class="panel-body">
           <div class="row"><div class="seg" id="modeSeg"><button data-mode="window" class="${S.fullscreen ? "" : "on"}">Window</button><button data-mode="full" class="${S.fullscreen ? "on" : ""}">Full screen</button></div>
           <select id="sizeSel" ${S.fullscreen ? "disabled" : ""}>${["1600x900", "1920x1080", "2304x1253", "2560x1440", "3440x1440", "3840x2160"].map((s) => `<option ${s === S.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
@@ -554,6 +584,7 @@
           <p class="faint" style="font-size:12.5px; margin:0 0 10px">${esc(RF.w("settingsReportNote"))}</p>
           <button type="button" class="btn" id="reportProblem">${esc(RF.w("settingsReport"))}</button>
           <p class="faint" style="font-size:12px; margin:10px 0 0" id="routeLine">${esc(S.routes && S.routes.lastUsed ? RF.w("routeLast", { route: RF.w("route_" + S.routes.lastUsed) }) : RF.w("routeNone"))}</p></div></div>` : ""}
+        ${Api.updateCheck && S.online && S.online.configured ? updPanelHtml() : ""}
         <div class="panel"><div class="panel-head"><span class="panel-title">About</span></div><div class="panel-body">
           <dl class="kv"><dt>Launcher version</dt><dd>${esc(o.launcher || D.version.replace(/^Launcher /, ""))}</dd><dt>Game version</dt><dd>${esc(gameBuild() || "Not installed")}${testing() ? ` <span class="tag gold">Test build</span>` : ""}</dd></dl>
           <p class="faint" style="font-size:12.5px; margin-top:12px; line-height:1.5">An unofficial fan project, free, and not affiliated with or endorsed by the owners of Supreme Commander. Third-party credits and licences: <b>licenses\\NOTICE.txt</b> in the install folder.</p></div></div>
@@ -1042,11 +1073,12 @@
       b.dockact ? `data-dockact="${b.dockact}"` : "",
       b.vault ? `data-vaultget="${esc(b.vault)}"` : "", b.disabled ? "disabled" : ""].join(" ");
     const tone = d.led === "update" ? "update" : "";
+    const upd = d.err || d.bar || S.updating || !Api.updateCheck || !(S.online && S.online.configured) ? "" : updRowHtml();
     const o = S.online || {};
     const e = engineOf();
     // (0.17: the build numbers are at the side bar's foot now, drawBuild)
     $("#dock").innerHTML = `<div class="dock-status ${d.banner ? "update-banner" : ""}"><i class="led ${d.led}"></i>
-        <div class="dock-text"><div class="dock-title" ${d.err ? `data-code="${d.err.code}"` : ""}>${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}${acts}</div></div>
+        <div class="dock-text"><div class="dock-title" ${d.err ? `data-code="${d.err.code}"` : ""}>${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}${acts}${upd}</div></div>
       <div class="dock-links">${(D.links || []).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
       ${testing() ? `<div class="dock-meta"><span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span></div>` : ""}
       <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}" ${attrs}>${esc(b.label)}</button></div>`;
@@ -1139,9 +1171,14 @@
     el.title = [lv && `Launcher ${lv}${lt ? " (a test build)" : ""}`, g && `Game build ${g}${testing() ? " (the test build)" : ""}`].filter(Boolean).join(" · ");
   }
   // (every 20 s while signed in on another page: the open games for the side bar's count, the server's state for Home)
+  let sbBusy = false;
   async function sbRefresh() {
     const o = S.online;
-    if (!o || !o.configured || !o.user || S.view === "multiplayer") return;
+    if (!o || !o.configured || !o.user || S.view === "multiplayer" || sbBusy) return;
+    sbBusy = true;
+    try { await sbRefreshNow(o); } finally { sbBusy = false; }
+  }
+  async function sbRefreshNow(o) {
     if (Api.onlineLobbies) {
       const r = await Api.onlineLobbies();
       if (r.ok) { S.onlineLobbies = r.lobbies; S.lobbiesError = ""; } else if (!/sign in/i.test(r.error || "")) S.lobbiesError = r.error || "No answer.";
@@ -1234,7 +1271,7 @@
     }
     if (view === "replays") loadVault();
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
-    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); }
+    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (S.mapTab === "maker" && mmOffered()) mmEnter(); }
     if (view === "multiplayer") refreshLive();
     if (view === "multiplayer" && Api.lanInfo) {  // (this PC's address: it can change between visits, as on a laptop)
       Api.lanInfo().then((lan) => {
@@ -1327,6 +1364,7 @@
       if (k === "help") return Problems.help(t.dataset.code || (S.dockErr && S.dockErr.code));
       if (k === "report") return Problems.report(S.dockErr ? Object.assign({}, Problems.item(S.dockErr.code) || {}, S.dockErr) : null);
       if (k === "launch") { S.launchError = null; drawDock(); return S.lastLaunch ? S.lastLaunch() : null; }
+      if (k === "checkupd") return checkUpdate(true);
       return recheckAll();
     }
     if (t.id === "reportProblem") return Problems.report(Problems.pending() || { code: "RF-900", detail: "", where: "settings" });
@@ -1350,6 +1388,7 @@
     if (t.id === "spectate") { setSpectate(!S.spectate); return render(); }
     // (online play)
     if (t.id === "onSignin") return onlineDo("signin");
+    if (t.id === "useAccountName") { S.playerName = (S.online || {}).user || S.playerName; store.set("playerNameSet", true); save(); return render(); }
     if (t.id === "onSignup") return onlineDo("signup");
     if (t.id === "onHost") return onlineDo("host");
     if (t.id === "onLeave") return onlineDo("leave");
@@ -1374,10 +1413,17 @@
     if (t.dataset.rehost !== undefined) return rehost(t.dataset.rehost);
     if (t.dataset.vaultrehost) return rehostVault(+t.dataset.vaultrehost);
     if (t.id === "vfGo") return searchVault();
-    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); return render(); }
+    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (S.mapTab === "maker") mmEnter(); return render(); }
+    // ([mapmaker] 0.21.0) the Map Maker's buttons
+    if (t.id === "mmMake" || t.id === "mmAnother") return mmMake();
+    if (t.dataset.mmtool) { S.mm.tool = t.dataset.mmtool; return render(); }
+    if (t.id === "mmSave") return mmSave();
+    if (t.id === "mmPlay") return mmPlay();
+    if (t.id === "mmShare") return mmShare();
+    if (t.dataset.shedits !== undefined) { S.share.edits = t.dataset.shedits; return render(); }
     if (t.dataset.vmget) return getVaultMap(+t.dataset.vmget, t);
     if (t.dataset.vmreview) return reviewMap(+t.dataset.vmreview, t.dataset.status);
-    if (t.dataset.share) { S.share = { folder: t.dataset.share, author: (S.online && S.online.user) || "", permission: "author", note: "", description: "" }; return render(); }
+    if (t.dataset.share) { S.share = { folder: t.dataset.share, author: (S.online && S.online.user) || "", permission: "author", note: "", description: "", accepted: false, edits: "" }; mmInfo().then(() => { if (S.share) render(); }); return render(); }
     if (t.dataset.shperm) { S.share.permission = t.dataset.shperm; return render(); }
     if (t.id === "shCancel") { S.share = null; return render(); }
     if (t.id === "shSend") return shareMap();
@@ -1492,6 +1538,9 @@
     if (t.id === "kiFile") return keyImportChosen(t);  // (0.20.1, PR-15)
     if (t.id === "kiKeys" || t.id === "kiSettings") { S.keyImport[t.id === "kiKeys" ? "keys" : "settings"] = t.checked; return render(); }
     if (t.dataset.gen) return genField(t, false);  // ([mapgen] 0.19.0)
+    if (t.dataset.mmcfg) return mmCfgField(t);  // ([mapmaker] 0.21.0)
+    if (t.id === "mmOpenOwn") return t.value ? mmLoad(t.value) : undefined;
+    if (t.id === "shAccept" && S.share) { S.share.accepted = t.checked; return render(); }
     if (t.dataset.opt) {
       S.options[t.dataset.opt] = t.value;
       if (t.dataset.opt === "ReforgedMode" && isVanilla(t.value)) S.slots.forEach((x) => { if (x.kind === "ai" && vanillaAI[x.ai]) x.ai = vanillaAI[x.ai]; });
@@ -1556,7 +1605,7 @@
       render();
       const n = $("#mapSearch"); n.focus(); n.setSelectionRange(pos, pos);
     }
-    if (t.id === "playerName") { S.playerName = t.value || "Commander"; save(); }
+    if (t.id === "playerName") { S.playerName = t.value || "Commander"; store.set("playerNameSet", true); save(); }
     if (t.id === "joinAddr") { S.joinAddr = t.value.trim(); store.set("joinAddr", S.joinAddr); }
     if (t.id === "onGameName") { S.hostName = t.value; store.set("hostName", S.hostName); }  // (kept when the panel is drawn again)
     if (t.id === "mpSearch") { S.mp.q = t.value; mpSave(); putHtml($("#mpList"), mpListHtml(), true); }
@@ -1568,6 +1617,8 @@
     if (t.id === "vmSearch") { S.vaultMapSearch = t.value; clearTimeout(S.vmTimer); S.vmTimer = setTimeout(loadVaultMaps, 350); }
     if (t.id === "reportText") S.reportText = t.value;
     if (t.id === "noticeText") S.noticeText = t.value;
+    if (t.id === "mmName") { S.mm.name = t.value; S.mm.dirty = true; }  // ([mapmaker] 0.21.0)
+    if (t.id === "mmDesc") { S.mm.desc = t.value; S.mm.dirty = true; }
     if (S.share && t.id === "shAuthor") S.share.author = t.value;
     if (S.share && t.id === "shNote") S.share.note = t.value;
     if (S.share && t.id === "shDesc") S.share.description = t.value;
@@ -1920,7 +1971,7 @@
     // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
     const optRows = groups.map((g) => {
       // (flow fields, 2026-12-09: no Skirmish-only option in an online lobby)
-      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly).map((x) => {
+      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly && optShown(x, options)).map((x) => {
         const v = String(options[x.key]);
         const changed = v !== String(x.def);
         const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
@@ -1928,7 +1979,7 @@
           ? `<label class="lo-row ${changed ? "changed" : ""}"><span class="lo-k" title="${esc(x.help || "")}">${esc(x.label)}</span><select data-lopt="${esc(x.key)}">${optValues(x, options.ReforgedMode, true).map(([k, t]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`
           : `<div class="lo-row ${changed ? "changed" : ""}"><span class="lo-k" title="${esc(x.help || "")}">${esc(x.label)}</span><span class="lo-v">${esc(text)}</span></div>`;
       }).join("");
-      return rows ? `<div class="opt-group">${esc(g)}</div>${rows}` : "";
+      return rows ? `<div class="opt-group">${esc(g)}</div>${rows}${g === "Survival" ? survivalNote(options) : ""}` : "";
     }).join("");
     const rc = window.UnitMgr.vanilla(window.UnitMgr.keys(options.RestrictedCategories)).read;
     const restrict = host && !starting ? restrictHtml(options.RestrictedCategories, true, options.ReforgedMode)
@@ -2567,6 +2618,7 @@
   async function refreshOnline(force) {
     if (!Api.onlineInfo) return;
     const o = await Api.onlineInfo();
+    syncPlayerName(o);
     let lobbies = S.onlineLobbies;
     const errorWas = S.lobbiesError;
     // (the lobby list from the server every 3 s at most; this copy's own lobby is followed by the launcher itself; 0.17:
@@ -3077,6 +3129,20 @@
     return `<details class="more" style="margin-bottom:14px" ${S.share ? "open" : ""}><summary>Share one of your own maps to the map vault (${own.length} in your maps folder)</summary>
       <table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px"><span data-no-i18n>${esc(m.folder)}</span> · ${m.players} players</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-share="${esc(m.folder)}">Share</button></td></tr>`).join("")}</tbody></table></details>`;
   }
+  // ([mapmaker] 0.21.0) The sharing licence, from the program (mapmaker.rs LICENCE_*): shown with the form, accepted before
+  // the map is sent, and recorded with it (a file in the map's folder, the vault's description)
+  function licenceHtml(f) {
+    const l = S.mm.info && S.mm.info.licence;
+    if (!l) return `<p class="faint" style="margin:12px 0 0">Loading the sharing licence…</p>`;
+    const choice = (l.edits || []).find((x) => x.id === f.edits);
+    return `<div class="panel" style="margin-top:14px; background:var(--bg-3)"><div class="panel-head"><span class="panel-title">${esc(l.title)}</span></div><div class="panel-body">
+      <p class="muted" style="margin:0 0 6px; font-size:13px">By putting this map in the vault you confirm and agree that:</p>
+      <ol style="margin:0 0 10px; padding-left:20px; font-size:13px; line-height:1.55">${l.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>
+      <span class="lbl">Optional: let others change the map</span>
+      <div class="seg" style="margin:6px 0"><button type="button" data-shedits="" class="${f.edits ? "" : "on"}">No changes</button>${(l.edits || []).map((x) => `<button type="button" data-shedits="${esc(x.id)}" class="${f.edits === x.id ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>
+      ${choice ? `<p class="faint" style="font-size:12.5px; margin:0 0 6px">${esc(choice.what)}</p>` : ""}
+      <label class="gen-check" style="margin-bottom:0"><input type="checkbox" id="shAccept" ${f.accepted ? "checked" : ""}> I accept this licence</label></div></div>`;
+  }
   function shareFormHtml() {
     const f = S.share;
     if (!f) return "";
@@ -3087,7 +3153,8 @@
         <span class="lbl">Leave to share it</span><div class="seg"><button type="button" data-shperm="author" class="${f.permission === "author" ? "on" : ""}">I made this map</button><button type="button" data-shperm="allowed" class="${f.permission === "allowed" ? "on" : ""}">Its author allows sharing it</button></div>
         ${f.permission === "allowed" ? `<label class="lbl" for="shNote">Where they allow it</label><input type="text" id="shNote" maxlength="300" value="${esc(f.note || "")}" placeholder="A link to their words, or their words">` : ""}
         <label class="lbl" for="shDesc">About it (optional)</label><input type="text" id="shDesc" maxlength="1000" value="${esc(f.description || "")}"></div>
-      <div class="row" style="gap:8px; margin-top:12px"><button type="button" class="btn primary" id="shSend" ${f.busy ? "disabled" : ""}>${f.busy ? "Sending…" : "Share to the vault"}</button><button type="button" class="btn ghost" id="shCancel">Cancel</button></div></div></div>`;
+      ${licenceHtml(f)}
+      <div class="row" style="gap:8px; margin-top:12px"><button type="button" class="btn primary" id="shSend" ${f.busy || !f.accepted ? "disabled" : ""}>${f.busy ? "Sending…" : "Share to the vault"}</button><button type="button" class="btn ghost" id="shCancel">Cancel</button></div></div></div>`;
   }
   async function loadVaultMaps() {
     if (!Api.vaultMaps || !S.online || !S.online.user) return;
@@ -3123,7 +3190,8 @@
     if (f.permission === "allowed" && (f.note || "").trim().length < 4) return toast("Say where its author allows sharing it.", 4000);
     f.busy = true;
     render();
-    const r = await Api.vaultMapShare({ folder: f.folder, author: f.author, permission: f.permission, note: f.note || "", description: f.description || "" });
+    if (!f.accepted) return toast("Accept the sharing licence first.", 3500);
+    const r = await Api.vaultMapShare({ folder: f.folder, author: f.author, permission: f.permission, note: f.note || "", description: f.description || "", licenceAccepted: true, edits: f.edits || "" });
     f.busy = false;
     if (!r.ok) { render(); return toast(plainError(r.error, "Not shared."), 8000); }
     S.share = null;
@@ -3205,9 +3273,12 @@
   }
 
   // The notice before maintenance: asked for every minute, shown above every page
+  let noticeBusy = false;
   async function pollNotice() {
-    if (!Api.onlineNotice || !S.online || !S.online.configured) return;
-    const r = await Api.onlineNotice();
+    if (!Api.onlineNotice || !S.online || !S.online.configured || noticeBusy) return;
+    noticeBusy = true;
+    let r;
+    try { r = await Api.onlineNotice(); } finally { noticeBusy = false; }
     const n = r.ok ? r.notice || null : S.notice;
     if (JSON.stringify(n) === JSON.stringify(S.notice)) return;
     S.notice = n;
@@ -3528,7 +3599,8 @@
     const m = document.createElement("div");
     m.className = "chat-menu";
     m.id = "chatMenu";
-    m.innerHTML = `<div class="chat-menu-name" data-no-i18n>${esc(name)}</div>` + (isMe(name) ? `<button type="button" data-profile="${esc(name)}">Your page</button>`
+    // (0.20.4, PR-146: a cross in the panel's head closes it; any click away or Escape already did)
+    m.innerHTML = `<div class="chat-menu-head"><span class="chat-menu-name" data-no-i18n>${esc(name)}</span><button type="button" class="chat-menu-x" id="chatMenuX" title="Close" aria-label="Close">×</button></div>` + (isMe(name) ? `<button type="button" data-profile="${esc(name)}">Your page</button>`
       : `<button type="button" data-chatwith="${esc(name)}">Message</button>`
         + (canInvite ? `<button type="button" data-chatinvite="${esc(name)}">Invite to this chat</button>` : "")
         + `<button type="button" data-chatfriend="${esc(name)}" data-add="${friend ? 0 : 1}">${friend ? "Remove friend" : "Add friend"}</button>`
@@ -3633,9 +3705,12 @@
     return `<div class="panel"><div class="panel-head"><span class="panel-title">Friends</span>${f ? `<span class="faint" style="font-size:12px">${f.filter((x) => x.online).length} online</span>` : ""}</div>
       <div class="panel-body">${list}<div class="row" style="gap:8px; margin-top:12px"><input type="text" id="friendName" placeholder="Add a friend by name" maxlength="20" value="${esc(S.friendDraft || "")}" style="flex:1"><button type="button" class="btn" id="friendAdd">Add</button></div></div></div>`;
   }
+  let friendsBusy = false;
   async function loadFriends(quiet) {
-    if (!Api.onlineFriends || !S.online || !S.online.user) return;
-    const r = await Api.onlineFriends();
+    if (!Api.onlineFriends || !S.online || !S.online.user || (quiet && friendsBusy)) return;
+    friendsBusy = true;
+    let r;
+    try { r = await Api.onlineFriends(); } finally { friendsBusy = false; }
     if (!r.ok) {
       // (0.17.0-test.2: no answer and no list yet: the Friends panels say so)
       if (!S.friends && !S.friendsError) { S.friendsError = r.error || "No answer."; if (S.view === "players" || S.view === "home") render(); }
@@ -4171,6 +4246,240 @@
     toast(`${made.length > 1 ? `${made.length} maps made: the list shows the generated ones, the first picked` : `Made: ${m ? m.name : first}`}${r.dropped ? ` (${r.dropped} made again: they needed art the game doesn't have)` : ""}.`, 6000);
   }
 
+  // ---- [mapmaker] (launcher 0.21.0, 2026-12-18) The Map Maker (src-tauri/src/mapmaker.rs), a tab of the Maps page: a map
+  // made by the generator from a few choices (a fixed random seed each time, so "Another one" is the same choices with a
+  // new seed), then adjusted on its preview: the starts dragged, mass and hydrocarbon spots added or taken away, a name and
+  // a description given; saved as a copy in the player's own maps folder (a normal custom map from then on: the generator's
+  // name no longer makes it); played at once as a skirmish against the AI; shared to the vault with the sharing licence. ----
+  const MM_DEFAULT = { players: 4, teams: 2, size: 512, terrain: "", biome: "", resources: "" };
+  const MM_RESOURCES = [["", "Random"], ["few", "Few"], ["normal", "Normal"], ["many", "Plenty"]];
+  const MM_TOOLS = [["move", "Move", "Drag a start or a spot to move it."], ["mass", "Add mass", "Click the map to add a mass spot."],
+    ["hydro", "Add hydrocarbon", "Click the map to add a hydrocarbon spot."], ["erase", "Remove", "Click a mass or hydrocarbon spot to take it away."]];
+  S.mm = { cfg: Object.assign({}, MM_DEFAULT, store.get("mmCfg", {})), busy: "", error: "", folder: "", data: null, ed: null, tool: "move", name: "", desc: "",
+    saved: null, dirty: false, warnings: [], info: null, drag: null };
+  const mmOffered = () => !!(Api.mapmakerOpen && Api.mapmakerSave && genOffered());
+  const mmSaveCfg = () => store.set("mmCfg", S.mm.cfg);
+  // (the folder's path and the licence's words: from the program, so the page and the record are one text)
+  async function mmInfo() {
+    if (!Api.mapmakerInfo || S.mm.info) return S.mm.info;
+    const r = await Api.mapmakerInfo().catch(() => null);
+    if (r && r.ok) S.mm.info = r;
+    return S.mm.info;
+  }
+  async function mmEnter() {
+    await genInfo();
+    const v = genOf(genVersion());
+    if (v && v.installed && !S.gen.lists) await genLists();
+    await mmInfo();
+    if (S.view === "maps" && S.mapTab === "maker") render();
+  }
+  function mmCfgField(t) {
+    const c = S.mm.cfg, k = t.dataset.mmcfg;
+    c[k] = ["players", "teams", "size"].includes(k) ? +t.value : t.value;
+    // (as the Generate a map window: teams that don't divide the players move the players to the next that do)
+    if (k === "teams" && c.teams && c.players % c.teams) c.players = Math.max(c.teams, Math.min(16, Math.ceil(c.players / c.teams) * c.teams));
+    S.mm.error = "";
+    mmSaveCfg();
+    render();
+  }
+  // A map made from the choices, with a new random seed; then its markers read for the page.
+  async function mmMake() {
+    const m = S.mm, c = m.cfg;
+    if (m.busy || S.gen.busy) return;
+    if (m.dirty && m.ed && !m.sure) { m.sure = true; render(); return toast("You have changes that aren't saved. Press Make map or Another one again to make a new map anyway.", 6000); }
+    m.sure = false;
+    const custom = { biome: c.biome || null, terrain: c.terrain || null };
+    if (c.resources === "few") custom.resource = "LOW_MEX";
+    else if (c.resources === "normal" || c.resources === "many") custom.resource = "BASIC";
+    if (c.resources === "many") custom.resources = 1;
+    m.busy = "Making the map…";
+    m.error = "";
+    render();
+    const r = await genMake({ spawns: c.players, teams: c.teams, size: c.size, seed: genSeed(), count: 1, custom });
+    m.busy = "";
+    if (!r.ok) { m.error = genError(r.error); return render(); }
+    if (!S.gen.lists) await genLists();
+    await mmLoad((r.maps || [])[0]);
+  }
+  // A map's markers read (a map just made, or one of the player's own), the page's edit copy made
+  async function mmLoad(folder) {
+    const m = S.mm;
+    if (!folder) return render();
+    const r = await Api.mapmakerOpen(folder).catch((e) => ({ ok: false, error: String(e) }));
+    if (!r.ok) { m.error = plainError(r.error, "That map can't be opened."); return render(); }
+    const own = r.source !== "generated";
+    Object.assign(m, { folder, data: r, tool: "move", dirty: false, warnings: [], error: "", drag: null,
+      name: own ? r.name : "My new map", desc: own ? r.description : "",
+      saved: r.saved_by_maker ? { folder, name: r.name } : null,
+      ed: { starts: r.starts.map((p) => ({ id: p.id, x: p.x, z: p.z })), mass: r.mass.map((p) => ({ id: p.id, x: p.x, z: p.z })), hydro: r.hydro.map((p) => ({ id: p.id, x: p.x, z: p.z })) } });
+    render();
+  }
+  const mmCounts = () => ({ s: S.mm.ed.starts.length, m: S.mm.ed.mass.length, h: S.mm.ed.hydro.length });
+  // (a spot's place on the picture, as the start markers are: the preview is the map's square, a map not square centred)
+  function mmAt(p) {
+    const [w, h] = S.mm.data.size, L = Math.max(w, h);
+    return `left:${((((L - w) / 2 + p.x) / L) * 100).toFixed(3)}%; top:${((((L - h) / 2 + p.z) / L) * 100).toFixed(3)}%`;
+  }
+  function mmMarks() {
+    const ed = S.mm.ed;
+    return ed.mass.map((p, i) => `<span class="mm-pt mm-mass" data-mmk="m:${i}" style="${mmAt(p)}" title="Mass spot"></span>`).join("")
+      + ed.hydro.map((p, i) => `<span class="mm-pt mm-hydro" data-mmk="h:${i}" style="${mmAt(p)}" title="Hydrocarbon spot"></span>`).join("")
+      + ed.starts.map((p, k) => `<button type="button" class="spot-mark mm-start" data-mmk="s:${k}" style="${mmAt(p)}; background:${D.colors[k % D.colors.length]}" title="Start ${k + 1}">${k + 1}</button>`).join("");
+  }
+  // Pointer work on the picture: a drag moves a marker (only its element while the pointer is down, the lists when it is
+  // up); with an Add tool a click on the map adds a spot; with Remove a click on a spot takes it away.
+  function mmPlace(stage, e, margin) {
+    const m = S.mm, [w, h] = m.data.size, L = Math.max(w, h), a = m.data.area;
+    const r = stage.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * L - (L - w) / 2, z = ((e.clientY - r.top) / r.height) * L - (L - h) / 2;
+    const snap = (v) => Math.floor(v) + 0.5;
+    return { x: Math.min(Math.max(snap(x), a[0] + margin + 0.5), a[2] - margin - 0.5), z: Math.min(Math.max(snap(z), a[1] + margin + 0.5), a[3] - margin - 0.5) };
+  }
+  document.addEventListener("pointerdown", (e) => {
+    const stage = e.target.closest && e.target.closest("#mmStage");
+    const m = S.mm;
+    if (!stage || !m.ed || m.busy || e.button !== 0) return;
+    const mark = e.target.closest("[data-mmk]");
+    if (mark) {
+      const [kind, i] = mark.dataset.mmk.split(":");
+      if (m.tool === "erase") {
+        if (kind === "s") return toast("A start can't be removed: every army needs one.", 3500);
+        (kind === "m" ? m.ed.mass : m.ed.hydro).splice(+i, 1);
+        m.dirty = true;
+        e.preventDefault();
+        return render();
+      }
+      m.drag = { kind, idx: +i, el: mark, stage };
+      try { stage.setPointerCapture(e.pointerId); } catch { /* the pointer is gone */ }
+      e.preventDefault();
+      return;
+    }
+    if (m.tool === "mass" || m.tool === "hydro") {
+      const list = m.tool === "mass" ? m.ed.mass : m.ed.hydro;
+      if (list.length >= (m.tool === "mass" ? m.data.limits.mass : m.data.limits.hydro)) return toast("That's as many as a map holds.", 3000);
+      list.push(Object.assign({ id: "" }, mmPlace(stage, e, 1)));
+      m.dirty = true;
+      e.preventDefault();
+      render();
+    }
+  });
+  document.addEventListener("pointermove", (e) => {
+    const d = S.mm.drag;
+    if (!d) return;
+    d.at = mmPlace(d.stage, e, d.kind === "s" ? 3 : 1);
+    d.el.style.cssText = d.el.style.cssText.replace(/left:[^;]*;\s*top:[^;]*/, mmAt(d.at));
+  });
+  const mmDrop = (e) => {
+    const m = S.mm, d = m.drag;
+    if (!d) return;
+    m.drag = null;
+    try { d.stage.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    if (!d.at) return;
+    const p = (d.kind === "s" ? m.ed.starts : d.kind === "m" ? m.ed.mass : m.ed.hydro)[d.idx];
+    if (p) { p.x = d.at.x; p.z = d.at.z; m.dirty = true; }
+    render();
+  };
+  document.addEventListener("pointerup", mmDrop);
+  document.addEventListener("pointercancel", mmDrop);
+  // The adjusted map saved as the player's own: a new folder the first time, the same one after (the Map Maker's own
+  // copies are written over, nothing else is).
+  async function mmSave() {
+    const m = S.mm;
+    if (m.busy || !m.ed) return null;
+    if (!m.name.trim()) { toast("Give the map a name.", 3500); return null; }
+    m.busy = "Saving…";
+    m.error = "";
+    render();
+    const pick = (l) => l.map((p) => ({ id: p.id || undefined, x: p.x, z: p.z }));
+    const r = await Api.mapmakerSave({ source: m.folder, name: m.name.trim(), description: m.desc, starts: pick(m.ed.starts), mass: pick(m.ed.mass), hydro: pick(m.ed.hydro),
+      replace: m.saved ? m.saved.folder : undefined }).catch((e) => ({ ok: false, error: String(e) }));
+    m.busy = "";
+    if (!r.ok) { m.error = plainError(r.error, "Not saved."); render(); toast(m.error, 8000); return null; }
+    S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+    m.saved = { folder: r.folder, name: r.name };
+    m.dirty = false;
+    m.warnings = r.warnings || [];
+    toast(`Saved as your map: ${r.name}`, 4000);
+    render();
+    return r;
+  }
+  // A skirmish on the map, 1v1 against the AI as the Skirmish page's preset does it; the map saved first when it isn't
+  async function mmPlay() {
+    const m = S.mm;
+    if (!m.saved || m.dirty) { if (!(await mmSave())) return; }
+    const f = m.saved.folder;
+    if (!mapOf(f)) return toast("The map isn't on the list yet: press Look for new maps.", 5000);
+    S.map = f;
+    applyPreset("duel");
+    go("play");
+    const b = dockState().button;
+    if (b && b.id === "launch" && !b.disabled) return launch();
+    toast("The battle is set up on your map: press Launch when the game is ready.", 6000);
+  }
+  // The map in the vault's share form (the Your maps tab), saved first when it isn't
+  async function mmShare() {
+    const m = S.mm;
+    if (!(S.online && S.online.user)) return toast("Sign in on the Multiplayer page to share a map.", 4500);
+    if (!m.saved || m.dirty) { if (!(await mmSave())) return; }
+    S.share = { folder: m.saved.folder, author: S.online.user, permission: "author", note: "", description: m.desc || "", accepted: false, edits: "" };
+    S.mapTab = "yours";
+    mmInfo().then(() => { if (S.share) render(); });
+    render();
+  }
+  function mapMakerView(tabs) {
+    const m = S.mm, c = m.cfg, lists = S.gen.lists || {}, info = S.gen.info;
+    const v = genOf(genVersion());
+    const busy = S.gen.busy || m.busy;
+    const spawns = [];
+    for (let n = 2; n <= 16; n++) if (!c.teams || n % c.teams === 0) spawns.push(n);
+    const teams = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    const pick = (key, label, words) => `<label><span class="lbl">${label}</span><select data-mmcfg="${key}" ${busy ? "disabled" : ""}>${genOpt("", "Random", c[key])}${(words || []).map((w) => genOpt(w, genWord(w), c[key])).join("")}${!c[key] || (words || []).includes(c[key]) ? "" : genOpt(c[key], genWord(c[key]), c[key])}</select></label>`;
+    const own = S.maps.filter((x) => x.source === "yours");
+    const folder = m.info && m.info.maps_folder ? `<p class="faint" style="font-size:12.5px; margin:8px 0 0"><span>Your maps folder:</span> <span data-no-i18n>${esc(m.info.maps_folder)}</span></p>` : "";
+    const help = `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Make a map</span></div><div class="panel-body">
+        <p class="muted" style="margin:0 0 8px; font-size:13px; line-height:1.5">The Map Maker below makes a new map and lets you move its starts and resource spots, then play it or share it. To shape the terrain itself you need a map editor.</p>
+        <p style="margin:0 0 8px; font-size:13px">Reforged Map Editor, coming later</p>
+        <p class="muted" style="margin:0; font-size:13px; line-height:1.5">A map is one folder with its .scmap, _scenario.lua, _save.lua and _script.lua files. Put a map's folder in your maps folder and it shows in Your maps by itself.</p>${folder}
+        ${Api.openFolder ? `<div style="margin-top:10px"><button class="btn ghost tiny" data-folder="maps">Open maps folder</button></div>` : ""}</div></div>`;
+    const left = `<div class="panel"><div class="panel-head"><span class="panel-title">1. Make a map</span></div><div class="panel-body">
+        <div class="gen-grid" style="grid-template-columns: 1fr 1fr">
+          <label><span class="lbl">Players</span><select data-mmcfg="players" ${busy ? "disabled" : ""}>${spawns.map((n) => genOpt(n, String(n), c.players)).join("")}</select></label>
+          <label><span class="lbl">Teams</span><select data-mmcfg="teams" ${busy ? "disabled" : ""}>${teams.map((n) => genOpt(n, n ? String(n) : "No teams", c.teams)).join("")}</select></label>
+          <label><span class="lbl">Map size</span><select data-mmcfg="size" ${busy ? "disabled" : ""}>${GEN_SIZES.map((s) => genOpt(s, genKm(s) + " km", c.size)).join("")}</select></label>
+          <label><span class="lbl">Resources</span><select data-mmcfg="resources" ${busy ? "disabled" : ""}>${MM_RESOURCES.map(([k, n]) => genOpt(k, n, c.resources)).join("")}</select></label>
+          ${pick("terrain", "Terrain style", lists.terrain_styles)}
+          ${pick("biome", "Biome", lists.biomes || (info && info.safe_biomes))}
+        </div>
+        ${v && !v.installed ? `<p class="faint gen-hint">The map generator is downloaded the first time you make a map (${esc(mb(v.bytes))}, once). The terrain styles are listed after that; until then each is random.</p>` : ""}
+        <div class="row" style="gap:8px; margin-top:12px"><button type="button" class="btn primary" id="mmMake" ${busy || !v ? "disabled" : ""}>Make map</button>
+          <button type="button" class="btn" id="mmAnother" ${busy || !m.ed ? "disabled" : ""} title="A new map with the same choices and a new seed">Another one</button></div>
+        <p class="gen-status ${!busy && m.error ? "bad" : ""}" style="margin:10px 0 0" role="status">${esc(busy || m.error || "")}</p>
+        ${own.length ? `<div style="margin-top:14px; border-top:1px solid var(--line); padding-top:12px"><label><span class="lbl">Or adjust a map of yours</span><select id="mmOpenOwn" ${busy ? "disabled" : ""}><option value="">Choose one…</option>${own.map((x) => `<option value="${esc(x.folder)}" ${x.folder === m.folder ? "selected" : ""} data-no-i18n>${esc(x.name)}</option>`).join("")}</select></label></div>` : ""}
+      </div></div>`;
+    let right;
+    if (!m.ed) {
+      right = `<div class="panel"><div class="panel-head"><span class="panel-title">2. Adjust it</span></div><div class="panel-body"><p class="faint" style="margin:0">Make a map to see it here. Then drag its starts, add or remove mass and hydrocarbon spots, name it, and play it or share it.</p></div></div>`;
+    } else {
+      const k = mmCounts(), pv = preview(mapOf(m.folder));
+      const tool = MM_TOOLS.find((x) => x[0] === m.tool) || MM_TOOLS[0];
+      const note = m.data.source === "generated" ? "This map was made by the generator. Once you save your changes it is a map of your own, and its name no longer makes it again." : "";
+      right = `<div class="panel"><div class="panel-head"><span class="panel-title">2. Adjust it</span><span class="faint" style="font-size:12px">${m.saved ? `<span>Saved as</span> <span data-no-i18n>${esc(m.saved.name)}</span>${m.dirty ? " · <span>changes not saved</span>" : ""}` : "<span>Not saved yet</span>"}</span></div><div class="panel-body">
+        <div class="row" style="gap:10px; flex-wrap:wrap; margin-bottom:10px"><div class="seg" role="group" aria-label="Tool">${MM_TOOLS.map(([key, n]) => `<button type="button" data-mmtool="${key}" class="${m.tool === key ? "on" : ""}" aria-pressed="${m.tool === key}">${n}</button>`).join("")}</div>
+          <span class="faint" style="font-size:12.5px">${tool[2]}</span></div>
+        <div class="mm-stage tool-${m.tool}" id="mmStage">${pv ? `<img src="${esc(pv)}" alt="" draggable="false">` : `<div class="map-spots gen-noimg" style="width:100%; height:100%"><span>No preview</span></div>`}${mmMarks()}</div>
+        <p class="spot-hint"><span class="mm-key mm-key-s"></span> <span>start</span> <span class="mm-key mm-key-m"></span> <span>mass</span> <span class="mm-key mm-key-h"></span> <span>hydrocarbon</span> · <span>${k.s} starts, ${k.m} mass spots, ${k.h} hydrocarbon spots</span></p>
+        ${m.warnings.length ? `<p class="gen-hint bad" style="color:var(--warn)">${m.warnings.map(esc).join(" ")}</p>` : ""}
+        <div class="share-grid" style="margin-top:8px"><label class="lbl" for="mmName">Name</label><input type="text" id="mmName" maxlength="80" value="${esc(m.name)}" data-no-i18n>
+          <label class="lbl" for="mmDesc">Description</label><input type="text" id="mmDesc" maxlength="1000" value="${esc(m.desc)}" placeholder="Optional" data-no-i18n></div>
+        ${note ? `<p class="faint gen-hint">${note}</p>` : ""}
+        <div class="row" style="gap:8px; margin-top:10px; flex-wrap:wrap"><button type="button" class="btn primary" id="mmSave" ${busy ? "disabled" : ""}>Save as my map</button>
+          <button type="button" class="btn" id="mmPlay" ${busy ? "disabled" : ""}>Play it</button>
+          <button type="button" class="btn" id="mmShare" ${busy ? "disabled" : ""} title="${S.online && S.online.user ? "" : "Sign in on the Multiplayer page to share a map."}">Share to the vault</button></div>
+      </div></div>`;
+    }
+    return `${tabs}${help}<div class="mm-grid">${left}${right}</div>`;
+  }
+
   // --- the lobby's map and mods: from the vault, or from the host's launcher ---
   async function fetchMissing() {
     if (!inLobby() || !Api.onlineWant) return;
@@ -4297,20 +4606,58 @@
   // ---- updates for an installed copy: the dock says so, with Continue ----
   // (0.18.3: "Checking for the game…" while it runs; a failure kept in S.updateError with its code, shown in the dock
   // and its window opened the first time; a game program gone after a good install is RF-404, S.gameVanished)
-  async function checkUpdate(byHand) {
+  // (launcher 0.20.4, PR-79: the check never holds the window: it runs in the background with a few seconds for each route,
+  // says so in the dock and in Settings, and runs on demand from the Check for updates button; one at a time)
+  let updateRun = null;
+  function checkUpdate(byHand) {
+    if (updateRun) return updateRun;
+    updateRun = checkUpdateNow(byHand).finally(() => { updateRun = null; });
+    return updateRun;
+  }
+  async function checkUpdateNow(byHand) {
     if (!Api.updateCheck) { S.updateDone = true; return; }
     const before = JSON.stringify([S.update, S.updateError, S.gameVanished]);
     S.updateChecking = true;
-    if (byHand && !S.updating) drawDock();
+    if (!S.updating) { drawDock(); updStatusDraw(); }
     const u = await Api.updateCheck().catch((e) => ({ ok: false, error: String(e) }));
     S.updateChecking = false;
     S.updateDone = true;
+    S.updateAt = Date.now();
+    S.updateRoute = u.ok && u.route ? u.route : "";
     if (u.ok) { S.update = u; S.updateError = null; Problems.clear("update"); }
     else S.updateError = coded(u.error) ? u.error : "RF-900|" + (u.error || "The update check gave no answer.");
     S.gameVanished = u.vanished || null;
     if (S.updateError) Problems.raise(S.updateError, "update", { retry: recheckAll });
     if (S.gameVanished) Problems.raise(S.gameVanished, "install", { retry: recheckAll });
-    if (!S.updating && (byHand || before !== JSON.stringify([S.update, S.updateError, S.gameVanished]))) drawDock();
+    if (!S.updating) { drawDock(); updStatusDraw(); }
+    if (byHand && !S.updateError && !S.updating) {
+      const x = S.update || {};
+      toast(x.game || x.launcher ? "An update is ready: press Continue." : "Everything is up to date.", 4000);
+    }
+  }
+  // The update line: what the check is doing or did (the dock's small line, Settings' Updates panel)
+  function updStatusText() {
+    if (S.updateChecking || !S.updateDone) return "Checking for updates in the background. The launcher works meanwhile.";
+    if (S.updateError) return "The last check didn't get an answer.";
+    const x = S.update || {};
+    return x.game || x.launcher ? "An update is ready." : "Up to date.";
+  }
+  const hhmm = (ms) => new Date(ms).toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit" });
+  function updRowHtml() {
+    const busy = S.updateChecking || !S.updateDone;
+    return `<div class="dock-upd"><button type="button" class="btn tiny ghost" data-dockact="checkupd" ${busy ? "disabled" : ""}>${busy ? "Checking…" : "Check for updates"}</button>`
+      + `<span class="faint">${busy ? "Checking for updates…" : S.updateError ? "Updates not checked" : "Updates checked"}${!busy && S.updateAt ? ` <span data-no-i18n>${esc(hhmm(S.updateAt))}</span>` : ""}</span></div>`;
+  }
+  function updPanelHtml() {
+    const busy = S.updateChecking || !S.updateDone;
+    const route = S.updateRoute ? `<p class="faint" style="font-size:12px; margin:10px 0 0">${esc(RF.w("routeLast", { route: RF.w("route_" + S.updateRoute) }))}</p>` : "";
+    return `<div class="panel" id="updPanel"><div class="panel-head"><span class="panel-title">Updates</span></div><div class="panel-body">
+      <p class="muted" style="margin:0 0 12px; font-size:13.5px">${esc(updStatusText())}${!busy && S.updateAt ? ` <span class="faint" data-no-i18n>${esc(hhmm(S.updateAt))}</span>` : ""}</p>
+      <button type="button" class="btn" data-dockact="checkupd" ${busy ? "disabled" : ""}>${busy ? "Checking…" : "Check for updates"}</button>${route}
+      <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher checks when it starts and every half hour, over our server, the website and GitHub in turn. A route that doesn't answer is given a few seconds, never longer than that for the window.</p></div></div>`;
+  }
+  function updStatusDraw() {
+    if (S.view === "settings" && $("#updPanel")) $("#updPanel").outerHTML = updPanelHtml();
   }
   // Try again for the game's own state: the game's folder, the builds, the content, then the server's offer
   async function recheckAll() {
@@ -4799,6 +5146,8 @@
     [S.install, S.engines, S.maps, S.mods, S.replays, S.logs, S.content] = await Promise.all([Api.install(), Api.engines(), Api.maps(), Api.mods(), Api.replays(),
       Api.logs ? Api.logs() : [], Api.content ? Api.content() : []]);
     if (Api.onlineInfo) S.online = await Api.onlineInfo();
+    syncPlayerName(S.online);
+    loadGameProfile();
     loadMe();  // (0.17: the player's rating at the side bar's foot)
     genInfo().then((g) => { if (g && (g.catalog || (g.versions || []).length) && ["play", "maps", "home"].includes(S.view)) render(); });  // ([mapgen] 0.19.0)
     // (Launcher-Test.bat, for the developer, 2026-12-08: battles and the campaign start the test game build, with its own

@@ -100,7 +100,7 @@ pub async fn crash_send(app: tauri::State<'_, App>, file: String, note: String) 
 #[tauri::command]
 pub async fn online_friends(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(signed_call(&root, "GET", "/api/v1/friends", None)))
+    crate::online::off(move || ok(signed_call(&root, "GET", "/api/v1/friends", None))).await
 }
 
 #[tauri::command]

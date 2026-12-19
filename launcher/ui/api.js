@@ -209,6 +209,8 @@ window.Api = (() => {
     contentFile: (id, bytes) => tauri.invoke("content_file", bytes, { headers: { "x-content-id": id } }),
     contentFilePath: (id, path) => invoke("content_file_path", { id, path }),
     routesInfo: () => invoke("routes_info"),
+    // Launcher 0.20.4 (PR-144): the game's own current profile name, from its Game.prefs
+    gameProfile: () => invoke("game_profile"),
     // Launcher 0.20.1 (src-tauri/src/keyimport.rs): Settings > "Import settings from another client". `text`: the
     // text of a file the player chose (read on the page), or null for the other client's default file; read as data only
     keyImportPreview: (text) => invoke("keyimport_preview", { text: text == null ? null : String(text) }),
@@ -219,6 +221,11 @@ window.Api = (() => {
     mapgenLists: (version) => invoke("mapgen_lists", { version }),
     mapgenMake: (config) => invoke("mapgen_make", { config }),
     mapgenUsed: (name) => invoke("mapgen_used", { name }),
+    // [mapmaker] Launcher 0.21.0 (src-tauri/src/mapmaker.rs): the Map Maker: a map's markers read, an adjusted map saved as
+    // the player's own, the maps folder and the vault's sharing licence
+    mapmakerOpen: (folder) => invoke("mapmaker_open", { folder }),
+    mapmakerSave: (req) => invoke("mapmaker_save", { req }),
+    mapmakerInfo: () => invoke("mapmaker_info"),
   };
 
   const get = (path) => fetch(path, { cache: "no-store" }).then((r) => r.json());

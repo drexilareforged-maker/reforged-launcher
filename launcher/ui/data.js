@@ -176,6 +176,32 @@ window.LAUNCHER_DATA = {
                ["fog", "Always fog"], ["snow", "Always snow"]] },
     { key: "RemasterMapEdge", label: "Map edge", group: "World", def: "beyond",
       values: [["beyond", "No machinery"], ["frame", "Machinery (original)"], ["mirror", "Mirrored map"]] },
+    // (Survival, 2026-12-19: the game's wave mode, Reforged only; game build ui-71, the one with data/reforged/survival*.lua:
+    // the seven options are the game's own lobby options, same keys and values, so Skirmish, an online lobby and the game's
+    // own lobby agree. `needs`: ["key", "value"]: the option is shown only while that option has that value (app.js
+    // optShown); a hidden one still goes to the game at its value, which the game ignores while Survival is off.
+    // Default Off. The enemy AI slots are the wave army: app.js survivalNote says so in the page and in the lobby.)
+    { key: "ReforgedSurvival", label: "Survival", group: "Survival", def: "off", since: 71, reforged: true,
+      help: "Play together against waves of enemy units from the map's edges. The enemy AI slots become the wave army: add at least one AI slot on another team. Survive the waves: the last wave destroyed wins, every commander dead loses.",
+      values: [["off", "Off"], ["on", "On"]] },
+    { key: "ReforgedSurvivalDifficulty", label: "Survival difficulty", group: "Survival", def: "normal", since: 71, reforged: true, needs: ["ReforgedSurvival", "on"],
+      help: "How big the waves are and how soon the stronger units come.",
+      values: [["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"], ["brutal", "Brutal"]] },
+    { key: "ReforgedSurvivalFirstWave", label: "First wave", group: "Survival", def: "180", since: 71, reforged: true, needs: ["ReforgedSurvival", "on"],
+      help: "How long before the first wave arrives.",
+      values: [["30", "30 seconds"], ["60", "1 minute"], ["120", "2 minutes"], ["180", "3 minutes"], ["300", "5 minutes"], ["600", "10 minutes"]] },
+    { key: "ReforgedSurvivalInterval", label: "Time between waves", group: "Survival", def: "90", since: 71, reforged: true, needs: ["ReforgedSurvival", "on"],
+      help: "How long from one wave to the next.",
+      values: [["30", "30 seconds"], ["45", "45 seconds"], ["60", "1 minute"], ["90", "1.5 minutes"], ["120", "2 minutes"], ["180", "3 minutes"]] },
+    { key: "ReforgedSurvivalWaves", label: "Number of waves", group: "Survival", def: "20", since: 71, reforged: true, needs: ["ReforgedSurvival", "on"],
+      help: "How many waves there are. The last one is a boss wave; destroying it wins. Endless: the waves never end, with a boss wave every 10 waves; the score is the waves survived.",
+      values: [["5", "5 waves"], ["10", "10 waves"], ["15", "15 waves"], ["20", "20 waves"], ["30", "30 waves"], ["50", "50 waves"], ["endless", "Endless"]] },
+    { key: "ReforgedSurvivalSide", label: "Waves come from", group: "Survival", def: "all", since: 71, reforged: true, needs: ["ReforgedSurvival", "on"],
+      help: "Where on the map's edge the waves come from. All edges: every wave from several places round the edge. Far side: only from the side farthest from the players. Random: each wave from one place picked by chance.",
+      values: [["all", "All edges"], ["far", "Far side"], ["random", "Random"]] },
+    { key: "ReforgedSurvivalNests", label: "Nests", group: "Survival", def: "on", since: 71, reforged: true, needs: ["ReforgedSurvival", "on"],
+      help: "Enemy forts near the edge that add units to every wave. Destroying one makes later waves weaker. Off: the waves are the same all game.",
+      values: [["on", "On"], ["off", "Off"]] },
   ],
 
   // Units that can't be built (requested: units that can be kept from being built, as in the original
@@ -276,7 +302,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-69", build: "7940add6", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-70", build: "82f71d32", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 

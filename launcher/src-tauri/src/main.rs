@@ -9,6 +9,8 @@
 //   maps          the map catalog (catalog.rs's launcher/cache/maps-data.js, as tools/map_catalog.py makes it), previews over sc64cache
 //   maps_check    ([B1] 0.18.5) the player's maps folder looked at again: changed since the catalog, the catalog made again
 //   mapgen_*      ([mapgen] 0.19.0) the map generator (mapgen.rs): its versions, its option lists, a map made, a map played
+//   mapmaker_*    ([mapmaker] 0.21.0) the Map Maker (mapmaker.rs): a map's markers read, an adjusted map saved as the player's own, the
+//                 maps folder and the vault's sharing licence
 //   replays       the replays of every engine whose manifest names a folder for them
 //   launch        builds the engine's command from its manifest and starts it
 //   launch_preview  the same command, built and not started (the checks and the tests)
@@ -28,6 +30,7 @@ mod lan;
 mod mapfix;
 mod winfolders;
 mod mapgen;
+mod mapmaker;
 mod mapshare;
 mod online;
 mod units;
@@ -1231,7 +1234,9 @@ fn kind_of(config: &Value) -> &str {
 
 // --- the commands ---
 
-#[tauri::command]
+// (launcher 0.20.4, PR-79: these run on the thread pool, not the window's own thread: `logs` asks Windows for the running
+// programs and `mods` too, 0.1 to 0.7 s here and more with a slow disk or a virus scanner, and the window couldn't be moved meanwhile)
+#[tauri::command(async)]
 fn install(app: tauri::State<'_, App>) -> Value {
     let root = app.root.as_deref();
     let found = find_game(root);
@@ -1283,7 +1288,7 @@ fn set_game_dir(app: tauri::State<'_, App>, dir: String) -> Value {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn engines(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     let base = Base { game_dir: find_game(Some(root)).map(|(d, _)| d), ..Base::light(root) };
@@ -1326,7 +1331,7 @@ fn engines(app: tauri::State<'_, App>) -> Value {
     Value::Array(out)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn maps(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     let file = root.join("launcher").join("cache").join("maps-data.js");
@@ -1347,14 +1352,14 @@ fn maps(app: tauri::State<'_, App>) -> Value {
     Value::Array(list)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn replays(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     kept_files(root, "replays")
 }
 
 // The saved games of every engine whose manifest names a folder for them ("saves"), newest first
-#[tauri::command]
+#[tauri::command(async)]
 fn saves(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     kept_files(root, "saves")
@@ -1488,7 +1493,7 @@ fn log_status(text: &str, m: &Value, running_now: bool) -> &'static str {
     if running_now { "running" } else { "ended" }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn logs(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     let base = Base::light(root);
@@ -2072,7 +2077,7 @@ async fn internet_port(open: bool) -> Value {
 }
 
 // The content manifests a player may need to get: kind "game-code" (FAF's scripts), with which engines need them
-#[tauri::command]
+#[tauri::command(async)]
 fn content(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     let base = Base { game_dir: find_game(Some(root)).map(|(d, _)| d), ..Base::light(root) };
@@ -2387,7 +2392,7 @@ fn mods_base(root: &Path) -> Base {
     Base { game_dir: find_game(Some(root)).map(|(d, _)| d), ..Base::light(root) }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn mods(app: tauri::State<'_, App>) -> Value {
     match app.root.as_deref() {
         Some(root) => Value::Array(player_mods(&mods_base(root))),
@@ -2583,6 +2588,12 @@ fn serve_cache(root: Option<&Path>, path: &str) -> tauri::http::Response<Cow<'st
 }
 
 fn main() {
+    // (launcher 0.20.4, PR-79) The async runtime's threads default to one per core: on a 2 to 4 core PC a few calls held by a
+    // route that never answers took them all, and the window's own drag, minimise and resize calls (which run on them too)
+    // waited. Network calls made at start now run on the blocking pool (online::off); this leaves room for the rest.
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        std::env::set_var("TOKIO_WORKER_THREADS", "32");
+    }
     let root = find_project();
     let cache = root.as_ref().map(|r| r.join("launcher").join("cache"));
     tauri::Builder::default()
@@ -2592,7 +2603,7 @@ fn main() {
         .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
         .invoke_handler(tauri::generate_handler![install, set_game_dir, engines, maps, replays, launch, launch_preview, logs, read_log,
                                                  mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, maps_check, faction_logos, unit_catalog,
-                                                 mapgen::mapgen_info, mapgen::mapgen_lists, mapgen::mapgen_make, mapgen::mapgen_used, engine_install, engine_remove, content, content_install,
+                                                 mapgen::mapgen_info, mapgen::mapgen_lists, mapgen::mapgen_make, mapgen::mapgen_used, mapmaker::mapmaker_open, mapmaker::mapmaker_save, mapmaker::mapmaker_info, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
                                                  online::online_info, online::online_signup, online::online_signin, online::online_signout,
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
@@ -2609,7 +2620,7 @@ fn main() {
                                                  extras2::online_password, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
-                                                 keyimport::keyimport_preview, keyimport::keyimport_apply,
+                                                 keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
                                                  vaultmods::vault_mod_remove,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,

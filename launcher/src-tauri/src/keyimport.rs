@@ -963,6 +963,33 @@ pub fn preview_at(text: Option<String>, other: &Path, ours: &Path, names: &Names
     }
 }
 
+/// (launcher 0.20.4, PR-144) The name of the game's own current profile, read from its Game.prefs (nothing is written): the
+/// name its own menus show and under which its replays and saved games are filed. "" when the game has made none yet.
+pub fn game_profile_name(file: &Path) -> String {
+    let Ok(bytes) = std::fs::read(file) else { return String::new() };
+    let Ok(top) = parse(&bytes, true) else { return String::new() };
+    let Some(Val::Table(profile)) = get(&top, "profile") else { return String::new() };
+    let Some(Val::Table(profiles)) = get(profile, "profiles") else { return String::new() };
+    let current = match get(profile, "current") {
+        Some(Val::Num(n)) if *n >= 1.0 && *n == n.floor() => *n as usize,
+        _ => 1,
+    };
+    match get_idx(profiles, current) {
+        Some(Val::Table(p)) => match get(p, "Name") {
+            Some(Val::Str(s)) => plain_name(s),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+#[tauri::command]
+pub async fn game_profile() -> Value {
+    tauri::async_runtime::spawn_blocking(|| json!({ "ok": true, "name": game_profile_name(&our_file()) }))
+        .await
+        .unwrap_or_else(|e| crate::fail(e.to_string()))
+}
+
 #[tauri::command]
 pub async fn keyimport_preview(text: Option<String>) -> Value {
     tauri::async_runtime::spawn_blocking(move || preview_at(text, &other_default_file(), &our_file(), &Names::bundled()))
@@ -1270,6 +1297,20 @@ profile = {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    // (launcher 0.20.4, PR-144) the game's own profile name, as the replays and saves are filed under it: the current one
+    #[test]
+    fn game_profile_name_is_the_current_profiles() {
+        let d = temp("profname");
+        let f = d.join("Game.prefs");
+        assert_eq!(game_profile_name(&f), "", "no file: no name");
+        std::fs::write(&f, "profile = {\n  current = 2,\n  profiles = {\n    { Name = 'first' },\n    { Name = 'Second One' },\n  },\n}\nversion = { major = 1 }\n").unwrap();
+        assert_eq!(game_profile_name(&f), "Second One");
+        std::fs::write(&f, "profile = { profiles = { { Name = 'only' } } }\n").unwrap();
+        assert_eq!(game_profile_name(&f), "only", "no current: the first");
+        std::fs::write(&f, "this is not a prefs file {{{").unwrap();
+        assert_eq!(game_profile_name(&f), "");
     }
 
     #[test]
