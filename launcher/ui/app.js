@@ -99,6 +99,8 @@
     // lobby list's last error, when the server can't be reached; the 1v1 queue's size)
     mp: Object.assign({ tab: "custom", q: "", sort: "players", layout: "grid", hideFull: false, hideOther: false, hidePlaying: false, friendsOnly: false }, store.get("mp", {})),
     mpSel: null, mpViews: {}, mpViewOld: false, mpHost: false, mpBrowse: false, lobbiesError: "", queueInfo: null,
+    // (lobby6, PR-109: the "Other games" panel in a lobby's page, shown or put away; kept on this PC)
+    lobbyGames: store.get("lobbyGames", true),
     // (launcher 0.18.0: the mod vault's list, and its one download's state)
     modVault: null, modJob: null,
   };
@@ -966,6 +968,8 @@
     if (S.contentBusy) return { led: "busy", title: "Downloading", sub: esc(S.contentBusy), bar: true, button: { label: "Working", disabled: true } };
     // (launcher 0.18.0: a mod coming from the vault)
     if (S.modJob && S.modJob.running) return { led: "busy", title: `Getting ${S.modJob.name || "a mod"} from the vault`, sub: `<span class="vault-job-text">${esc(vaultJobText(S.modJob))}</span>`, bar: true, button: { label: "Cancel", id: "vaultModCancel" } };
+    // (lobby5, PR-117: in the ranked search: said on every page, with the time, and the way out)
+    if (queueOn() && !inLobby() && !(S.online && S.online.running)) return { led: "busy", title: "Searching for a match", sub: `<span data-qsub="dock">Ranked 1v1 · ${esc(queueSubText())}</span>`, button: { label: "Cancel search", id: "queueLeave" } };
     // (an online lobby: the host's Launch, or the player's Ready; the game's steps once it starts)
     if (inLobby()) {
       const l = S.online.lobby, st = l.setup;
@@ -1320,6 +1324,9 @@
     const row = e.target.closest("table.slots tr[data-row]");
     if (row && +row.dataset.row !== S.selSlot) { S.selSlot = +row.dataset.row; applySelection(); }
     if (!e.target.closest("[data-chatname]")) closeChatMenu();
+    // (lobby6, PR-110: a battle card's own Watch live, which sits inside the card's button)
+    const lw = e.target.closest && e.target.closest("span[data-live]");
+    if (lw) { e.preventDefault(); e.stopPropagation(); return watchLive(lw.dataset.live); }
     const t = e.target.closest("button, [data-map]");
     if (!t) { closePop(); return; }
     // (the project's pages and the support reminder's buttons, 2026-12-06)
@@ -1336,7 +1343,9 @@
     if (t.dataset.mptab) return mpTab(t.dataset.mptab);
     if (t.dataset.mplayout) { S.mp.layout = t.dataset.mplayout; mpSave(); document.querySelectorAll("[data-mplayout]").forEach((b) => { const on = b.dataset.mplayout === S.mp.layout; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); return drawOnline(true); }
     if (t.id === "onHostOpen" || t.dataset.mphost) { S.mpHost = true; fitSlots(); putHtml($("#mpPane"), mpPaneHtml(), true); const n = $("#onGameName"); if (n) n.focus(); return; }
-    if (t.id === "mpHostClose") { S.mpHost = false; return putHtml($("#mpPane"), mpPaneHtml(), true); }
+    if (t.id === "mpHostClose") { S.mpHost = false; S.hostMaps = false; return putHtml($("#mpPane"), mpPaneHtml(), true); }
+    if (t.id === "hostMaps") { S.hostMaps = !S.hostMaps; putHtml($("#mpPane"), mpPaneHtml(), true); const n = S.hostMaps && $("#hostMapSearch"); if (n) { n.focus(); $("#hostMapsList").scrollIntoView({ block: "nearest" }); } return; }
+    if (t.dataset.hmap) { S.map = t.dataset.hmap; S.hostMaps = false; fitSlots(); save(); return putHtml($("#mpPane"), mpPaneHtml(), true); }
     if (t.id === "mpUnpick") { S.mpSel = null; return drawOnline(true); }
     if (t.id === "mpClear") { Object.assign(S.mp, { q: "", hideFull: false, hideOther: false, hidePlaying: false, friendsOnly: false }); S.hideModded = false; store.set("hideModded", false); mpSave(); return render(); }
     if (t.id === "mpBackLobby" || t.dataset.backlobby) { S.mpBrowse = false; return render(); }
@@ -1356,7 +1365,11 @@
     // (U2, 2026-12-11) the lobby's map preview: its large window, and its resource icons shown or not
     if (t.dataset.lbig !== undefined) { S.bigMap = t.dataset.lbig === "1"; return render(); }
     if (t.dataset.lres !== undefined) { S.showRes = !S.showRes; store.set("showRes", S.showRes); return render(); }
-    if (t.id === "mpBrowse") { S.mpBrowse = true; render(); if (S.mpSel != null) loadMpView(S.mpSel); return refreshOnline(true); }  // (the picked game's details fresh at once)
+    if (t.id === "mpBrowse" || t.dataset.lgbrowse !== undefined) return lobbyBrowse(null);  // (the picked game's details fresh at once)
+    // (lobby6, PR-109: the lobby page's own games list)
+    if (t.dataset.lgopen !== undefined) return lobbyBrowse(+t.dataset.lgopen);
+    if (t.id === "lgToggle") { S.lobbyGames = S.lobbyGames === false; store.set("lobbyGames", S.lobbyGames); return drawLobbyGames(); }
+    if (t.dataset.leavejoin) return leaveAndJoin(+t.dataset.leavejoin);
     if (t.dataset.preset) { applyPreset(t.dataset.preset); if (t.dataset.go) return go(t.dataset.go); return render(); }
     // (0.18.3: the dock's Try again, Report and Help; Settings' Report a problem)
     if (t.dataset.dockact) {
@@ -1374,7 +1387,7 @@
     if (t.dataset.map) { S.map = t.dataset.map; fitSlots(); save(); return S.view === "play" ? render() : go("play"); }
     if (t.dataset.spot !== undefined) return moveToSpot(+t.dataset.spot);
     if (t.dataset.players !== undefined) { S.filter.players = +t.dataset.players; mapFilterSave(); return render(); }
-    if (t.dataset.faction !== undefined) { S.slots[+t.dataset.slot].faction = +t.dataset.faction; save(); return render(); }
+    if (t.dataset.faction !== undefined) { const sl = S.slots[+t.dataset.slot]; sl.faction = +t.dataset.faction; if (sl.kind === "human") rememberFaction(sl.faction); save(); return render(); }
     if (t.dataset.swatch) return openPop(t, +t.dataset.slot);
     if (t.dataset.color) {
       const k = +t.dataset.slot, c = +t.dataset.color;
@@ -1487,7 +1500,14 @@
     if (t.dataset.lpaintspot !== undefined) return lobbyChange({ slot: +t.dataset.lpaintspot, team: S.paint }, false);
     if (t.dataset.lstarts) return lobbyChange({ starts: t.dataset.lstarts }, false);
     if (t.id === "lobserve") return lobbyChange({ observe: true }, true);
-    if (t.dataset.lfaction !== undefined) return slotChange(+t.dataset.lslot, { faction: +t.dataset.lfaction });
+    if (t.dataset.lfaction !== undefined) {
+      const sl = S.online.lobby.setup.slots[+t.dataset.lslot];
+      if (sl && sl.kind === "player" && sl.user === S.online.me) {  // (PR-105: the player's own pick is remembered, and is their Skirmish start's too)
+        rememberFaction(+t.dataset.lfaction);
+        const h = (S.slots || []).find((s) => s.kind === "human"); if (h) { h.faction = +t.dataset.lfaction; save(); }
+      }
+      return slotChange(+t.dataset.lslot, { faction: +t.dataset.lfaction });
+    }
     if (t.dataset.lswatch) return openPop(t, +t.dataset.lslot, true);
     if (t.dataset.lcolor) {
       closePop();
@@ -1599,6 +1619,7 @@
   document.addEventListener("input", (e) => {
     const t = e.target;
     if (t.dataset.gen && (t.type === "text")) return genField(t, true);  // ([mapgen] 0.19.0)
+    if (t.id === "hostMapSearch") { S.filter.q = t.value; putHtml($("#mpPane"), mpPaneHtml(), true); }
     if (t.id === "mapSearch") {
       S.filter.q = t.value;
       const pos = t.selectionStart;
@@ -1680,6 +1701,7 @@
     const menu = document.getElementById("chatMenu");
     if (menu) { closeChatMenu(); return e.preventDefault(); }
     if (S.view === "multiplayer" && inLobby() && !S.mpBrowse && S.lobbyMaps) { S.lobbyMaps = false; render(); const b = $("#lobbyMaps"); if (b) b.focus(); return e.preventDefault(); }
+    if (S.view === "multiplayer" && S.mpHost && !inLobby() && S.hostMaps) { S.hostMaps = false; putHtml($("#mpPane"), mpPaneHtml(), true); const b = $("#hostMaps"); if (b) b.focus(); return e.preventDefault(); }
     if (S.view === "multiplayer" && S.mpHost && !inLobby()) { S.mpHost = false; putHtml($("#mpPane"), mpPaneHtml(), true); const b = $("#onHostOpen"); if (b) b.focus(); return e.preventDefault(); }
   });
   // (U2, 2026-12-11) The host's right click on an open or closed start of the lobby's map: closes it, or opens it again
@@ -1903,7 +1925,7 @@
     const me = lobbyMe();
     // (the head: the lobby's name and marks; its code, the games list a click away, the player staying in their lobby)
     const marks = `${l.locked ? `<span class="tag" title="Only players with its code can join">Locked</span>` : `<span class="tag accent" title="Listed in Custom games">Open</span>`}${l.queue ? `<span class="tag mag">Ranked 1v1</span>` : ""}${resume ? `<span class="tag mag">Resumed</span>` : ""}${starting ? `<span class="tag accent">Starting</span>` : ""}`;
-    const right = `${l.code ? `<span class="code-box small" title="Friends join with this code">${esc(l.code)}</span>` : ""}${starting || l.queue ? "" : `<button class="btn ghost" id="mpBrowse" title="The games list; you stay in this lobby">Browse games</button>`}<button class="btn" id="onLeave">Leave lobby</button>`;
+    const right = `${l.code ? `<span class="code-box small" title="Friends join with this code">${esc(l.code)}</span>` : ""}${starting || l.queue ? "" : `<button class="btn ghost" id="mpBrowse" title="The games list; you stay in this lobby">${browseLabel()}</button>`}<button class="btn" id="onLeave">Leave lobby</button>`;
     const note = `Host ${nameLink(hostName)} · ${esc(m ? m.name : st.map)} · ${l.locked ? "only players with the code can join" : "listed in Custom games, and the code works too"}${l.version ? ` · Game ${esc(l.version)}` : ""}`;
     // (where the lobby stands, in words, beside the host's controls)
     const state = starting ? "The game is starting." : lobbyHost() ? (problems.length ? problems[0] : "Everyone is ready. Press Launch below.")
@@ -1941,11 +1963,11 @@
         <div class="panel-body"><div class="lobby-teams">${cols}</div>${openHtml}
           ${watchers.length ? `<div class="lt-watch faint">Watching: <b>${watchers.map((u) => esc((lobbyMember(u) || {}).name || "?")).join(", ")}</b></div>` : ""}</div></section>`;
     // (the chat, with who is here: their ping and PC's speed, Host, Ready or not; the host's Remove)
-    const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${nameLink(x.name)}</span>${x.rated ? rateHtml(x) : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${modTag(x)}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away, with the reason below (if any)">Remove</button>` : ""}</div>`).join("");
+    const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${cnWrap(nameLink(x.name), memberColor(x.id))}</span>${x.rated ? rateHtml(x) : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${modTag(x)}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away, with the reason below (if any)">Remove</button>` : ""}</div>`).join("");
     // (U1, 2026-12-11: the host's reason for sending a member away, told to that member alone; the last one is kept)
     const kickBox = lobbyHost() && !starting && l.members.some((x) => x.id !== l.host_id)
       ? `<div class="row lobby-kick"><input type="text" id="kickReason" maxlength="120" placeholder="Reason for removing someone (they are told)" value="${esc(S.kickReason || "")}" aria-label="Reason for removing someone"></div>` : "";
-    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" && modChatText(c) ? `<div class="cl info">${esc(modChatText(c))}</div>` : c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${esc(c.name)}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
+    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" && modChatText(c) ? `<div class="cl info">${esc(modChatText(c))}</div>` : c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${cnWrap(esc(c.name), memberColorByName(c.name))}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
     const chatPanel = `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
         <div class="panel-body"><div class="lobby-members">${members}</div>${kickBox}
           <div class="chat-log" id="chatLog" aria-live="polite">${chatLines}</div>
@@ -1975,16 +1997,19 @@
         const v = String(options[x.key]);
         const changed = v !== String(x.def);
         const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
+        // (lobby5, PR-107) a setting that differs from the standard: a mark before its name, and "Standard: X" as the row's tooltip
+        const stdText = (x.values.find(([k]) => k === String(x.def)) || [x.def, x.def])[1];
+        const mark = changed ? `<i class="lo-dot" aria-hidden="true"></i>` : "", tip = changed ? ` title="${esc("Standard: " + stdText)}" data-changed="1"` : "";
         return host && !starting
-          ? `<label class="lo-row ${changed ? "changed" : ""}"><span class="lo-k" title="${esc(x.help || "")}">${esc(x.label)}</span><select data-lopt="${esc(x.key)}">${optValues(x, options.ReforgedMode, true).map(([k, t]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`
-          : `<div class="lo-row ${changed ? "changed" : ""}"><span class="lo-k" title="${esc(x.help || "")}">${esc(x.label)}</span><span class="lo-v">${esc(text)}</span></div>`;
+          ? `<label class="lo-row ${changed ? "changed" : ""}"${tip}><span class="lo-k" title="${esc(x.help || "")}">${mark}${esc(x.label)}</span><select data-lopt="${esc(x.key)}">${optValues(x, options.ReforgedMode, true).map(([k, t]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`
+          : `<div class="lo-row ${changed ? "changed" : ""}"${tip}><span class="lo-k" title="${esc(x.help || "")}">${mark}${esc(x.label)}</span><span class="lo-v">${esc(text)}</span></div>`;
       }).join("");
       return rows ? `<div class="opt-group">${esc(g)}</div>${rows}${g === "Survival" ? survivalNote(options) : ""}` : "";
     }).join("");
     const rc = window.UnitMgr.vanilla(window.UnitMgr.keys(options.RestrictedCategories)).read;
     const restrict = host && !starting ? restrictHtml(options.RestrictedCategories, true, options.ReforgedMode)
       : !isVanilla(options.ReforgedMode) ? restrictHtml(options.RestrictedCategories, false, options.ReforgedMode)
-      : `<div class="opt-group">Unit restrictions</div><div class="lo-row ${rc.length ? "changed" : ""}"><span class="lo-v lo-wide">${rc.length ? restrictLabelsHtml(rc) : "None: every unit can be built"}</span></div>`;
+      : `<div class="opt-group">Unit restrictions</div><div class="lo-row ${rc.length ? "changed" : ""}"${rc.length ? ` title="Standard: no restrictions" data-changed="1"` : ""}><span class="lo-v lo-wide">${rc.length ? `<i class="lo-dot" aria-hidden="true"></i>` : ""}${rc.length ? restrictLabelsHtml(rc) : "None: every unit can be built"}</span></div>`;
     const modList = (st.mods || []).map((x) => {
       const d = diffs.find((y) => y.uid === x.uid), want = lobbyModVer(x);
       const mineTag = !S.mods.some((y) => y.uid === x.uid) ? ` <span class="tag soon">You don't have it</span>`
@@ -1999,7 +2024,58 @@
       ${starting ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
         <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}`;
     return `${pageHead(l.name || "Online game", note, right, marks, !!l.name)}${notes}${bar}${chooser}
-      <div class="lobby"><div class="lobby-main">${armiesPanel}${chatPanel}</div><div class="lobby-side">${mapPanel}${optsPanel}</div></div>`;
+      <div class="lobby"><div class="lobby-main">${armiesPanel}${chatPanel}${starting || l.queue ? "" : `<section class="panel lobby-games" id="lobbyGames" aria-label="Other games">${lobbyGamesHtml()}</section>`}</div><div class="lobby-side">${mapPanel}${optsPanel}</div></div>`;
+  }
+  // (lobby6, PR-109) The games list inside the lobby's page, so a host or a guest sees the open games, and the battles to
+  // watch, without leaving their lobby: a short list kept fresh while it is on the page (refreshOnline asks the server every
+  // 3 s), a game's row opening the full list on it (Browse games), a battle's Watch live as on the list's cards. It is drawn
+  // on its own, so the lobby page is not drawn again for each change of the games.
+  const LG_ROWS = 6;
+  // (the other games the list holds, for the Browse games button's count: null before the list has come)
+  const otherGamesN = () => (S.onlineLobbies ? S.onlineLobbies.filter((g) => !ownLobby(g)).length + liveOnly().length : null);
+  const browseLabel = () => { const n = otherGamesN(); return `Browse games${n ? `<span class="mp-count" data-bcount="${n}">${n}</span>` : ""}`; };
+  function lobbyGamesHtml() {
+    const open = S.lobbyGames !== false, all = S.onlineLobbies;
+    const friendly = (g) => (g.friend || friendsIn(g).length ? 1 : 0);
+    const games = (all || []).filter((g) => !ownLobby(g)).sort((a, b) => friendly(b) - friendly(a) || (b.armies != null ? b.armies : b.players) - (a.armies != null ? a.armies : a.players) || b.id - a.id);
+    const extra = liveOnly();
+    const n = games.length + extra.length;
+    const canWatch = buildNo() >= 35;
+    const row = (g) => {
+      const m = gameMap(g), d = seatDots(g), lv = g.in_game ? liveOf(g) : null;
+      const watch = lv ? (canWatch && lv.watchable ? `<button type="button" class="btn primary tiny" id="lgw-${esc(lv.game)}" data-live="${esc(lv.game)}">Watch live</button>` : `<span class="faint lg-wait">${canWatch ? "Watchable in a few minutes" : ""}</span>`) : "";
+      return `<div class="lg-row ${g.in_game ? "playing" : ""}" data-lgrow="${g.id}"><button type="button" class="lg-main" id="lgo-${g.id}" data-lgopen="${g.id}" title="Its details, in the games list">
+          <span class="lg-title" data-no-i18n>${esc(g.name)}</span><span class="lg-sub"><span data-no-i18n>${esc(m ? m.name : g.map)}</span> · <span data-no-i18n>${esc(g.host)}</span></span>
+          <span class="gc-tags">${gameTags(g)}</span><span class="lg-seats" title="${esc(d.title)}">${esc(d.text)}</span></button>${watch}</div>`;
+    };
+    const live = (x) => {
+      const m = mapByFolder(x.map);
+      return `<div class="lg-row playing live" data-lgrow="live"><div class="lg-main static"><span class="lg-title" data-no-i18n>${esc(x.name)}</span><span class="lg-sub"><span data-no-i18n>${esc(m ? m.name : x.map)}</span> · <span data-no-i18n>${esc((x.players || []).join(", "))}</span></span>
+          <span class="gc-tags"><span class="tag accent">Live</span></span><span class="lg-seats">${Math.max(1, Math.round(x.seconds / 60))} min</span></div>
+        ${!canWatch ? "" : x.watchable ? `<button type="button" class="btn primary tiny" id="lgw-${esc(x.game)}" data-live="${esc(x.game)}">Watch live</button>` : `<span class="faint lg-wait">Watchable in a few minutes</span>`}</div>`;
+    };
+    const shown = games.slice(0, LG_ROWS), shownLive = extra.slice(0, Math.max(0, LG_ROWS - shown.length));
+    const rest = n - shown.length - shownLive.length;
+    let body;
+    if (!open) body = "";
+    else if (!all) body = S.lobbiesError ? `<div class="mp-empty" data-mpstate="unreachable"><p class="muted">The game server can't be reached</p></div>` : `<div class="mp-empty" data-mpstate="loading"><span class="mp-spin" aria-hidden="true"></span> Looking for games…</div>`;
+    else if (!n) body = `<div class="mp-empty" data-mpstate="empty"><p class="muted">No other open game right now.</p></div>`;
+    else body = `<div class="lg-list">${shown.map(row).join("")}${shownLive.map(live).join("")}</div>${rest > 0 ? `<p class="faint lg-more">${rest} more in Browse games.</p>` : ""}`;
+    return `<div class="panel-head"><span class="panel-title">Other games</span><span class="row" style="gap:8px">${all ? `<span class="tag" data-lgcount="${n}">${n}</span>` : ""}<button type="button" class="btn ghost tiny" id="lgBrowse" data-lgbrowse="1" title="The games list; you stay in this lobby">Browse games</button><button type="button" class="btn ghost tiny" id="lgToggle" aria-expanded="${open}">${open ? "Hide" : "Show"}</button></span></div>${open ? `<div class="panel-body" id="lgBody">${body}</div>` : ""}`;
+  }
+  function drawLobbyGames() {
+    if (!(S.view === "multiplayer" && inLobby() && !S.mpBrowse)) return;
+    putHtml($("#lobbyGames"), lobbyGamesHtml(), true);
+    const b = $("#mpBrowse"), h = browseLabel();
+    if (b && b._lbl !== h) { b.innerHTML = h; b._lbl = h; }
+  }
+  // (a game's row: the games list with that game picked, the lobby kept)
+  function lobbyBrowse(id) {
+    S.mpBrowse = true;
+    if (id != null) { S.mpSel = id; if (S.mp.tab !== "custom") { S.mp.tab = "custom"; mpSave(); } }
+    render();
+    if (S.mpSel != null) loadMpView(S.mpSel);
+    return refreshOnline(true);
   }
   // A start's faction as a badge (its logo in the faction's colour), where it can't be changed
   function facBadge(id) {
@@ -2024,13 +2100,14 @@
     const free = resume ? x.kind === "player" && !x.user : x.kind === "open";
     const sit = free && !starting ? `<button class="btn ghost tiny" data-ltake="${x.spot}">Sit here</button>` : "";
     if (resume) host = false;  // (nothing of a resumed game's armies is the host's to change)
-    const name = host && !starting ? `<select data-lslot="${i}" data-lfield="who" aria-label="Start ${x.spot}: who plays">
+    const ncol = army ? D.colors[(x.color || 1) - 1] || "" : "";  // (PR-106: the name in the colour chosen)
+    const name = host && !starting ? `<select class="${cnCls(ncol)}"${cnSty(ncol)} data-lslot="${i}" data-lfield="who" aria-label="Start ${x.spot}: who plays">
         ${x.kind === "player" ? `<option value="keep" selected>${esc(who)}</option>` : ""}
         ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(mode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${x.kind === "ai" && nowAI(x.ai) === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
         <option value="open" ${x.kind === "open" ? "selected" : ""}>${x.kind === "player" ? "Open (they watch)" : "Open"}</option>
         <option value="closed" ${x.kind === "closed" ? "selected" : ""}>Closed</option>
         ${army ? `<optgroup label="Move to start">${l.setup.slots.map((y, j) => (j === i ? "" : `<option value="move:${y.spot}">Move to start ${y.spot}${isArmy(y) ? " (swap)" : ""}</option>`)).join("")}</optgroup>` : ""}</select>`
-      : `<span class="ls-who ${army ? "" : "faint"}" title="${esc(who)}">${x.kind === "player" && x.user && !own ? nameLink(sitter || "Player") : esc(who)}</span>`;
+      : `<span class="ls-who ${army ? "" : "faint"}" title="${esc(who)}">${cnWrap(x.kind === "player" && x.user && !own ? nameLink(sitter || "Player") : esc(who), ncol)}</span>`;
     const canFaction = !starting && !resume && (own || (host && x.kind === "ai"));
     const canTeam = !starting && !resume && (own || (host && army));
     const colour = army ? (canFaction ? `<button class="swatch" data-lslot="${i}" data-lswatch="1" style="background:${D.colors[(x.color || 1) - 1]}" title="Colour: pick another" aria-label="Start ${x.spot}'s colour"></button>`
@@ -2247,12 +2324,12 @@
   const ownLobby = (g) => inLobby() && S.online.lobby.id === g.id;
   function mpCounts() {
     const signed = !!(S.online && S.online.user);
-    return { custom: signed && S.onlineLobbies ? S.onlineLobbies.length : null, ranked: signed && S.queueInfo ? S.queueInfo.in_queue || 0 : null,
+    return { custom: signed && S.onlineLobbies ? S.onlineLobbies.length + liveOnly().length : null, ranked: signed && S.queueInfo ? S.queueInfo.in_queue || 0 : null,
       live: signed && S.live ? S.live.length : null, lan: S.lanGames ? S.lanGames.length : null };
   }
   function mpTabsHtml() {
     const n = mpCounts();
-    return MP_TABS.map(([k, t]) => `<button type="button" role="tab" class="mp-tab ${S.mp.tab === k ? "on" : ""}" data-mptab="${k}" aria-selected="${S.mp.tab === k}" tabindex="${S.mp.tab === k ? 0 : -1}">${t}${n[k] != null ? `<span class="mp-count" data-count="${k}">${n[k]}</span>` : ""}</button>`).join("");
+    return MP_TABS.map(([k, t]) => `<button type="button" role="tab" class="mp-tab ${S.mp.tab === k ? "on" : ""}" data-mptab="${k}" aria-selected="${S.mp.tab === k}" tabindex="${S.mp.tab === k ? 0 : -1}">${t}${k === "ranked" && queueOn() ? `<span class="mp-count mp-search" data-qtab="1" title="Searching for a ranked game">${queueClock()}</span>` : n[k] != null ? `<span class="mp-count" data-count="${k}">${n[k]}</span>` : ""}</button>`).join("");
   }
   // (Host game: off until the game is ready here, and while the game server can't be reached (0.17.0-test.3), its
   // tooltip saying why; the dock's line says it too)
@@ -2335,10 +2412,13 @@
     // (no list, or an empty one the server can no longer be asked about: it can't be reached, not "no games")
     if (!all || (!all.length && S.lobbiesError)) return S.lobbiesError ? `<div class="mp-empty" data-mpstate="unreachable"><h3>The game server can't be reached</h3><p class="muted">The games list comes back by itself once it answers. Skirmish and LAN games still work.</p></div>`
       : `<div class="mp-empty" data-mpstate="loading"><span class="mp-spin" aria-hidden="true"></span> Looking for games…</div>`;
-    if (!all.length) return `<div class="mp-empty" data-mpstate="empty"><h3>No open games right now</h3><p class="muted">Host one, or join a friend's locked game with its code.</p>${!inLobby() && ready(onlineEngine()) ? `<button type="button" class="btn primary" data-mphost="1">Host game</button>` : ""}</div>`;
+    const extra = mpLiveFiltered();
+    if (!all.length && !liveOnly().length) return `<div class="mp-empty" data-mpstate="empty"><h3>No open games right now</h3><p class="muted">Host one, or join a friend's locked game with its code.</p>${!inLobby() && ready(onlineEngine()) ? `<button type="button" class="btn primary" data-mphost="1">Host game</button>` : ""}</div>`;
     const list = mpFiltered();
-    if (!list.length) return `<div class="mp-empty" data-mpstate="nomatch"><h3>No game matches</h3><p class="muted">${all.length} open, none with this search and these filters.</p><button type="button" class="btn" id="mpClear">Clear the search and filters</button></div>`;
-    return list.map(gameCardHtml).join("");
+    if (!list.length && !extra.length) return `<div class="mp-empty" data-mpstate="nomatch"><h3>No game matches</h3><p class="muted">${all.length} open, none with this search and these filters.</p><button type="button" class="btn" id="mpClear">Clear the search and filters</button></div>`;
+    // (lobby6, PR-110: the battles the list has no card for, after the open games)
+    const canWatch = buildNo() >= 35;
+    return list.map(gameCardHtml).join("") + (extra.length ? `<div class="mp-sep" data-mpsep="live">Battles to watch live</div>` + extra.map((g) => liveCardHtml(g, canWatch, `<span class="tag accent" title="A battle under way: watched a few minutes behind">Live</span>`)).join("") : "");
   }
   // The starts as dots: a player's, an AI's, an open one's (0.7.1); from an older server, the players in the lobby of its starts
   function seatDots(g) {
@@ -2371,19 +2451,23 @@
     const r = gameRating(g);
     const sel = S.mpSel === g.id;
     const age = g.in_game ? (g.playing_for != null ? `Battle ${clock(g.playing_for)}` : "Battle under way") : g.age != null ? `Open ${ago(g.age)}` : "";
+    // (lobby6, PR-110: a battle under way says on its card whether it can be watched live: a span, as a button can't hold one)
+    const lv = g.in_game ? liveOf(g) : null;
+    const watch = lv && buildNo() >= 35 ? (lv.watchable ? `<span class="gc-watch" role="link" data-live="${esc(lv.game)}" title="Watch it live, a few minutes behind">Watch live</span>` : `<span class="gc-watch wait" title="It can be watched a few minutes after its start">Live soon</span>`) : "";
     const pic = m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`;
     return `<button type="button" class="gcard ${sel ? "sel" : ""} ${g.in_game ? "playing" : ""}" role="option" aria-selected="${sel}" data-gcard="${g.id}" title="${esc(g.name)}">
         <span class="gc-map">${pic}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
         <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span>
           <span class="gc-host"><span data-no-i18n>${esc(g.host)}</span>${g.host_rated ? ` <span class="faint" title="The host's rating">${g.host_rating}</span>` : ""}</span>
-          <span class="gc-tags">${gameTags(g)}</span>
+          <span class="gc-tags">${gameTags(g)}${watch}</span>
           <span class="gc-foot"><span class="gc-dots" title="${esc(d.title)}">${d.html}<b>${d.text}</b></span>
             <span class="gc-rating" title="${g.rating != null ? (g.rated_players === 0 ? "None of its players is rated yet" : "The average rating of its players") : "The host's rating"}">${r == null ? "" : g.rating != null && g.rated_players === 0 ? "Unrated" : "Avg " + r}</span><span class="gc-age">${esc(age)}</span></span></span></button>`;
   }
   // What a player can do with a game: join it (to watch, when every start is taken), watch it live, or go back to their own
   function joinState(g) {
     if (ownLobby(g)) return { mine: true };
-    if (inLobby()) return { why: "Leave your lobby first." };
+    // (lobby6, PR-109: from the list browsed in a lobby, a game this player could join is offered as Leave and join)
+    if (inLobby()) return { why: "Leave your lobby first.", swap: ready(onlineEngine()) && !g.in_game && g.mode === 2 && g.players < 16 };
     if (!ready(onlineEngine())) return { why: "The game isn't ready on this PC yet: press Continue below." };
     if (g.in_game) return { why: "The battle has started." };
     if (g.mode !== 2) return { why: "Its host's launcher is older: they need to update." };
@@ -2391,6 +2475,29 @@
     return { ok: true, watch: isFull(g) };
   }
   const liveOf = (g) => (S.live || []).find((x) => (g.game ? x.game === g.game : x.name === g.name && x.map === g.map));
+  // (lobby6, PR-110) The battles under way that the Live tab lists and the games list has no card for (a locked game's, or
+  // one whose lobby is gone): Custom games shows them too, after the open games, as the Live tab's cards. Not an ended one.
+  const liveOnly = () => (S.live || []).filter((x) => !x.ended && !(S.onlineLobbies || []).some((g) => g.game && g.game === x.game));
+  // (... as searched and filtered like the list: the search over its name, map and players; "Hide battles under way" hides
+  // them; "Friends' games only" keeps those a friend plays in)
+  function mpLiveFiltered() {
+    const q = S.mp.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const friends = (S.friends || []).map((f) => f.name.toLowerCase());
+    return liveOnly().filter((x) => {
+      if (S.mp.hidePlaying) return false;
+      if (q.length) { const m = mapByFolder(x.map); const hay = [x.name, x.map, m && m.name].concat(x.players || []).join(" ").toLowerCase(); if (!q.every((w) => hay.includes(w))) return false; }
+      if (S.mp.friendsOnly && !(x.players || []).some((n) => friends.includes(String(n).toLowerCase()))) return false;
+      return true;
+    });
+  }
+  function liveCardHtml(g, canWatch, tag) {
+    const m = mapByFolder(g.map);
+    return `<div class="gcard live" data-livecard="${esc(g.game)}">
+        <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
+        <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span><span class="gc-host" data-no-i18n>${esc((g.players || []).join(", "))}</span>${tag ? `<span class="gc-tags">${tag}</span>` : ""}
+          <span class="gc-foot"><span class="gc-age">${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span>
+          ${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary tiny" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint">Watchable in a few minutes</span>`}</span></span></div>`;
+  }
   function paneMapHtml(g, v, m) {
     if (!m || !m.preview) return `<div class="pane-map noimg"><span>${esc(m ? m.name : g.map)}${m ? "" : "<br><small>Not on this PC: it is fetched when you join</small>"}</span></div>`;
     let marks = "";
@@ -2471,7 +2578,7 @@
       const lv = liveOf(g);
       act = lv && lv.watchable && buildNo() >= 35 ? `<button type="button" class="btn primary" data-live="${esc(lv.game)}">Watch live</button>`
         : `<span class="faint">${buildNo() < 35 && lv ? "Watching live needs a newer game build." : "It can be watched live a few minutes after its start (the Live tab)."}</span>`;
-    } else act = `<button type="button" class="btn primary" data-joinlobby="${g.id}" ${j.ok ? "" : "disabled"} title="${esc(j.why || (j.watch ? "Every start is taken: you join to watch, and take a start if one opens" : "Join the lobby"))}">${j.watch ? "Join to watch" : "Join"}</button>${j.why ? `<span class="faint">${esc(j.why)}</span>` : ""}`;
+    } else act = `<button type="button" class="btn primary" data-joinlobby="${g.id}" ${j.ok ? "" : "disabled"} title="${esc(j.why || (j.watch ? "Every start is taken: you join to watch, and take a start if one opens" : "Join the lobby"))}">${j.watch ? "Join to watch" : "Join"}</button>${j.why ? `<span class="faint">${esc(j.why)}</span>` : ""}${j.swap && (!lobbyHost() || S.online.lobby.members.length <= 1) ? `<button type="button" class="btn ghost" data-leavejoin="${g.id}" title="Leave your lobby, then join this one">Leave my lobby and join</button>` : ""}`;
     return `${paneMapHtml(g, v, m)}<div class="pane-body">
         <h2 class="pane-title" data-no-i18n>${esc(g.name)}</h2>
         <div class="pane-sub">Host ${nameLink(g.host)}${g.host_rated ? ` <span class="faint">${g.host_rating}</span>` : ""} · ${esc(m ? m.name : g.map)}${m ? ` · ${m.km} km · ${m.players} starts` : ""}</div>
@@ -2485,6 +2592,15 @@
   }
   // The host's form, in the pane: the game's name, open or locked, the map and armies of the Skirmish page; the
   // connection test; a saved online game to resume
+  // (lobby5, PR-108) The map picked from the host form itself, without leaving it: a search and the maps (the same choice as the
+  // Skirmish page's map, so the lobby starts on it); the lobby's own Change map stays for later
+  function hostMapsHtml() {
+    if (!S.hostMaps) return "";
+    const all = filteredMaps(), shown = all.slice(0, 60);
+    return `<div class="host-maps" id="hostMapsList"><input type="search" id="hostMapSearch" placeholder="Search maps" value="${esc(S.filter.q)}" aria-label="Search maps">
+      <div class="map-grid lobby-map-grid">${shown.map((x) => mapCard(x, S.map, "data-hmap")).join("") || noMapHtml()}</div>
+      ${all.length > shown.length ? `<div class="faint" style="font-size:12px">${shown.length} of ${all.length} maps: search to narrow them.</div>` : ""}</div>`;
+  }
   function hostFormHtml() {
     const o = S.online, m = mapOf(S.map), ok = ready(onlineEngine());
     const armies = (S.slots || []).filter(isArmy).length, ais = (S.slots || []).filter((s) => s.kind === "ai").length;
@@ -2493,7 +2609,9 @@
         <label class="lbl" for="onGameName">Name</label><input type="text" id="onGameName" placeholder="${esc(o.user)}'s game" value="${esc(S.hostName)}" maxlength="40">
         <div class="lbl">Who can join</div><div class="seg"><button type="button" data-lock="0" class="${S.hostLocked ? "" : "on"}" title="In the games list: anyone signed in can join">Open</button><button type="button" data-lock="1" class="${S.hostLocked ? "on" : ""}" title="Not in the list: joined only with its code">Locked with a code</button></div>
         <div class="host-map">${m && m.preview ? `<img src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg"></span>`}<div><div class="lbl">Map</div><b>${esc(m ? m.name : S.map)}</b>
-          <div class="faint" style="font-size:12.5px; margin-top:3px">${armies} armies, ${ais} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.</div></div></div>
+          <div class="faint" style="font-size:12.5px; margin-top:3px">${armies} armies, ${ais} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.</div>
+          <button type="button" class="btn tiny ${S.hostMaps ? "primary" : ""}" id="hostMaps" aria-expanded="${!!S.hostMaps}" style="margin-top:6px">${S.hostMaps ? "Close the maps" : "Change map"}</button></div></div>
+        ${hostMapsHtml()}
         <button type="button" class="btn primary" id="onHost" ${ok ? "" : "disabled"}>Host</button>
         ${netCardHtml()}
         ${ok ? resumeHtml() : ""}
@@ -2510,11 +2628,7 @@
     if (!l.length) return `<div class="mp-empty" data-mpstate="empty"><h3>No battle is being played online now</h3><p class="muted">Online battles show here while they are played, to watch a few minutes behind.</p></div>`;
     const canWatch = buildNo() >= 35;
     return `<p class="faint mp-note">Watched ${S.liveDelay ? Math.round(S.liveDelay / 60) + " minutes" : "a few minutes"} behind, so watching tells nobody what the other side is doing now.</p>
-      <div class="mp-list grid">${l.map((g) => { const m = mapByFolder(g.map); return `<div class="gcard live">
-        <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
-        <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span><span class="gc-host" data-no-i18n>${esc((g.players || []).join(", "))}</span>
-          <span class="gc-foot"><span class="gc-age">${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span>
-          ${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary tiny" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint">Watchable in a few minutes</span>`}</span></span></div>`; }).join("")}</div>`;
+      <div class="mp-list grid">${l.map((g) => liveCardHtml(g, canWatch, "")).join("")}</div>`;
   }
 
   // The page's parts drawn again: each only when its text changed, and one with a field being typed in only when asked
@@ -2605,6 +2719,16 @@
     if (!j.ok) return toast(j.why, 4000);
     return onlineDo({ id });
   }
+  // (lobby6, PR-109) From the list browsed in a lobby: leave it, then join the game picked (a host alone in theirs, or a guest)
+  async function leaveAndJoin(id) {
+    const g = mpGame(id), j = g && joinState(g);
+    if (!g || !j.swap || (lobbyHost() && S.online.lobby.members.length > 1)) return;
+    const r = await Api.onlineLeave();
+    if (r && !r.ok) return toast(plainError(r.error, "That didn't work."), 7000);
+    S.mpBrowse = false; S.lobbyMaps = false; S.hostMaps = false;
+    await refreshOnline(true);
+    return onlineDo({ id });
+  }
   function mpTab(tab) {
     if (!MP_TABS.some(([k]) => k === tab)) return;
     S.mp.tab = tab;
@@ -2623,7 +2747,9 @@
     const errorWas = S.lobbiesError;
     // (the lobby list from the server every 3 s at most; this copy's own lobby is followed by the launcher itself; 0.17:
     // also while the player browses the list from their lobby. A list that can't be had keeps the last one, and says why.)
-    if (o.configured && o.user && !o.running && (!o.member || S.mpBrowse) && Api.onlineLobbies && S.view === "multiplayer" && (force || !S.lobbiesAt || Date.now() - S.lobbiesAt > 2800)) {
+    // (lobby6, PR-109: also while the lobby page's Other games panel is on it, shown or put away: its count is on the Browse games button)
+    const lgPanel = !!(o.member && o.lobby && !o.lobby.starting && !o.lobby.queue && !S.mpBrowse);
+    if (o.configured && o.user && !o.running && (!o.member || S.mpBrowse || lgPanel) && Api.onlineLobbies && S.view === "multiplayer" && (force || !S.lobbiesAt || Date.now() - S.lobbiesAt > 2800)) {
       S.lobbiesAt = Date.now();
       const r = await Api.onlineLobbies();
       if (r.ok) { lobbies = r.lobbies; S.lobbiesError = ""; }
@@ -2640,11 +2766,12 @@
       Api.onlineQueuePoll({ engine: (onlineEngine() || {}).id || S.engine, fullscreen: S.fullscreen, size: S.size }).then((r) => {
         if (!r || !r.ok) return;
         if (r.matched) return refreshOnline(true);
+        if (r.queued && !queueOn()) { queueSet(r); drawDock(); drawOnline(true); return; }
         const n = r.in_queue || 0;
         if (!S.queueInfo || S.queueInfo.in_queue !== n) { S.queueInfo = { in_queue: n }; drawOnline(false); }
       });
     }
-    if (o.configured && o.user && S.view === "multiplayer" && !o.member && (!S.liveAt || Date.now() - S.liveAt > 10000)) refreshLive();
+    if (o.configured && o.user && S.view === "multiplayer" && (!o.member || S.mpBrowse || lgPanel) && (!S.liveAt || Date.now() - S.liveAt > 10000)) refreshLive();
     // (0.13.0: a battle this player left that is still going, every 10 s)
     if (o.configured && o.user && !o.running && !o.member && Api.onlineRejoinable && (!S.rejoinAt || Date.now() - S.rejoinAt > 10000)) {
       S.rejoinAt = Date.now();
@@ -2655,6 +2782,8 @@
     }
     const wasLobby = inLobby() && !S.mpBrowse;
     const changed = JSON.stringify([o, lobbies]) !== JSON.stringify([S.online, S.onlineLobbies]) || errorWas !== S.lobbiesError;
+    // (lobby6, PR-109: nothing changed but the games list: only the lobby page's panel is drawn again, not the whole lobby)
+    const listOnly = changed && JSON.stringify(o) === JSON.stringify(S.online) && errorWas === S.lobbiesError;
     // (a game that ended: its replay is in the lists now)
     if (S.online && S.online.running && !o.running) { Api.replays().then((r) => { S.replays = r; }); S.vault = null; }
     const who = JSON.stringify([o.user, o.launcher]) !== JSON.stringify([S.online && S.online.user, S.online && S.online.launcher]);
@@ -2670,7 +2799,8 @@
     if (!inLobby()) { S.paint = null; S.swapFrom = null; }  // (U1: the host tools of one lobby aren't the next one's)
     const lobbyNow = inLobby() && !S.mpBrowse;
     if (S.view === "multiplayer" && (wasLobby || lobbyNow)) {
-      if (changed || force || wasLobby !== lobbyNow) redrawLobby();
+      if ((changed && !(listOnly && wasLobby && lobbyNow)) || force || wasLobby !== lobbyNow) redrawLobby();
+      else if (changed) drawLobbyGames();
     } else if (changed || force) drawOnline(force);
     // (U4: an open Unit Manager of a lobby: a player's or watcher's view follows the host's list; it closes when the
     // lobby goes or its battle starts, and the host's draft when they are no longer the host)
@@ -2738,7 +2868,7 @@
       fitSlots();
       // (flow fields, 2026-12-09: offlineOnly, the Skirmish page's options without the Skirmish-only ones)
       const setup = { options: offlineOnly(S.options), mods: modsOn().map(lobbyModEntry),
-        slots: S.slots.map((s) => ({ kind: s.kind, ai: s.ai, faction: s.faction, team: s.team, color: s.color })) };
+        slots: S.slots.map((s) => ({ kind: s.kind, ai: s.ai, faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color })) };
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
     } else if (what.rejoin !== undefined) {  // (0.13.0: back into a battle under way)
@@ -2757,12 +2887,21 @@
     if (r && !r.ok) toast(plainError(r.error, "That didn't work."), 7000);
     else if (what === "signup") toast("Your account is made, and you're signed in.", 3500);
     // (0.17: into a lobby, the lobby's page; signed out, nothing of the list is kept)
-    if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; }
-    if (what === "signout") { S.onlineLobbies = null; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.queueInfo = null; }
+    if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; }
+    if (what === "signout") { queueSet(null); S.onlineLobbies = null; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.queueInfo = null; }
     refreshOnline(true);
   }
   // (the faction a player starts with in a lobby: theirs on the Skirmish page)
-  const myFaction = () => ((S.slots || []).find((s) => s.kind === "human") || { faction: 1 }).faction;
+  // (lobby5, PR-105) The faction the player last chose, kept per account on this PC (the launcher's own storage): a lobby
+  // joined or hosted starts with it, the ranked queue too; the choice in a lobby or on the Skirmish page's own start sets it.
+  const facAcct = () => String((S.online && S.online.user) || "").toLowerCase();
+  const facRemembered = () => { const a = facAcct(), v = a ? store.get("facByAccount", {})[a] : undefined; return Number.isInteger(v) && v >= 0 && v <= 4 ? v : null; };
+  const rememberFaction = (id) => {
+    const a = facAcct();
+    if (!a || !Number.isInteger(id) || id < 0 || id > 4) return;
+    const m = store.get("facByAccount", {}); m[a] = id; store.set("facByAccount", m);
+  };
+  const myFaction = () => { const r = facRemembered(); return r != null ? r : ((S.slots || []).find((s) => s.kind === "human") || { faction: 1 }).faction; };
   // The replay vault (the Replays page): the online games' replays, kept on the server. Watch fetches one into the
   // game's own replays folder and opens it as any replay.
   function vaultHtml() {
@@ -2820,6 +2959,22 @@
   const resultTag = (r) => r === "victory" ? `<span class="tag accent">Won</span>` : r === "defeat" ? `<span class="tag soon">Lost</span>` : r === "draw" ? `<span class="tag">Draw</span>` : `<span class="faint">—</span>`;
   const isFriend = (name) => (S.friends || []).some((f) => f.name === name);
   const nameLink = (name) => `<button type="button" class="link" data-no-i18n data-profile="${esc(name)}">${esc(name)}</button>`;
+  // (lobby5, PR-106) A player's name in the colour they chose. A colour too dark for the lobby's dark page (contrast under
+  // about 3.8:1) gets a light backing; any other a dark outline, so every colour reads. The swatch beside the name stays.
+  const lumOf = (hex) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const cnCls = (hex) => (hex ? `cn${lumOf(hex) < 0.15 ? " dark" : ""}` : "");
+  const cnSty = (hex) => (hex ? ` style="--nc:${hex}"` : "");
+  const cnWrap = (html, hex) => (hex ? `<span class="${cnCls(hex)}"${cnSty(hex)}>${html}</span>` : html);
+  // The colour of the start a lobby member (by id, or by name) sits in; "" when they hold none
+  const memberColor = (id) => {
+    const l = S.online && S.online.lobby; if (!l || !l.setup) return "";
+    const s = l.setup.slots.find((x) => x.kind === "player" && x.user === id);
+    return s ? D.colors[(s.color || 1) - 1] || "" : "";
+  };
+  const memberColorByName = (name) => { const l = S.online && S.online.lobby; const m = l && (l.members || []).find((x) => x.name === name); return m ? memberColor(m.id) : ""; };
   // A list of online games: when, where, who (the winners starred), how this player did, rated or not, its replay
   function gameRows(games, who) {
     return games.map((g) => {
@@ -2989,7 +3144,7 @@
     S.liveDelay = l.ok ? l.delay : 0;
     S.status = st;
     if (!changed) return;
-    if (S.view === "multiplayer") drawOnline(false);
+    if (S.view === "multiplayer") { drawOnline(false); drawLobbyGames(); }
     if (S.view === "replays") render();
   }
   async function watchLive(game) {
@@ -3737,13 +3892,32 @@
   }
 
   // --- the 1v1 queue ---
+  // (lobby5, PR-117) While the player is in the search the launcher says so wherever they are: the dock (with Cancel), the
+  // Ranked tab's clock and the Ranked page; the time is counted here, each second, from the server's seconds at the last answer.
+  const queueOn = () => !!(S.queue && S.queue.queued);
+  const queueSecs = () => (queueOn() ? Math.max(0, Math.floor((Date.now() - (S.queueSince || Date.now())) / 1000)) : 0);
+  const queueClock = () => { const s = queueSecs(); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const queueSubText = () => { const q = S.queue || {}; return `${queueClock()} · ${q.in_queue || 1} in the queue · ratings within ${q.window || 200}`; };
+  function queueSet(q) {  // the search as the server says it stands (null or not queued: out of it)
+    clearInterval(S.queueTick);
+    if (q && q.queued) {
+      S.queue = q;
+      S.queueSince = Date.now() - (q.seconds || 0) * 1000;
+      S.queueTick = setInterval(() => {
+        if (!queueOn()) return clearInterval(S.queueTick);
+        document.querySelectorAll("[data-qsub]").forEach((n) => { n.textContent = (n.dataset.qsub === "dock" ? "Ranked 1v1 · " : "") + queueSubText(); });
+        document.querySelectorAll("[data-qtab]").forEach((n) => { n.textContent = queueClock(); });
+      }, 1000);
+    } else S.queue = null;
+    clearInterval(S.queueTimer);
+    if (queueOn()) S.queueTimer = setInterval(queuePoll, 3000);
+  }
   function queueHtml() {
     if (!Api.onlineQueue) return "";
     const q = S.queue;
     const ok = ready(onlineEngine());
     if (q && q.queued) {
-      const s = q.seconds || 0;
-      return `<div class="net-card"><div class="row" style="justify-content:space-between; gap:12px"><div><div class="lbl">Ranked 1v1</div><b>Looking for an opponent…</b> <span class="muted">${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} · ${q.in_queue || 1} in the queue · ratings within ${q.window || 200}</span></div>
+      return `<div class="net-card" data-searching="1"><div class="row" style="justify-content:space-between; gap:12px"><div><div class="lbl">Ranked 1v1</div><b>Looking for an opponent…</b> <span class="muted" data-qsub="1">${queueSubText()}</span></div>
         <button type="button" class="btn" id="queueLeave">Cancel</button></div></div>`;
     }
     return `<div class="net-card"><div class="row" style="justify-content:space-between; gap:12px; flex-wrap:wrap"><div><div class="lbl">Ranked 1v1</div><span class="muted">An opponent near your rating, on one of the game's two-player maps; a rated game. ${S.me && S.me.rated ? `Your rating: <b>${S.me.rating}</b>.` : ""}</span></div>
@@ -3753,27 +3927,26 @@
     const game = { engine: (onlineEngine() || {}).id || S.engine, fullscreen: S.fullscreen, size: S.size, faction: myFaction() };
     const r = await Api.onlineQueue(join, game);
     if (!r.ok) return toast(plainError(r.error, "That didn't work."), 6000);
-    S.queue = join ? { queued: true, seconds: 0, in_queue: r.in_queue } : null;
+    queueSet(join ? { queued: true, seconds: 0, in_queue: r.in_queue } : null);
     if (r.in_queue != null) S.queueInfo = { in_queue: r.in_queue };
-    clearInterval(S.queueTimer);
-    if (join) S.queueTimer = setInterval(queuePoll, 3000);
     drawOnline(true);
+    drawDock();
   }
   async function queuePoll() {
     const game = { engine: (onlineEngine() || {}).id || S.engine, fullscreen: S.fullscreen, size: S.size };
     const r = await Api.onlineQueuePoll(game);
     if (!r.ok) return;
     if (r.matched) {
-      clearInterval(S.queueTimer);
-      S.queue = null;
+      queueSet(null);
       toast("Match found: into its lobby", 5000);
       notify("Reforged", tr("Match found: your ranked game is starting"));
       if (S.view !== "multiplayer") go("multiplayer");
       return refreshOnline(true);
     }
-    S.queue = r.queued ? r : null;
+    const was = queueOn();
+    queueSet(r.queued ? r : null);
     if (r.in_queue != null) S.queueInfo = { in_queue: r.in_queue };
-    if (!r.queued) clearInterval(S.queueTimer);
+    if (was !== queueOn()) drawDock();
     if (S.view === "multiplayer") drawOnline(false);
   }
   // (a ranked lobby: the host's launcher launches it as soon as both are Ready, nobody clicks)

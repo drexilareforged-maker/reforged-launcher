@@ -642,6 +642,10 @@
   "You're ready. Waiting for the host to launch.": "Вы готовы. Ждём, когда хост запустит игру.",
   "Press Ready below when you're set.": "Когда будете готовы, нажмите «Готов» внизу.",
   "Close the maps": "Закрыть карты",
+  "Cancel search": "Отменить поиск",
+  "Searching for a ranked game": "Идёт поиск рейтинговой игры",
+  "Searching for a match": "Идёт поиск соперника",
+  "Standard: no restrictions": "Стандарт: без ограничений",
   "Change map": "Сменить карту",
   "The mods in this battle: you pick, every player needs them": "Моды в этом бою: выбираете вы, они нужны каждому игроку",
   "The mods the host picked": "Моды, выбранные хостом",
@@ -1794,7 +1798,18 @@
   "Fractal land": "Фрактальная суша",
   "Fractal plateau": "Фрактальное плато",
   "Fractal navy": "Фрактальное море",
-  "Setons": "Setons"
+  "Setons": "Setons",
+  "Other games": "Другие игры",
+  "No other open game right now.": "Других открытых игр сейчас нет.",
+  "Battles to watch live": "Бои, которые можно смотреть",
+  "Live soon": "Скоро в эфире",
+  "Watch it live, a few minutes behind": "Смотреть бой в эфире, с задержкой в несколько минут",
+  "It can be watched a few minutes after its start": "Смотреть можно через несколько минут после начала боя",
+  "A battle under way: watched a few minutes behind": "Бой идёт: показ с задержкой в несколько минут",
+  "Its details, in the games list": "Подробности — в списке игр",
+  "Leave my lobby and join": "Выйти из лобби и войти",
+  "Leave your lobby, then join this one": "Выйти из своего лобби и войти в это",
+  "Show": "Показать"
  },
  "patterns": {
   "Map: {x}": "Карта: {x}",
@@ -1918,6 +1933,8 @@
   "Start {#n}": "Позиция {n}",
   "{#a} armies, {#b} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.": "Армий: {a}, из них ИИ: {b} — как на странице «Схватка». Карту и армии можно поменять в лобби.",
   "{#n} in the queue now": "в очереди сейчас: {n}",
+  "Standard: {x}": "Стандарт: {x:t}",
+  "{#n} more in Browse games.": "Ещё {n} — в списке игр.",
   "Watched {x} behind, so watching tells nobody what the other side is doing now.": "Показ идёт с задержкой {x:t}, поэтому наблюдение не выдаёт, что сейчас делает другая сторона.",
   "{#n} minutes": "{n} {n|минуту|минуты|минут}",
   "({x} behind, so watching tells nobody what the other side is doing now)": "(задержка {x:t}, поэтому наблюдение не выдаёт, что сейчас делает другая сторона)",
@@ -1938,6 +1955,7 @@
   "Your router's internet address ({x}) is itself behind another router or your provider's, so a friend can't reach it from the internet. Use an online lobby instead: it goes through the server.": "Интернет-адрес вашего роутера ({x}) сам находится за другим роутером или за роутером провайдера, поэтому друг не достучится до него из интернета. Используйте сетевое лобби: оно идёт через сервер.",
   "Getting {x} from the map vault…": "Загружаем «{x}» из хранилища карт…",
   "{#a}:{#b} · {#n} in the queue · ratings within {#r}": "{a}:{b} · в очереди: {n} · разброс рейтинга {r}",
+  "Ranked 1v1 · {#a}:{#b} · {#n} in the queue · ratings within {#r}": "Рейтинговые 1 на 1 · {a}:{b} · в очереди: {n} · разброс рейтинга {r}",
   "{#h} player, {#a} AI, {#o} open start": "{h} {h|игрок|игрока|игроков}, {a} ИИ, {o} {o|свободная позиция|свободные позиции|свободных позиций}",
   "{#h} player, {#a} AI, {#o} open starts": "{h} {h|игрок|игрока|игроков}, {a} ИИ, {o} {o|свободная позиция|свободные позиции|свободных позиций}",
   "{#h} player, {#a} AI, {#o} open start{x}": "{h} {h|игрок|игрока|игроков}, {a} ИИ, {o} {o|свободная позиция|свободные позиции|свободных позиций}{x:t}",
@@ -2216,7 +2234,8 @@
    "Open": "Свободные"
   },
   ".gc-tags": {
-   "Build {x}": "Сборка {x}"
+   "Build {x}": "Сборка {x}",
+   "Live": "Трансляция"
   },
   ".chat-who": {
    "You": "Вы"

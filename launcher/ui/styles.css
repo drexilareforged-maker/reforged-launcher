@@ -1303,3 +1303,45 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 
 /* Survival (2026-12-19): the line under the Survival options */
 .survival-note { margin: 6px 0 2px; padding: 6px 8px; border-left: 3px solid var(--accent, #3b82f6); background: rgba(127, 127, 127, 0.1); font-size: 12px; line-height: 1.4; }
+
+/* Lobby (2026-12-19, lobby5): PR-106 names in the player's colour; PR-107 a setting off the standard; PR-117 the ranked search; PR-108 the host form's maps */
+.cn { color: var(--nc); text-shadow: -1px 0 1px #000, 1px 0 1px #000, 0 -1px 1px #000, 0 1px 1px #000, 0 0 3px rgba(0, 0, 0, 0.8); }
+.cn.dark { padding: 0 5px; border-radius: 3px; background: rgba(232, 238, 252, 0.93); text-shadow: none; }
+.cn button.link, .ls-who .cn button.link, .lobby-members .lm .cn button.link { color: inherit; font-weight: 600; }
+.ls-name select.cn { color: var(--nc); font-weight: 600; }
+.ls-name select.cn option, .ls-name select.cn optgroup { color: var(--text); text-shadow: none; background: var(--bg-2, #0d1626); font-weight: 400; }
+.chat-log .cl b .cn { font-weight: 600; }
+.lo-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--cyan); transform: rotate(45deg); vertical-align: 1px; flex: none; }
+.lo-row[data-changed] { cursor: help; }
+.mp-count.mp-search { border-color: rgba(63, 140, 255, 0.55); color: var(--cyan); animation: led-pulse 1.4s ease-in-out infinite; }
+.host-maps { margin: 8px 0 4px; }
+.host-maps input[type="search"] { width: 100%; margin-bottom: 8px; }
+.host-maps .faint { margin-top: 6px; }
+.host-maps .lobby-map-grid { max-height: 260px; overflow: auto; }
+.ls-name select.cn.dark { background: rgba(232, 238, 252, 0.93); text-shadow: none; }
+
+/* Lobby (2026-12-19, lobby6): PR-109 the games list inside a lobby's page; PR-110 battles to watch in Custom games */
+.lobby-games .panel-head .tag { min-width: 22px; text-align: center; }
+.lobby-games .panel-body { padding-top: 10px; }
+.lobby-games .mp-empty { padding: 16px 12px; }
+.lobby-games .mp-empty p { margin: 0; }
+.lg-list { display: grid; gap: 6px; }
+.lg-row { display: flex; align-items: stretch; gap: 8px; border: 1px solid var(--line); background: var(--bg-1); }
+.lg-row:hover { border-color: var(--cyan-2); }
+.lg-row.playing { box-shadow: inset 3px 0 0 var(--cyan-2); }
+.lg-main { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto; align-items: center; justify-items: start; gap: 2px 12px; padding: 7px 10px; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.lg-main.static { cursor: default; }
+.lg-main:focus-visible { outline: 2px solid var(--mag); outline-offset: -2px; }
+.lg-title { font-family: var(--font-head); font-size: 14px; font-weight: 600; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-sub { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-seats { justify-self: end; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.lg-row > .btn, .lg-row > .lg-wait { align-self: center; margin-right: 10px; white-space: nowrap; font-size: 11.5px; }
+.lg-more { margin: 8px 0 0; font-size: 12px; }
+/* a battle card's Watch live, in the games list (a span: the card is a button) */
+.gc-watch { padding: 1px 8px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bg-0); background: var(--cyan); border: 1px solid var(--cyan); white-space: nowrap; cursor: pointer; }
+.gc-watch:hover { background: #fff; }
+.gc-watch.wait { color: var(--text-2); background: transparent; border-color: var(--line-2); cursor: default; }
+.mp-sep { grid-column: 1 / -1; margin-top: 6px; font-family: var(--font-head); font-size: 11px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--mag); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.mp-list.list .gc-watch { margin-left: 0; }
+@media (max-width: 760px) { .lg-main { grid-template-columns: minmax(0, 1fr) auto; } .lg-main .gc-tags { grid-column: 1 / -1; } }
+#mpBrowse .mp-count { display: inline-block; margin-left: 8px; vertical-align: middle; }
