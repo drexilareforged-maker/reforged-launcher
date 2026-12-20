@@ -39,6 +39,7 @@ mod units;
 mod upnp;
 mod vaultmods;
 mod vaultupdates;
+mod survival;
 
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
@@ -2664,6 +2665,8 @@ fn main() {
                                                  mods_hidden, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
                                                  vaultmods::vault_mod_remove,
+                                                 survival::survival_get, survival::survival_launched, survival::survival_state, survival::survival_forget,
+                                                 survival::survival_send, survival::survival_replay_get,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,
                                                  diag::report_save, diag::content_file, diag::content_file_path, diag::routes_info,
                                                  communityvault::cv_info, communityvault::cv_status, communityvault::cv_mods, communityvault::cv_lookup,

@@ -57,7 +57,7 @@
   // (new armies' colours, the original game's ten first, LAUNCHER_DATA.colors: blue, red, green, gold, violet, sea green,
   // ...; then the free ones, ours among them)
   const DEFAULT_COLORS = [3, 1, 2, 4, 10, 9, 5, 8, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
-  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", settings: "Settings", about: "About", patch: "Patch notes", credits: "Credits" };
+  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", survival: "Reforged Survival", settings: "Settings", about: "About", patch: "Patch notes", credits: "Credits" };
   // The one engine games start on (requested: the engine fixed, with no choice offered): our own build.
   // There is no picker; other manifests (a developer's PC has some) are never offered.
   const ENGINE = "fa-remaster-fork";
@@ -399,6 +399,9 @@
         </div>
       </div>`;
     },
+
+    // (launcher 0.23.0, rsurv1: Reforged Survival, drawn by survival.js)
+    survival() { return window.Survival ? Survival.view() : ""; },
 
     play() {
       fitSlots();
@@ -1154,9 +1157,10 @@
     patch: SVG(`<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 12h7M9 15.5h7M9 9h3"/>`),
     about: SVG(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.5"/>`),
     credits: SVG(`<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>`),
+    survival: SVG(`<path d="M4 18a8 8 0 0 1 16 0z"/><path d="M8.5 18a3.5 3.5 0 0 1 7 0"/><path d="M12 6.5V4M5.6 9.4 4 8M18.4 9.4 20 8"/>`),
     settings: SVG(`<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>`),
   };
-  const SB_GROUPS = [["Play", ["home", "play", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods"]], ["Reforged", ["patch", "about", "credits"]]];
+  const SB_GROUPS = [["Play", ["home", "play", "survival", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods"]], ["Reforged", ["patch", "about", "credits"]]];
   function drawSidebar() {
     // (vault5, 0.22.3: Maps and Mods are the Map Vault and the Mod Vault; the mods window is only in a game's setup)
     const item = (k) => `<button type="button" class="nav sb-item" data-view="${k}" title="${TITLES[k]}">${SB_ICONS[k]}<span class="sb-label">${TITLES[k]}</span>${k === "chat" ? `<span class="nav-badge" id="chatBadge" hidden></span>` : `<span class="sb-count" id="sbCount-${k}" hidden></span>`}</button>`;
@@ -1307,7 +1311,8 @@
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
     render();
     if (view === "chat") chatEnter();
-    if (view === "maps" || view === "play") checkMaps(true);  // ([B1] 0.18.5: maps added to the folder meanwhile)
+    if (view === "maps" || view === "play" || view === "survival") checkMaps(true);  // ([B1] 0.18.5: maps added to the folder meanwhile)
+    if (view === "survival" && window.Survival) Survival.enter();
     if (view === "play") {  // (mods added to the folder meanwhile)
       Api.mods().then((mods) => {
         const changed = JSON.stringify(mods) !== JSON.stringify(S.mods);
@@ -5098,6 +5103,11 @@
       afterInstall: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); S.mods = await Api.mods(); drawMods(); render(); } });
   }
   // ---- (vault5, 0.22.3) update notices for what came from the vault: vaultupd.js asks, draws and applies; these are its hooks ----
+  // ---- (launcher 0.23.0, rsurv1) the Reforged Survival tab: survival.js draws it and starts its games; these are its hooks ----
+  if (window.Survival) {
+    Survival.init({ S, Api, toast, render, plainError, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS,
+      refreshLists: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); } });
+  }
   if (window.VaultUpd) {
     VaultUpd.init({ S, Api, toast, render, plainError, setCount,
       // (an update of the signed mod vault's: its own download job, watched by watchVaultMod; the notice waits for it)
