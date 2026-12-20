@@ -123,6 +123,13 @@ pub fn transport_code(t: &ureq::Transport) -> &'static str {
     }
 }
 
+/// (lobby8) Whether a failed call may be tried again: its connection failed (a name lookup, a reset or cut connection, a
+/// TLS failure that is not the certificate, a server busy: RF-201, 202, 204, 205). The certificate (RF-203) and the
+/// server's own refusals (no code) are not.
+pub fn retryable(e: &str) -> bool {
+    matches!(code_of(e), Some("RF-201") | Some("RF-202") | Some("RF-204") | Some("RF-205"))
+}
+
 fn tls_code(e: &rustls::Error) -> &'static str {
     use rustls::CertificateError as C;
     match e {
@@ -440,6 +447,34 @@ impl Api {
         })
     }
 
+    /// (lobby8) A JSON call that is tried again while the CONNECTION fails: a TLS handshake cut ("tls connection init
+    /// failed: unexpected end of file", players' report 17.12), a reset, a time-out, a server busy for a moment (RF-201,
+    /// RF-202, RF-204, RF-205). `waits` is the pause before each further try; `note(try, tries, why)` is told before each
+    /// pause. What the server itself refused, and a certificate that is not ours (RF-203), come back at once. After the
+    /// last try the error keeps its code and says how many tries it took.
+    pub fn call_retry(&self, method: &str, path: &str, token: Option<&str>, body: Option<&Value>, waits: &[Duration], note: &mut dyn FnMut(usize, usize, &str)) -> Result<Value, String> {
+        let tries = waits.len() + 1;
+        let mut last = String::new();
+        for k in 0..tries {
+            match self.call(method, path, token, body) {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    if !retryable(&e) {
+                        return Err(e);
+                    }
+                    last = e;
+                    if let Some(w) = waits.get(k) {
+                        note(k + 1, tries, &last);
+                        std::thread::sleep(*w);
+                    }
+                }
+            }
+        }
+        let code = code_of(&last).unwrap_or("RF-202").to_string();
+        let detail = last.split_once('|').map(|x| x.1).unwrap_or(&last).to_string();
+        Err(coded(&code, format!("{} (tried {} times)", detail, tries)))
+    }
+
     /// (launcher 0.18.3) A request whose answer is only looked at: its status whatever it is, its Date and Location
     /// headers; Err only when no answer came (coded)
     pub fn probe(&self, method: &str, url_or_path: &str) -> Result<Probe, String> {
@@ -661,5 +696,71 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), body, "carried on from byte 400");
         assert_eq!(hex(&sha), hex(&Sha256::digest(&body)), "its digest is the whole file's");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // (lobby8) The server's start check is tried again when the connection is cut (a TLS handshake that ends at once, as in
+    // players' report 17.12): two connections closed with nothing sent, then the answer; a server that never answers is
+    // given up on with its code and the number of tries; the server's own refusal is not tried again
+    #[test]
+    fn start_check_is_retried() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            for round in 0..3 {
+                let (mut s, _) = l.accept().unwrap();
+                if round < 2 {
+                    drop(s); // (cut at once, nothing sent)
+                    continue;
+                }
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let j = "{\"relay_port\":16501}";
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", j.len(), j).as_bytes());
+            }
+        });
+        let api = Api::with(&format!("http://127.0.0.1:{}", port), "", Duration::from_secs(2), Duration::from_secs(2)).unwrap();
+        let mut told = Vec::new();
+        let v = api.call_retry("GET", "/api/v1/info", None, None, &[Duration::from_millis(10), Duration::from_millis(10), Duration::from_millis(10)], &mut |k, n, _| told.push((k, n))).unwrap();
+        t.join().unwrap();
+        assert_eq!(v["relay_port"], 16501);
+        assert_eq!(told, vec![(1, 4), (2, 4)], "each retry is told before its pause");
+        // nobody listens: every try fails, the code is kept and the tries counted
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = free.local_addr().unwrap().port();
+        drop(free);
+        let api = Api::with(&format!("http://127.0.0.1:{}", dead), "", Duration::from_secs(2), Duration::from_secs(2)).unwrap();
+        let mut n = 0;
+        let e = api.call_retry("GET", "/api/v1/info", None, None, &[Duration::from_millis(5), Duration::from_millis(5)], &mut |_, _, _| n += 1).unwrap_err();
+        assert_eq!(code_of(&e), Some("RF-202"), "{}", e);
+        assert!(e.contains("(tried 3 times)"), "{}", e);
+        assert_eq!(n, 2);
+        // the server's own refusal (a 4xx with its reason) comes back at once, once
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let j = "{\"error\":\"Sign in first.\"}";
+            let _ = s.write_all(format!("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", j.len(), j).as_bytes());
+        });
+        let api = Api::with(&format!("http://127.0.0.1:{}", port), "", Duration::from_secs(2), Duration::from_secs(2)).unwrap();
+        let mut n = 0;
+        let e = api.call_retry("GET", "/api/v1/info", None, None, &[Duration::from_millis(5)], &mut |_, _, _| n += 1).unwrap_err();
+        t.join().unwrap();
+        assert_eq!((e.as_str(), n), ("Sign in first.", 0));
+        assert!(retryable("RF-202|x") && retryable("RF-205|x") && !retryable("RF-203|x") && !retryable("Sign in first."));
     }
 }

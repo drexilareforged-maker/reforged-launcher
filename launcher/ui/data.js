@@ -119,6 +119,13 @@ window.LAUNCHER_DATA = {
     { key: "SC64AITakeover", label: "When a player leaves", group: "Game", def: "on", online: true, reforged: true, since: 51,
       help: "An AI takes over the army of a player who leaves or loses their connection. A teammate takes over: a teammate still in the game commands it beside their own army (buttons at the top of the screen, or a click on its line in the score board, switch between the armies); with no teammate left an AI takes over. Either way a player who rejoins gets their army back. Or their army is defeated (the game's own rule).",
       values: [["on", "An AI takes over"], ["teammate", "A teammate takes over", 54, "reforged"], ["off", "Their army is defeated"]] },
+    // (net1, 2026-12-19, players' suggestion "return to the game": rejoining by replaying the whole game at game speed was too
+    // slow for a 30-50 minute game. Game ui-75: a player coming back catches up with the replay as fast as the PC goes, with
+    // a progress bar, while the others play on, and asks to be let in when it is nearly there, so that the others wait a
+    // moment at most. Off: the old way, the others wait for the whole catch-up. A Vanilla game does not have it: `reforged`)
+    { key: "ReforgedFastRejoin", label: "Fast rejoin", group: "Game", def: "on", online: true, reforged: true, since: 75,
+      help: "A player who comes back into the game catches up with it as fast as their PC can, with a progress bar, while the others keep playing, and is let in when they are nearly there, so that the others wait a moment at most. Off: the game waits for them from the start of the catch-up.",
+      values: [["on", "On"], ["off", "Off"]] },
     // (ours, 2026-12-01: the fork's data/fixes-stock aibrain.lua hook)
     { key: "ReforgedShare", label: "Share on defeat", group: "Game", def: "allies", reforged: true,
       help: "What becomes of a defeated player's units (never the commander, nor walls): given to a teammate still in the game. Given until death: what they lent to teammates dies with them, what teammates lent them goes back, the rest is destroyed. Partial: their structures and engineers go to a teammate, the rest is destroyed. Traitors: everything goes to whoever killed them. Defectors: to an enemy still in the game. Civilians: to the map's civilians. Or everything is destroyed, as in the original game.",
@@ -201,6 +208,10 @@ window.LAUNCHER_DATA = {
       values: [["all", "All edges"], ["far", "Far side"], ["random", "Random"]] },
     { key: "ReforgedSurvivalNests", label: "Nests", group: "Survival", def: "on", since: 71, reforged: true, needs: ["ReforgedSurvival", "on"],
       help: "Enemy forts near the edge that add units to every wave. Destroying one makes later waves weaker. Off: the waves are the same all game.",
+      values: [["on", "On"], ["off", "Off"]] },
+    // (Survival second round, 2026-12-19: sent from game build ui-75 on (the first after the ui-74 freeze), the one with the squads, the enemy sites and adaptive waves)
+    { key: "ReforgedSurvivalAdaptive", label: "Adaptive difficulty", group: "Survival", def: "on", since: 75, reforged: true, needs: ["ReforgedSurvival", "on"],
+      help: "The waves follow how the players are doing: a little smaller when they struggle, a little bigger when they have it easy. The enemy never gives up. The wave panel shows the change.",
       values: [["on", "On"], ["off", "Off"]] },
   ],
 
@@ -302,7 +313,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-73", build: "6f83f4b7", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-75", build: "a8b92179", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 

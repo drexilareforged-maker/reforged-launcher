@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "fa-remaster-fork-test",
   "name": "Supreme Commander Reforged (test build)",
-  "version": "ui-73",
+  "version": "ui-75",
   "bits": 64,
   "license": "MIT",
   "default": false,

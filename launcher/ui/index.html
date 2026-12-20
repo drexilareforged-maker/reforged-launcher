@@ -109,6 +109,17 @@
     </form>
   </dialog>
 
+  <dialog id="buildDialog" aria-labelledby="buildTitle">
+    <form method="dialog" class="dlg">
+      <h2 id="buildTitle">This game runs another build</h2>
+      <p class="muted" id="buildText"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="buildNo">Cancel</button>
+        <button type="button" class="btn" id="buildJoin">Join anyway</button>
+        <button type="button" class="btn primary" id="buildUpdate">Update the game, then join</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="watchDialog">
     <form method="dialog" class="dlg">
       <h2>This game allows no observers</h2>

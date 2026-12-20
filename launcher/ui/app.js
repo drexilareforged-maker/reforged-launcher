@@ -997,9 +997,13 @@
       // (launcher 0.18.4: a mod here in another version than the lobby's: Update when the vault has the lobby's)
       const diffs = lobbyModDiffs();
       const upd = (diffs.find((d) => d.vault) || {}).vault;
-      const button = fromVault && !me.ready ? { label: "Get it from the vault", vault: fromVault.folder }
+      // (lobby8: the game build differs from the lobby's: the update is the button when the launcher has it)
+      const gap = buildGap(l.version);
+      const button = gap && gap.update && !me.ready ? { label: "Update the game", update: "game" }
+        : fromVault && !me.ready ? { label: "Get it from the vault", vault: fromVault.folder }
         : upd && !me.ready ? { label: "Update", vault: upd.folder }
         : { label: me.ready ? "Not ready" : "Ready", id: "lobbyReady", disabled: missing.length > 0 && !me.ready };
+      if (gap && !me.ready) return { led: "warn", title: "Game build differs", sub: esc(buildGapText(gap)), button };
       if (diffs.length && missing.length === diffs.length && !me.ready) {
         const said = diffs.map((d) => d.text).join(" ");
         return { led: "warn", title: `RF-604 · ${RF.title("RF-604")}`, sub: esc(said), button, err: { code: "RF-604", detail: said, coded: true }, retry: "" };
@@ -1322,6 +1326,51 @@
   $("#titlebar").addEventListener("mousedown", dragWindow);
   $("#sbLogo").addEventListener("mousedown", dragWindow);  // (0.17: the side bar's logo drags it too)
 
+  // (lobby8) The host drags an army's marker on the lobby's map onto another start: the two swap places (an open start takes it).
+  // Pointer events, not the page's own drag and drop (the window may take that for a file drop). A press that moved is not a click.
+  let lobbyDrag = null;
+  document.addEventListener("pointerdown", (e) => {
+    const t = e.target.closest && e.target.closest("[data-ldrag]");
+    if (!t || e.button > 0) return;
+    const box = t.closest(".lobby-spots");
+    if (box) lobbyDrag = { k: +t.dataset.ldrag, el: t, box, x: e.clientX, y: e.clientY, moved: false };
+  });
+  const dragNear = (d, e) => {
+    let best = null, bd = 26;
+    for (const n of d.box.querySelectorAll("[data-lspot]")) {
+      if (+n.dataset.lspot === d.k) continue;
+      const r = n.getBoundingClientRect(), dist = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+      if (dist < bd) { bd = dist; best = n; }
+    }
+    return best;
+  };
+  document.addEventListener("pointermove", (e) => {
+    const d = lobbyDrag;
+    if (!d) return;
+    if (!d.moved) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+      d.moved = true; S.dragging = true; d.el.classList.add("dragging");
+      try { d.el.setPointerCapture(e.pointerId); } catch (x) { /* the move events still come */ }
+    }
+    const r = d.box.getBoundingClientRect();
+    d.el.style.left = (((e.clientX - r.left) / r.width) * 100).toFixed(2) + "%";
+    d.el.style.top = (((e.clientY - r.top) / r.height) * 100).toFixed(2) + "%";
+    const near = dragNear(d, e);
+    if (d.hot !== near) { if (d.hot) d.hot.classList.remove("hover"); d.hot = near; if (near) near.classList.add("hover"); }
+  });
+  const dragEnd = (e) => {
+    const d = lobbyDrag;
+    lobbyDrag = null;
+    if (!d || !d.moved) return;
+    S.dragging = false; S.noClickUntil = Date.now() + 350;
+    const near = e.type === "pointerup" ? dragNear(d, e) : null, slots = (S.online && S.online.lobby && S.online.lobby.setup.slots) || [];
+    const to = near ? +near.dataset.lspot : -1;
+    if (to >= 0 && slots[d.k] && slots[to]) lobbyChange({ swap: [slots[d.k].spot, slots[to].spot] }, false);
+    else render();
+  };
+  document.addEventListener("pointerup", dragEnd);
+  document.addEventListener("pointercancel", dragEnd);
+  document.addEventListener("click", (e) => { if (S.noClickUntil && Date.now() < S.noClickUntil) { e.stopPropagation(); e.preventDefault(); S.noClickUntil = 0; } }, true);
   document.addEventListener("click", async (e) => {
     if (e.target.id === "onSignout") { e.preventDefault(); return onlineDo("signout"); }  // (a link, not a button)
     if (e.target.id === "forgotToggle") { e.preventDefault(); S.forgot = !S.forgot; return drawOnline(true); }
@@ -1510,6 +1559,7 @@
     if (t.dataset.lpaintspot !== undefined) return lobbyChange({ slot: +t.dataset.lpaintspot, team: S.paint }, false);
     if (t.dataset.lstarts) return lobbyChange({ starts: t.dataset.lstarts }, false);
     if (t.id === "lobserve") return lobbyChange({ observe: true }, true);
+    if (t.id === "lobbyAllOpts") { lobbyAllOpts(!lobbyAllOpts()); return render(); }
     if (t.dataset.lfaction !== undefined) {
       const sl = S.online.lobby.setup.slots[+t.dataset.lslot];
       if (sl && sl.kind === "player" && sl.user === S.online.me) {  // (PR-105: the player's own pick is remembered, and is their Skirmish start's too)
@@ -1897,16 +1947,55 @@
     ? `<b class="${cls}" title="Rating, rounded to 100">${r100(x.rating)}</b> <span class="faint ls-games" title="Rated games played">${x.rated} game${x.rated === 1 ? "" : "s"}</span>`
     : `<span class="faint" title="No rated game yet">Unrated</span>`;
   const lobbyMe = () => lobbyMember(S.online.me) || {};
+  // (lobby8: whether the full list of settings is open in the lobby; null until the player chooses: then the host sees it, a guest does not)
+  const lobbyAllOpts = (v) => { if (v === undefined) return store.get("lobbyAllOpts", null); store.set("lobbyAllOpts", !!v); return !!v; };
   const aiName = (key) => (D.ais.find((a) => a.key === key) || { name: "AI" }).name;
+  // ---- (lobby8) WHO is missing what: each member's launcher says what its PC lacks for the lobby (server 0.7.9: the member's
+  // "need": { map, mods[], how: "vault" | "host" | "", pct }); the lobby shows it on the member's card, in the host's bar and
+  // in the sentence that says why Launch waits. A member's game build that is not the lobby's is said in plain words, with
+  // the update offered to the player it is true of. ----
+  // (the game build this PC has against another: null when they are the same, or either is unknown)
+  function buildGap(theirs) {
+    const mine = (S.online && S.online.game) || "";
+    if (!theirs || !mine || theirs === mine) return null;
+    const num = (s) => { const m = /(\d+)\s*$/.exec(String(s)); return m ? +m[1] : null; };
+    const a = num(mine), b = num(theirs);
+    const g = S.update && S.update.configured && !S.update.dev ? S.update.game : null;
+    // (older: this PC's build is behind; update: the update the launcher already knows is at least the other's build)
+    return { mine, theirs, older: a != null && b != null ? a < b : null, update: !!(g && a != null && b != null && a < b && num(g.version) != null && num(g.version) >= b), newest: g ? g.version : "" };
+  }
+  // (a plain sentence for this PC's own gap)
+  const buildGapText = (gap) => (gap.older === false
+    ? `This game runs build ${gap.theirs}; yours is newer (${gap.mine}). The host needs to update their game: players on different builds cannot start together.`
+    : `Your game is build ${gap.mine}; this game runs build ${gap.theirs}. ${gap.update ? "Update your game first (the button here), then you can get ready." : "Press Check for updates, then Continue: players on different builds cannot start together."}`);
+  // What a member of the lobby lacks, from their launcher: [{ kind: "map" | "mod" | "build" | "modver", text, tip }]
+  function memberNeeds(m) {
+    const l = S.online.lobby, out = [];
+    const n = m && m.need;
+    if (n && n.map) out.push({ kind: "map", text: "Missing the map", tip: `${m.name} doesn't have this map yet.` });
+    if (n && n.mods && n.mods.length) {
+      const names = n.mods.join(", ");
+      out.push({ kind: "mod", text: n.mods.length === 1 ? `Missing mod ${n.mods[0]}` : `Missing ${n.mods.length} mods`, tip: `${m.name} is missing: ${names}.` });
+    }
+    if (m && l.version && m.version !== l.version) out.push({ kind: "build", text: `Game ${m.version || "?"}`, tip: `${m.name}'s game is build ${m.version || "unknown"}; this lobby runs build ${l.version}. They need to update their game before the start.` });
+    lobbyModNotes().filter((d) => m && d.id === m.id).forEach((d) => out.push({ kind: "modver", text: d.newer ? "Newer mod" : "Mod out of date", tip: d.text }));
+    return out;
+  }
   function lobbyProblems(l) {
     const st = l.setup;
     const out = [];
     if (st.slots.filter((x) => x.kind === "player" || x.kind === "ai").length < 2) out.push("A battle needs two armies: add an AI or wait for a player.");
+    // (lobby8: who lacks the map or a mod, by name, before the general "waiting")
+    const others = l.members.filter((m) => m.id !== l.host_id);
+    const lack = others.map((m) => ({ m, n: memberNeeds(m).filter((x) => x.kind === "map" || x.kind === "mod") })).filter((x) => x.n.length);
+    lack.forEach(({ m, n }) => n.forEach((x) => out.push(`${m.name} is missing ${x.kind === "map" ? "the map" : x.text.replace(/^Missing /, "")}.`)));
     // (0.18.4: a member whose copy of a lobby mod differs, as their launcher said in the lobby chat)
     lobbyModNotes().forEach((n) => out.push(n.text));
-    const waiting = l.members.filter((m) => m.id !== l.host_id && !m.ready).map((m) => m.name);
+    const lacking = new Set(lack.map((x) => x.m.id));
+    const waiting = others.filter((m) => !m.ready && !lacking.has(m.id)).map((m) => m.name);
     if (waiting.length) out.push(`Waiting for ${waiting.join(", ")} to press Ready.`);
-    l.members.filter((m) => l.version && m.version !== l.version).forEach((m) => out.push(`${m.name} has game version ${m.version || "unknown"}, you ${l.version}.`));
+    // (lobby8: a member on another game build: said plainly, with what to do, not as the game's "differs" at the start)
+    others.filter((m) => l.version && m.version !== l.version).forEach((m) => out.push(`${m.name}'s game is build ${m.version || "unknown"}; this lobby runs build ${l.version}. They need to update their game before the start.`));
     if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : "You don't have this map.");  // ([mapgen] 0.19.0)
     if (st.resume && !l.save_ready) out.push("The saved game is still going to the server.");
     return out;
@@ -1967,29 +2056,31 @@
     // (the armies by team, each team a column; the open and closed starts under them)
     const armies = st.slots.map((x, i) => [x, i]).filter(([x]) => isArmy(x));
     const keys = [...new Set(armies.map(([x]) => x.team || 0))].sort((a, b) => (a || 9) - (b || 9));
-    const cols = keys.map((k) => `<div class="lt-col" data-team="${k}"><div class="pt-head">${k ? "Team " + k : keys.length === 1 ? "Free for all" : "No team"}</div>${armies.filter(([x]) => (x.team || 0) === k).map(([x, i]) => lobbySlotCard(x, i, host, starting)).join("")}</div>`).join("");
+    const cols = keys.map((k) => `<div class="lt-col" data-team="${k}"><div class="pt-head">${k ? "Team " + k : keys.length === 1 ? "Free for all" : "No team"}</div><div class="lt-cards">${armies.filter(([x]) => (x.team || 0) === k).map(([x, i]) => lobbySlotCard(x, i, host, starting)).join("")}</div></div>`).join("");
     const open = st.slots.map((x, i) => [x, i]).filter(([x]) => !isArmy(x));
     const openHtml = open.length ? `<div class="lt-open"><div class="pt-head">Open starts</div><div class="lt-open-grid">${open.map(([x, i]) => lobbySlotCard(x, i, host, starting)).join("")}</div></div>` : "";
-    const armiesPanel = `<section class="panel lobby-armies" aria-label="Armies"><div class="panel-head"><span class="panel-title">Armies</span><span class="faint" style="font-size:12px">${armies.length} of ${st.slots.length} starts</span></div>
+    const armiesPanel = `<section class="panel lobby-armies" aria-label="Armies"><div class="panel-head"><span class="panel-title">Players</span><span class="faint" style="font-size:12px">${armies.length} of ${st.slots.length} starts${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
         <div class="panel-body"><div class="lobby-teams">${cols}</div>${openHtml}
-          ${watchers.length ? `<div class="lt-watch faint">Watching: <b>${watchers.map((u) => esc((lobbyMember(u) || {}).name || "?")).join(", ")}</b></div>` : ""}</div></section>`;
+          ${watchers.length ? `<div class="lt-watch faint">Watching: <b data-no-i18n>${watchers.map((u) => esc((lobbyMember(u) || {}).name || "?")).join(", ")}</b></div>` : ""}</div></section>`;
     // (the chat, with who is here: their ping and PC's speed, Host, Ready or not; the host's Remove)
-    const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${cnWrap(nameLink(x.name), memberColor(x.id))}</span>${x.rated ? rateHtml(x) : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${modTag(x)}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away, with the reason below (if any)">Remove</button>` : ""}</div>`).join("");
+    const members = l.members.map((x) => `<div class="lm"><span class="lm-name">${cnWrap(nameLink(x.name), memberColor(x.id))}</span>${x.rated ? rateHtml(x) : ""}${x.ping != null ? `<span class="faint" title="Trips to the server's relay">${x.ping} ms</span>` : ""}${x.cpu != null ? `<span class="faint" title="This PC's speed: a score its launcher measures (higher is faster)">CPU ${x.cpu}</span>` : ""}${x.id === l.host_id ? `<span class="tag mag">Host</span>` : x.ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`}${l.version && x.version !== l.version ? `<span class="tag soon">Game ${esc(x.version || "?")}</span>` : ""}${modTag(x)}${lobbyHost() && x.id !== l.host_id && !starting && !st.slots.some((y) => y.kind === "player" && y.user === x.id) ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away, with the reason below (if any)">Remove</button>` : ""}</div>`).join("");
     // (U1, 2026-12-11: the host's reason for sending a member away, told to that member alone; the last one is kept)
     const kickBox = lobbyHost() && !starting && l.members.some((x) => x.id !== l.host_id)
       ? `<div class="row lobby-kick"><input type="text" id="kickReason" maxlength="120" placeholder="Reason for removing someone (they are told)" value="${esc(S.kickReason || "")}" aria-label="Reason for removing someone"></div>` : "";
     const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" && modChatText(c) ? `<div class="cl info">${esc(modChatText(c))}</div>` : c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${cnWrap(esc(c.name), memberColorByName(c.name))}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
     const chatPanel = `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
-        <div class="panel-body"><div class="lobby-members">${members}</div>${kickBox}
+        <div class="panel-body"><div class="lobby-members">${members}</div>
           <div class="chat-log" id="chatLog" aria-live="polite">${chatLines}</div>
-          <div class="row lobby-say"><input type="text" id="lchat" placeholder="Say something to the lobby" maxlength="300" value="${esc(S.chatDraft || "")}" aria-label="Chat to the lobby"><button class="btn" id="lchatSend">Send</button></div></div></section>`;
+          <div class="row lobby-say"><input type="text" id="lchat" placeholder="Say something to the lobby" maxlength="300" value="${esc(S.chatDraft || "")}" aria-label="Chat to the lobby"><button class="btn" id="lchatSend">Send</button></div>${kickBox}</div></section>`;
     // (U2, 2026-12-11: the preview's large window, and its resource icons shown or hidden)
     const mapTools = m && m.preview ? `<div class="map-tools"><button type="button" class="btn ghost tiny" data-lbig="1" title="The map's preview large, with its starts">Large preview</button>${m.mass || m.hydro ? `<button type="button" class="btn ghost tiny" data-lres="1" aria-pressed="${!!S.showRes}" title="Mass points and hydrocarbon vents on the preview">${S.showRes ? "Hide resources" : "Show resources"}</button>` : ""}</div>` : "";
     // (U1, 2026-12-11: the host paints teams: a team picked here, then a click on each army's marker on the map puts it there)
     const paintBar = host && !starting && m && m.preview ? `<div class="paint-bar" role="group" aria-label="Paint teams"><span class="lobby-bar-lbl">Paint teams</span>${[[null, "Off"], [0, "FFA"], [1, "1"], [2, "2"], [3, "3"], [4, "4"]].map(([k, t]) => `<button type="button" class="btn tiny ${S.paint === k ? "primary" : "ghost"}" data-lpaint="${k === null ? "off" : k}" aria-pressed="${S.paint === k}" title="${k === null ? "Clicking a marker takes an open start" : k === 0 ? "Clicking an army's marker puts it on no team" : "Clicking an army's marker puts it on team " + k}">${t}</button>`).join("")}</div>` : "";
     // (U3, 2026-12-11: the game quality with Fixed starts and two teams, F-ui-125; or what the launch will draw)
     const quality = resume ? null : lobbyQuality(st);
-    const drawNote = resume ? "" : [LobbyTeams.drawn(options.TeamSpawn) ? "The start positions are drawn when the host launches." : "",
+    const ffaOnly = !resume && LobbyTeams.drawn(options.TeamSpawn) && !drawnNow(options.TeamSpawn, st.slots);
+    const drawNote = resume ? "" : [drawnNow(options.TeamSpawn, st.slots) ? "The start positions are drawn when the host launches." : "",
+      ffaOnly ? "Every army is on its own team, so there is nothing to balance: the starts stay as shown here." : "",
       options.LobbyRandomMap && options.LobbyRandomMap !== "off" ? "The map is drawn when the host launches." : ""].filter(Boolean).map((t) => `<span>${t}</span>`).join(" ");
     // (the map with its starts: an open one taken with a click)
     const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt="">${resourceMarks(m)}${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
@@ -2000,7 +2091,7 @@
           ${m ? `<div class="lobby-desc" data-no-i18n>${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
           ${mapTools}
           ${paintBar}
-          <div class="spot-hint">${host && !starting && S.paint != null ? "Click an army's marker to put it on the team you painted." : host && !starting ? "Numbers are teams. Click an open start to take it; click an army, then another start, to swap them; right-click a start to close or open it." : "Numbers are teams. Click an open start to take it."}</div></div></section>${bigMapHtml(m, st, starting)}`;
+          <div class="spot-hint">${host && !starting && S.paint != null ? "Click an army's marker to put it on the team you painted." : host && !starting ? "Numbers are teams. Click an open start to take it; drag an army onto another start to swap them (or click one, then the other); right-click a start to close or open it." : "Numbers are teams. Click an open start to take it."}</div></div></section>${bigMapHtml(m, st, starting)}`;
     // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
     const optRows = groups.map((g) => {
       // (flow fields, 2026-12-09: no Skirmish-only option in an online lobby)
@@ -2027,6 +2118,19 @@
         : d ? ` <span class="tag soon" title="${esc(d.text)}">You have version ${esc(d.have || "?")}</span>${d.vault && !starting ? ` <button type="button" class="btn primary tiny" data-vaultget="${esc(d.vault.folder)}" ${vJob ? "disabled" : ""}>Update</button>` : ""}` : "";
       return `<div class="pane-mod" data-lobbymod="${esc(x.uid)}"><b data-no-i18n>${esc(lobbyModName(x))}</b>${want ? ` <span class="faint">v${esc(want)}</span>` : ""}${mineTag}</div>`;
     }).join("");
+    // (lobby8: the rules at a glance: only what differs from the standard, the unit restrictions and the mods; "All settings" opens the
+    // full list below it (the host's choices are there). The host sees it open until they choose otherwise.)
+    const allOn = lobbyAllOpts() == null ? (host && !starting) : lobbyAllOpts();
+    const glance = optList(options.ReforgedMode).filter((x) => !x.skirmishOnly && optShown(x, options) && String(options[x.key]) !== String(x.def)).map((x) => {
+      const v = String(options[x.key]);
+      const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
+      const stdText = (x.values.find(([k]) => k === String(x.def)) || [x.def, x.def])[1];
+      return `<div class="rg-row" data-rg="${esc(x.key)}" title="${esc("Standard: " + stdText)}"><span class="rg-k">${esc(x.label)}</span><span class="rg-v">${esc(text)}</span></div>`;
+    });
+    if (rc.length) glance.push(`<div class="rg-row" data-rg="restrict"><span class="rg-k">Unit restrictions</span><span class="rg-v">${restrictLabelsHtml(rc)}</span></div>`);
+    if (modsN) glance.push(`<div class="rg-row" data-rg="mods"><span class="rg-k">Mods</span><span class="rg-v" data-no-i18n>${(st.mods || []).map((x) => esc(lobbyModName(x))).join(", ")}</span></div>`);
+    const rulesPanel = `<section class="panel lobby-rules" id="lobbyRules" aria-label="Rules at a glance"><div class="panel-head"><span class="panel-title">Rules at a glance</span><button type="button" class="btn tiny ${allOn ? "primary" : "ghost"}" id="lobbyAllOpts" aria-pressed="${allOn}" title="${allOn ? "Hide the full list of settings" : "Every setting of this game"}">All settings</button></div>
+        <div class="panel-body">${glance.length ? `<div class="rg-list">${glance.join("")}</div>` : `<p class="faint pane-p">The standard rules: nothing is changed.</p>`}${glance.length ? `<p class="faint rg-note">Only what differs from the standard is listed.</p>` : ""}</div></section>`;
     const optsPanel = `<section class="panel lobby-opts" aria-label="Options and mods"><div class="panel-head"><span class="panel-title">Options</span><span class="faint" style="font-size:12px">${host && !starting ? "Yours to set, as the host" : "Set by the host"}</span></div>
         <div class="panel-body"><div class="lo-list">${optRows}</div>${restrict}
           <div class="opt-group">Mods</div>${modList || `<p class="faint pane-p">None: the game as it is.</p>`}</div></section>`;
@@ -2035,7 +2139,7 @@
       ${starting ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
         <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}`;
     return `${pageHead(l.name || "Online game", note, right, marks, !!l.name)}${notes}${window.CVault ? CVault.lobbyNotice() : ""}${bar}${chooser}
-      <div class="lobby"><div class="lobby-main">${armiesPanel}${chatPanel}${starting || l.queue ? "" : `<section class="panel lobby-games" id="lobbyGames" aria-label="Other games">${lobbyGamesHtml()}</section>`}</div><div class="lobby-side">${mapPanel}${optsPanel}</div></div>`;
+      <div class="lobby l8">${armiesPanel}<div class="l8-mid">${mapPanel}${chatPanel}</div><div class="l8-low"><div class="l8-rules">${rulesPanel}${allOn ? optsPanel : ""}</div>${starting || l.queue ? "" : `<section class="panel lobby-games" id="lobbyGames" aria-label="Other games">${lobbyGamesHtml()}</section>`}</div></div>`;
   }
   // (lobby6, PR-109) The games list inside the lobby's page, so a host or a guest sees the open games, and the battles to
   // watch, without leaving their lobby: a short list kept fresh while it is on the page (refreshOnline asks the server every
@@ -2124,13 +2228,23 @@
     const colour = army ? (canFaction ? `<button class="swatch" data-lslot="${i}" data-lswatch="1" style="background:${D.colors[(x.color || 1) - 1]}" title="Colour: pick another" aria-label="Start ${x.spot}'s colour"></button>`
       : `<span class="swatch still" style="background:${D.colors[(x.color || 1) - 1]}" title="Colour ${x.color}"></span>`) : `<span class="swatch none" aria-hidden="true"></span>`;
     const rating = x.kind === "player" && x.user ? rateHtml(mem) : x.kind === "ai" ? `<span class="tag" title="A computer player">AI</span>` : "";
+    // (lobby8: the ready light: a lamp and its word; the host's is "Host")
+    const lamp = (cls, t, tip) => `<span class="rl ${cls}"${tip ? ` title="${esc(tip)}"` : ""}><i aria-hidden="true"></i>${t}</span>`;
     const state = x.kind === "player" && !x.user ? `<span class="tag soon" title="An AI plays it unless someone sits here">AI</span>`
-      : x.kind === "player" ? (x.user === l.host_id ? `<span class="tag mag">Host</span>` : (mem || {}).ready ? `<span class="tag accent">Ready</span>` : `<span class="tag">Not ready</span>`) : "";
-    const facs = canFaction ? `<div class="factions">${facButtons(x.faction, (f) => `data-lslot="${i}" data-lfaction="${f.id}"`)}</div>` : "";
+      : x.kind === "player" ? (x.user === l.host_id ? lamp("host", "Host", "The host launches the game") : (mem || {}).ready ? lamp("on", "Ready") : lamp("off", "Not ready")) : "";
+    // (lobby8: the factions as a small triangle, two over three; read-only, the one chosen as a badge)
+    const facs = canFaction ? `<div class="fac-tri" role="group" aria-label="Start ${x.spot}'s faction">${facButtons(x.faction, (f) => `data-lslot="${i}" data-lfaction="${f.id}"`)}</div>` : "";
     const team = canTeam ? `<select data-lslot="${i}" data-lfield="team" aria-label="Start ${x.spot}'s team">${["FFA", "1", "2", "3", "4"].map((t, k) => `<option value="${k}" ${x.team === k ? "selected" : ""}>${k ? "Team " + t : t}</option>`).join("")}</select>` : "";
-    return `<div class="ls ${own ? "you" : ""} ${army ? "" : "open"}" data-lrow="${i}">
-        <div class="ls-top">${host && !starting ? `<button type="button" class="ls-spot ls-swap ${S.swapFrom === i ? "on" : ""}" data-lswap="${i}" title="${S.swapFrom === i ? "Press another start's number to swap with it" : "Swap with another start: press this number, then the other's"}" aria-label="Start ${x.spot}: swap">${x.spot}</button>` : `<span class="ls-spot" title="Start ${x.spot}">${x.spot}</span>`}${colour}${army && !canFaction ? facBadge(x.faction) : ""}<span class="ls-name">${name}</span>${rating ? `<span class="ls-rating">${rating}</span>` : ""}${state}${sit}</div>
-        ${facs || team ? `<div class="ls-ctl">${facs}${team}</div>` : ""}</div>`;
+    const ping = mem && mem.ping != null && x.kind === "player" && x.user ? `<span class="ls-ping" title="Trips to the server's relay">${mem.ping} ms</span>` : "";
+    // (lobby8: what this player's PC lacks, from their launcher: chips with the reason as their tooltip)
+    const needs = mem && x.kind === "player" && x.user ? memberNeeds(mem) : [];
+    const chips = needs.length ? `<div class="ls-need">${needs.map((n) => `<span class="need-chip ${n.kind}" title="${esc(n.tip)}"><i aria-hidden="true"></i>${esc(n.text)}</span>`).join("")}${needs.some((n) => n.kind === "map" || n.kind === "mod") && (mem.need || {}).how ? `<span class="faint need-how">${(mem.need || {}).how === "vault" ? "Getting it from the vault" : "Getting it from the host"}</span>${(mem.need || {}).pct != null ? `<b class="need-pct" data-no-i18n>${(mem.need || {}).pct}%</b>` : ""}` : ""}</div>` : "";
+    const kick = host && !starting && !resume && x.kind === "player" && x.user && x.user !== l.host_id ? `<button class="btn ghost tiny ls-kick" data-lkick="${x.user}" title="Send ${esc(sitter || "this player")} away, with the reason in the chat panel (if any)">Remove</button>` : "";
+    const pc = army ? D.colors[(x.color || 1) - 1] || "" : "";
+    return `<div class="ls ${own ? "you" : ""} ${army ? "" : "open"}" data-lrow="${i}"${pc ? ` style="--pc:${pc}"` : ""}>
+        <div class="ls-top">${host && !starting ? `<button type="button" class="ls-spot ls-swap ${S.swapFrom === i ? "on" : ""}" data-lswap="${i}" title="${S.swapFrom === i ? "Press another start's number to swap with it" : "Swap with another start: press this number, then the other's"}" aria-label="Start ${x.spot}: swap">${x.spot}</button>` : `<span class="ls-spot" title="Start ${x.spot}">${x.spot}</span>`}${colour}<span class="ls-name">${name}</span>${state}${sit}</div>
+        <div class="ls-mid">${facs || (army ? facBadge(x.faction) : "")}<div class="ls-side"><span class="ls-rating">${rating}</span>${ping}</div></div>
+        ${team ? `<div class="ls-team">${team}</div>` : ""}${chips}${kick}</div>`;
   }
   // The starts on the map's preview, as the Skirmish page shows them; an open one taken with a click
   // (U2, 2026-12-11) The map's mass points and hydrocarbon vents as small icons under the start markers (the catalog's "x,z x,z" lists)
@@ -2151,7 +2265,7 @@
     // (U3, 2026-12-11: starts drawn at launch and not revealed: once drawn, while the game starts, the map shows only the
     // player's own; the others are found by scouting)
     const spawn = (st.options || {}).TeamSpawn;
-    const hidden = starting && LobbyTeams.drawn(spawn) && !LobbyTeams.revealed(spawn);
+    const hidden = starting && drawnNow(spawn, st.slots) && !LobbyTeams.revealed(spawn);
     return m.spots.map((p, k) => {
       const x0 = st.slots[k];
       if (p.x === undefined || !x0) return "";
@@ -2168,7 +2282,11 @@
       // (U2: the host's click on an army's marker picks it, a click on another start then swaps the two: U1's data-lswap)
       const tools = lobbyHost() && !st.resume && !starting;
       const take = paint ? (army ? `data-lpaintspot="${x.spot}"` : "") : tools && (army || S.swapFrom != null) ? `data-lswap="${k}"` : (st.resume ? x.kind === "player" && !x.user : x.kind === "open") && !starting ? `data-ltake="${x.spot}"` : "";
-      return `<button class="${cls}" ${take} data-lspot="${k}" style="${style}" title="${esc(`Start ${k + 1}: ${who}${army ? (team ? " · Team " + team : " · free for all") : ""}`)}" aria-label="${esc(`Start ${k + 1}: ${who}`)}">${team}</button>`;
+      // (lobby8: every army's name at its start, on the side that keeps it inside the picture; the host drags an army's marker to
+      // another start (a swap), pointer events in lobby-drag below)
+      const nameTag = army ? `<span class="spot-name${left > 62 ? " left" : ""}" style="--pc:${D.colors[(x.color || 1) - 1]}"${x.kind === "player" ? " data-no-i18n" : ""}>${esc(who)}</span>` : "";
+      const drag = lobbyHost() && !st.resume && !starting && army ? ` data-ldrag="${k}"` : "";
+      return `<button class="${cls}" ${take}${drag} data-lspot="${k}" style="${style}" title="${esc(`Start ${k + 1}: ${who}${army ? (team ? " · Team " + team : " · free for all") : ""}`)}" aria-label="${esc(`Start ${k + 1}: ${who}`)}">${team}${nameTag}</button>`;
     }).join("");
   }
   // (U2) The preview large: a window over the lobby with the same markers (they work as the small ones do); closed by its button, a
@@ -2221,6 +2339,26 @@
       $("#watchYes").onclick = () => done(true);
       $("#watchNo").onclick = () => done(false);
       d.oncancel = () => resolve(false);
+      d.showModal();
+    });
+  }
+  // (lobby8) The window that tells a player their game build is not the lobby's, before they join: "update" (the update is known and
+  // reaches it), "join" (anyway, to wait there) or "cancel"
+  function buildChoice(gap, refused) {
+    return new Promise((resolve) => {
+      const d = $("#buildDialog");
+      // ("refused": the server's join was already turned away for it: no Join anyway)
+      $("#buildText").textContent = gap.older === false
+        ? `This game runs build ${gap.theirs}; yours is newer (${gap.mine}). Its host needs to update their game: players on different builds cannot start together.${refused ? "" : " You can still join and wait."}`
+        : `Your game is build ${gap.mine}; this game runs build ${gap.theirs}. Players on different builds cannot start together. ${gap.update ? "Update your game now, then you join." : refused ? "Press Check for updates first." : "Press Check for updates first; you can still join and wait."}`;
+      $("#buildJoin").hidden = !!refused;
+      $("#buildUpdate").hidden = !gap.update;
+      let out = "cancel";
+      const done = (v) => { out = v; d.close(); };
+      $("#buildUpdate").onclick = () => done("update");
+      $("#buildJoin").onclick = () => done("join");
+      $("#buildNo").onclick = () => done("cancel");
+      d.onclose = () => resolve(out);
       d.showModal();
     });
   }
@@ -2429,7 +2567,9 @@
     if (!list.length && !extra.length) return `<div class="mp-empty" data-mpstate="nomatch"><h3>No game matches</h3><p class="muted">${all.length} open, none with this search and these filters.</p><button type="button" class="btn" id="mpClear">Clear the search and filters</button></div>`;
     // (lobby6, PR-110: the battles the list has no card for, after the open games)
     const canWatch = buildNo() >= 35;
-    return list.map(gameCardHtml).join("") + (extra.length ? `<div class="mp-sep" data-mpsep="live">Battles to watch live</div>` + extra.map((g) => liveCardHtml(g, canWatch, `<span class="tag accent" title="A battle under way: watched a few minutes behind">Live</span>`)).join("") : "");
+    // (lobby8: the open lobbies first; the battles under way, watchable or not, in their own section below them: "Hide battles under way" takes it all away)
+    const openGames = list.filter((g) => !g.in_game), playing = list.filter((g) => g.in_game), under = playing.length + extra.length;
+    return openGames.map(gameCardHtml).join("") + (under ? `<div class="mp-sep" data-mpsep="live">Battles under way <b class="mp-sep-n" data-no-i18n>${under}</b></div>` + playing.map(gameCardHtml).join("") : "") + (extra.length ? extra.map((g) => liveCardHtml(g, canWatch, `<span class="tag accent" title="A battle under way: watched a few minutes behind">Live</span>`)).join("") : "");
   }
   // The starts as dots: a player's, an AI's, an open one's (0.7.1); from an older server, the players in the lobby of its starts
   function seatDots(g) {
@@ -2822,7 +2962,7 @@
     if (who || wasLobby || inLobby() || changed) { sbUpdate(); if (!S.updating) drawDock(); }
     discordUpdate();
     // (launcher 0.13.0)
-    if (inLobby()) { queueAutoLaunch(); fetchMissing(); lobbyModWatch(); } else S.modWatch = null;  // (0.18.4: a lobby joined again is compared afresh)
+    if (inLobby()) { queueAutoLaunch(); fetchMissing(); lobbyModWatch(); lobbyNeedWatch(); } else { S.modWatch = null; S.needSent = null; }  // (0.18.4: a lobby joined again is compared afresh)
     if (o.fetched && o.fetched !== S.fetchedSeen) {
       S.fetchedSeen = o.fetched;
       Promise.all([Api.maps(), Api.mods()]).then(([m, d]) => { S.maps = m.sort((a, b) => a.name.localeCompare(b.name)); S.mods = d; render(); });
@@ -2841,7 +2981,7 @@
   // change draws it), the page's scroll kept, the chat field's text and cursor kept, the chat at its newest line
   function redrawLobby() {
     const a = document.activeElement;
-    if (pop || (a && a.tagName === "SELECT" && $("#view").contains(a))) return;  // (the colours open: drawn after)
+    if (S.dragging || pop || (a && a.tagName === "SELECT" && $("#view").contains(a))) return;  // (the colours open, or an army is being dragged: drawn after)
     const typing = a && (a.id === "lchat" || a.id === "kickReason") ? [a.selectionStart, a.selectionEnd, a.id] : null;
     // (0.17.0-test.2: the button in the keyboard's focus keeps it, found again by its id or its data)
     const kept = a && a !== document.body && $("#view").contains(a) ? (a.id ? "#" + CSS.escape(a.id)
@@ -2892,8 +3032,23 @@
     } else if (what === "leave") r = await Api.onlineLeave();
     else if (what.code !== undefined || what.id !== undefined) {
       if (what.code !== undefined && !what.code) return toast("Type the lobby's code first.", 3000);
+      // (lobby8: a game on another build than this PC's: told before joining, with the update offered, not as "X's game differs from the host's" at the start)
+      const lg = what.id !== undefined ? mpGame(what.id) : null, gap = lg ? buildGap(lg.version) : null;
+      if (gap) {
+        const c = await buildChoice(gap);
+        if (c === "cancel") return;
+        if (c === "update") { await installUpdate("game"); if (buildGap(lg.version)) return; }
+      }
       toast("Joining…", 4000);
       r = await Api.onlineJoin(Object.assign({ faction: myFaction() }, what, game));
+    }
+    // (lobby8: a join by code turned away for the game build: the same window, with the update offered, not a line that says "update first")
+    if (r && !r.ok && what && what.code !== undefined) {
+      const mm = /plays game version (\S+?),? and you have/.exec(String(r.error || "")), gap = mm ? buildGap(mm[1].replace(/[,.]$/, "")) : null;
+      if (gap) {
+        if ((await buildChoice(gap, true)) === "update") { await installUpdate("game"); if (!buildGap(mm[1])) return onlineDo(what); }
+        return;
+      }
     }
     if (r && !r.ok) toast(plainError(r.error, "That didn't work."), 7000);
     else if (what === "signup") toast("Your account is made, and you're signed in.", 3500);
@@ -4110,8 +4265,12 @@
   // or ai; closed ones not taken), map: its folder, online: an online lobby's (official maps only).
   // -> { map, spots, placed: [{ id, to, team }] } (id: the army's start now; map null when it stays), null when nothing is
   // drawn, or { error }
+  const balancingSpawn = (v) => v === "autobalance" || /^balanced/.test(v || "");
+  const drawnNow = (spawn, slots) => LobbyTeams.drawn(spawn) && !(balancingSpawn(spawn) && slots.filter(isArmy).length > 1 && slots.filter(isArmy).every((x) => !x.team));
   function drawBattle(options, slots, map, online) {
-    const spawn = options.TeamSpawn || "fixed", pickMap = options.LobbyRandomMap || "off";
+    // (lobby8: Autobalance and Balanced make two teams: with every army on its own team nothing is balanced, and the starts stay as
+    // the lobby shows them. Before, those values put everyone on two teams although all had chosen "free for all".)
+    const spawn = drawnNow(options.TeamSpawn || "fixed", slots) ? options.TeamSpawn : "fixed", pickMap = options.LobbyRandomMap || "off";
     if (!LobbyTeams.drawn(spawn) && pickMap === "off") return null;
     const armies = slots.filter(isArmy);
     let m = mapOf(map), newMap = null;
@@ -4711,6 +4870,7 @@
     const l = S.online.lobby, st = l.setup, key = l.id + ":" + st.map + ":" + (st.mods || []).map((x) => x.uid).join(",");
     if (S.askedFor === key) return;
     S.askedFor = key;
+    S.needHow = { map: "", mods: "" };  // (lobby8: where the missing things come from, for the "need" the server shows the others)
     // [mapgen] (a generated map: made here from its name, never asked of the vault or the host's launcher)
     if (!mapOf(st.map) && isGen(st.map) && Api.mapgenMake) genFromName(st.map);
     else if (!mapOf(st.map)) {
@@ -4731,17 +4891,38 @@
       if (!fromVault) {
         const r = await Api.onlineWant("map", st.map);
         if (r.ok) toast("You don't have this map: asking the host's launcher for it…", 5000);
-      }
+        S.needHow.map = "host";
+      } else S.needHow.map = "vault";
     }
     const lacking = (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid));
     // (launcher 0.18.0: a mod the vault has is fetched from there, by the player's press: not asked of the host's launcher)
     if (lacking.length && Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
     for (const x of lacking) {
-      if (vaultModOf(x.uid)) continue;
-      if (window.CVault && Api.cvLookup && (await CVault.lobbyMod(x)).state !== "none") continue;  // (vault3: the community vault has it, or took it out)
+      if (vaultModOf(x.uid)) { S.needHow.mods = "vault"; continue; }
+      if (window.CVault && Api.cvLookup && (await CVault.lobbyMod(x)).state !== "none") { S.needHow.mods = "vault"; continue; }  // (vault3: the community vault has it, or took it out)
       const folder = ((x.info || {}).location || "").split("/").filter(Boolean).pop();
-      if (folder) await Api.onlineWant("mod", folder);
+      if (folder) { await Api.onlineWant("mod", folder); S.needHow.mods = S.needHow.mods || "host"; }
     }
+  }
+  // (lobby8, server 0.7.9) What this PC lacks for the lobby, said to the server so every member's card shows it: the map and the
+  // mods missing, where they come from (the vault, or the host's launcher) and how far a vault download is. Sent only when it
+  // changes, and only to a server that knows the word ("need_ok"); an older one is not told (it would take it for a move).
+  function lobbyNeedWatch() {
+    if (!inLobby() || !Api.onlineChange) return;
+    const l = S.online.lobby, st = l.setup;
+    if (!l.need_ok || S.online.running || l.starting) return;
+    const mapMiss = !mapOf(st.map) && !isGen(st.map);
+    const lack = (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid));
+    const diff = lobbyHost() ? [] : lobbyModDiffs().filter((d) => !lack.some((x) => x.uid === d.uid));
+    const names = lack.map((x) => lobbyModName(x)).concat(diff.map((d) => d.name || d.uid)).slice(0, 8);
+    const how = (S.needHow && (mapMiss ? S.needHow.map : S.needHow.mods)) || "";
+    const job = S.modJob && S.modJob.running ? vaultPct(S.modJob) : null;
+    const need = mapMiss || names.length ? { map: mapMiss, mods: names, how, pct: job != null && how === "vault" ? Math.floor(job / 10) * 10 : undefined } : null;
+    const key = l.id + "|" + (need ? JSON.stringify(need) : "");
+    if (S.needSent === key) return;
+    if (!need && !S.needSent) { S.needSent = key; return; }  // (nothing lacked, nothing said before: nothing to clear)
+    S.needSent = key;
+    Api.onlineChange({ need: need || { map: false, mods: [] } }, true).catch(() => {});
   }
 
   // --- the mod vault (launcher 0.18.0): mods too large to pass on in a lobby, published once, each checked before it is
@@ -5115,6 +5296,9 @@
   function lobbyMissing() {
     const st = S.online.lobby.setup;
     const out = [];
+    // (lobby8: another game build than the lobby's: said first, with the update; Ready waits for it)
+    const gap = buildGap(S.online.lobby.version);
+    if (gap) out.push(buildGapText(gap));
     if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : "You don't have this map.");  // ([mapgen] 0.19.0)
     (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => {
       const v = vaultModOf(x.uid);

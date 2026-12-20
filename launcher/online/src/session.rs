@@ -115,6 +115,19 @@ fn url_escape(text: &str) -> String {
         .collect()
 }
 
+/// (lobby8) The server's start check (/api/v1/info: where the relay is), asked again when the connection fails (a handshake
+/// cut, a reset, a time-out: players' report 17.12, "tls connection init failed: unexpected end of file"): four tries in
+/// all, 1, 2 and 4 s apart, each retry said on the page. After the last, the error says how many tries it took.
+pub(crate) fn start_check(api: &Api, say: &(dyn Fn(&str) + Sync)) -> Result<Value, String> {
+    start_check_waits(api, say, &[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)])
+}
+
+pub(crate) fn start_check_waits(api: &Api, say: &(dyn Fn(&str) + Sync), waits: &[Duration]) -> Result<Value, String> {
+    api.call_retry("GET", "/api/v1/info", None, None, waits, &mut |k, n, _why| {
+        say(&format!("The server did not answer the start check (try {} of {}): trying again…", k, n));
+    })
+}
+
 /// Runs the game to its end. `say` gets a line for each step (for the launcher's page and its log); `stop` set
 /// ends it early (the game is closed). The lobby is left at the end either way.
 pub fn run(api: &Api, token: &str, role: Role, joined: &Value, plan: &Plan, stop: Arc<AtomicBool>, say: &(dyn Fn(&str) + Sync)) -> Result<Outcome, String> {
@@ -135,8 +148,11 @@ pub fn run(api: &Api, token: &str, role: Role, joined: &Value, plan: &Plan, stop
         let _ = api.call("POST", &format!("/api/v1/lobbies/{}/leave", lobby_id), Some(token), None);
     };
 
-    // the relay, and the game's link through it
-    let info = api.call("GET", "/api/v1/info", None, None)?;
+    // the relay, and the game's link through it (lobby8: the server's start check is tried again when the connection fails)
+    let info = start_check(api, say).map_err(|e| {
+        leave();
+        e
+    })?;
     let relay_port = info["relay_port"].as_u64().ok_or("the server names no relay port")? as u16;
     let relay_addr = (api.host().as_str(), relay_port).to_socket_addrs().map_err(|e| format!("the relay's address: {}", e))?.find(|a| a.is_ipv4()).ok_or("the relay has no IPv4 address")?;
     let game_port = link::free_udp_port().map_err(|e| e.to_string())?;
@@ -534,7 +550,12 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
         let _ = api.call("POST", &format!("/api/v1/lobbies/{}/cancel", lobby_id), Some(token), Some(&serde_json::json!({ "why": why })));
     };
 
-    let info = api.call("GET", "/api/v1/info", None, None)?;
+    // (lobby8: the server's start check is tried again when the connection fails; a start that still cannot get through is
+    // called off for everyone, in words: the players had only "tls connection init failed: unexpected end of file")
+    let info = start_check(api, say).map_err(|e| {
+        cancel(&format!("{}'s launcher could not reach the server's start check after several tries: press Launch again; if it repeats, their network, VPN or antivirus is cutting the connection.", me_name));
+        e
+    })?;
     let relay_port = info["relay_port"].as_u64().ok_or("the server names no relay port")? as u16;
     let relay_addr = (api.host().as_str(), relay_port).to_socket_addrs().map_err(|e| format!("the relay's address: {}", e))?.find(|a| a.is_ipv4()).ok_or("the relay has no IPv4 address")?;
     let game_port = link::free_udp_port().map_err(|e| e.to_string())?;
@@ -815,7 +836,7 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                                 say(&format!("{} is coming back into the battle ({} s after the game started)", name, started.elapsed().map(|d| d.as_secs()).unwrap_or(0)));
                                 send(Message::new("ReforgedRejoinPeer", vec![s(&format!("127.0.0.1:{}", port)), s(&name), Arg::Int(id as i32)]), say);
                                 if let Some(l) = &live {
-                                    l.hurry(Duration::from_secs(180));
+                                    l.hurry(Duration::from_secs(3600));  // (net1: a Fast rejoin's catch-up may take minutes; the others' replay parts go every second meanwhile)
                                 }
                             }
                             Err(e) => say(&format!("{} can't be connected to: {}", name, e)),
