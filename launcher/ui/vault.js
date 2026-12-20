@@ -164,13 +164,15 @@ window.CVault = (() => {
   function modsView(tabs) {
     const list = st.mods, s = S();
     const have = (v) => (s.mods || []).some((m) => m.uid === v.uid && String(m.version) === String(v.version_text || v.version));
-    const card = (v) => `<div class="vault-map panel"><div class="vm-img"><div class="noimg"></div></div>
+    const upd = (v) => (window.VaultUpd ? VaultUpd.updateFor("mod", v.id) : null);
+    const pic = (v) => (st.modPreviews[v.id] ? `<img loading="lazy" src="${esc(st.modPreviews[v.id])}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg'}))">` : `<div class="noimg"></div>`);
+    const card = (v) => `<div class="vault-map vm-mod panel"><div class="vm-img">${pic(v)}</div>
         <div class="vm-body"><b data-no-i18n>${esc(v.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(v.version_text || v.version)}</span>
           <div class="faint" style="font-size:12px"><span data-no-i18n>${esc(v.author)}</span> · ${mbOf(v.bytes)} · ${v.downloads} download${v.downloads === 1 ? "" : "s"}</div>
           ${sharedLine(v)}
           ${v.description ? `<div style="font-size:12.5px; margin-top:4px" data-no-i18n>${esc(v.description)}</div>` : ""}
           <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${statusTag(v)}
-            ${have(v) ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-cv="getmod" data-id="${v.id}">Get it</button>` : ""}
+            ${upd(v) ? `<button type="button" class="btn primary" data-vupd="${esc(VaultUpd.keyOf(upd(v)))}" title="You have ${esc(upd(v).from)}: Update replaces it">Update</button>` : have(v) ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-cv="getmod" data-id="${v.id}">Get it</button>` : ""}
             ${reportButton(v)}
             ${s.vaultAdmin && v.status === "pending" ? `<button type="button" class="btn" data-cv="approve" data-id="${v.id}" data-status="approved">Approve</button><button type="button" class="btn ghost" data-cv="approve" data-id="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     return `${tabs}<p class="ph-note">${introMods()}</p>
@@ -242,7 +244,19 @@ window.CVault = (() => {
     const r = await Api.cvMods(st.modSearch).catch((e) => ({ ok: false, error: String(e) }));
     st.modsError = r.ok ? "" : r.error || "No answer.";
     if (r.ok) { st.mods = r.mods; S().vaultAdmin = !!r.admin; }
-    if (S().view === "maps" && S().mapTab === "cmods") refresh();
+    if (S().view === "mods") refresh();
+    if (S().view === "mods" || S().view === "maps") loadModPreviews();
+  }
+  // (vault5, 0.22.3) the mod cards' pictures: the same preview the map cards use (maps and mods share one id space in the vault)
+  async function loadModPreviews() {
+    if (!window.Api || !Api.vaultMapPreview) return;
+    for (const v of (st.mods || []).filter((x) => x.preview && !(x.id in st.modPreviews))) {
+      st.modPreviews[v.id] = "";
+      try {
+        const p = await Api.vaultMapPreview(v.id);
+        if (p && p.url) { st.modPreviews[v.id] = p.url; if (S().view === "mods") refresh(); }
+      } catch { /* a card with no picture stays as it is */ }
+    }
   }
   async function loadMine() {
     if (!window.Api || !Api.cvMine || !signedIn()) return;
@@ -255,12 +269,13 @@ window.CVault = (() => {
       const a = await Api.cvAdmin("reports", {}).catch((e) => ({ ok: false, error: String(e) }));
       if (a.ok) st.admin = a.items;
     }
-    if (S().view === "maps") refresh();
+    if (S().view === "maps" || S().view === "mods") refresh();
   }
   // (called by app.js when a vault tab opens)
   function enter(tab) {
     loadStatus();
     if (tab === "cmods") { loadMods(); }
+    else if (st.mods) loadModPreviews();
     loadMine();
   }
 

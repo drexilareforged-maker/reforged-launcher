@@ -310,30 +310,45 @@ pub async fn vault_map_get(app: tauri::State<'_, App>, id: i64) -> Result<Value,
         }
         unzip(&tmp, &maps).map_err(fail_with)?;
         let _ = fs::remove_file(&tmp);
+        // (vault5: recorded as the vault's, so a newer version of it is noticed and the player's own maps are left alone)
+        crate::vaultupdates::record_map_install(&root, &folder, &m);
+        // (its whole-map picture, which the maps catalog takes for the picker in place of the one inside the map file)
+        if let Some(id) = m["id"].as_i64() {
+            let _ = fetch_picture(&root, id);
+        }
         let said = make_catalog(&root).unwrap_or_else(|e| e);
         Ok(json!({ "folder": folder, "catalog": said }))
     })()))
 }
 
-/// A vault map's preview, kept in launcher/cache/vault: its address for the page (the sc64cache scheme), or none.
-#[tauri::command]
-pub async fn vault_map_preview(app: tauri::State<'_, App>, id: i64) -> Result<Value, String> {
-    let root = root_of(&app)?;
-    let file = root.join("launcher").join("cache").join("vault").join(format!("{}.png", id));
-    if !file.is_file() {
-        let got = (|| -> Result<(), String> {
-            let (bytes, _) = api(&root)?.get_bytes(&format!("/api/v1/maps/{}/preview", id), Some(&token(&root)?), &[])?;
+/// A vault item's picture, kept in launcher/cache/vault as <id>-pic.png (launcher 0.22.3: a new name, so a picture an older launcher
+/// kept, which may be the vault's old one, is never taken for the current one). Asked for again after a day; if the vault can't be
+/// reached the old one stays. Returns its path when there is one.
+pub(crate) fn fetch_picture(root: &Path, id: i64) -> Option<PathBuf> {
+    let file = root.join("launcher").join("cache").join("vault").join(format!("{}-pic.png", id));
+    let stale = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|a| a.as_secs() > 86_400).unwrap_or(false);
+    if !file.is_file() || stale {
+        let _ = (|| -> Result<(), String> {
+            let (bytes, _) = api(root)?.get_bytes(&format!("/api/v1/maps/{}/preview", id), Some(&token(root)?), &[])?;
             if !bytes.starts_with(b"\x89PNG") {
                 return Err("not a PNG".into());
             }
             fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
             fs::write(&file, bytes).map_err(|e| e.to_string())
         })();
-        if got.is_err() {
-            return Ok(json!({ "ok": true, "url": null }));
-        }
     }
-    Ok(json!({ "ok": true, "url": format!("http://{}.localhost/vault/{}.png", crate::CACHE_SCHEME, id) }))
+    file.is_file().then_some(file)
+}
+
+/// A vault map's preview, kept in launcher/cache/vault: its address for the page (the sc64cache scheme), or none.
+#[tauri::command]
+pub async fn vault_map_preview(app: tauri::State<'_, App>, id: i64) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    // (vault5, 0.22.3: a picture kept a day is asked for again, so a new picture the vault was given for the same item reaches players)
+    Ok(match crate::online::off(move || fetch_picture(&root, id).is_some()).await {
+        Ok(true) => json!({ "ok": true, "url": format!("http://{}.localhost/vault/{}-pic.png", crate::CACHE_SCHEME, id) }),
+        _ => json!({ "ok": true, "url": null }),
+    })
 }
 
 // The map catalog's entry for a folder (launcher/cache/maps-data.js)

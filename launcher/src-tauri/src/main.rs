@@ -38,6 +38,7 @@ mod online;
 mod units;
 mod upnp;
 mod vaultmods;
+mod vaultupdates;
 
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
@@ -2272,6 +2273,14 @@ fn mod_info_fields(text: &str) -> HashMap<String, Value> {
 // The player's mods: each folder with a mod_info.lua in the "mods" content (launcher/content, kind "mods"), with
 // whether the player turned it on (launcher/settings.json "mods": its uid)
 fn player_mods(base: &Base) -> Vec<Value> {
+    player_mods_scan(base).0
+}
+
+// (vault5, 0.22.3) The same list, and the folders of the player's mods folder that are NOT in it, each { folder, why }: a
+// mod_info.lua that can't be read, one with no uid, a uid another mod has already. The mods picker in a lobby counts them
+// ("2 mods hidden: not usable here").
+fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
+    let mut skipped: Vec<Value> = Vec::new();
     let on: HashSet<String> = read_settings(&base.root)
         .get("mods")
         .and_then(Value::as_array)
@@ -2288,10 +2297,26 @@ fn player_mods(base: &Base) -> Vec<Value> {
                 let mut folders: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
                 folders.sort();
                 for p in folders {
-                    if let Ok(text) = fs::read_to_string(p.join("mod_info.lua")) {
-                        let folder = p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-                        found.push((folder, p.display().to_string(), text));
+                    let folder = p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+                    match fs::read_to_string(p.join("mod_info.lua")) {
+                        Ok(text) => found.push((folder, p.display().to_string(), text)),
+                        Err(_) if p.join("mod_info.lua").is_file() => skipped.push(json!({ "folder": folder, "why": "its mod_info.lua can't be read" })),
+                        // (a mod put in one folder too many: the usual way a dropped mod "isn't found")
+                        Err(_) => {
+                            let inner = fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()).filter(|q| q.is_dir() && q.join("mod_info.lua").is_file()).count();
+                            if inner == 1 {
+                                skipped.push(json!({ "folder": folder, "why": "its mod_info.lua is one folder deeper: move that folder up into the mods folder" }));
+                            }
+                        }
                     }
+                }
+                // (a .zip left in the mods folder is not a mod yet)
+                let mut zips: Vec<String> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
+                    .filter(|p| p.is_file() && p.extension().map(|x| x.eq_ignore_ascii_case("zip")).unwrap_or(false))
+                    .filter_map(|p| p.file_name().map(|x| x.to_string_lossy().into_owned())).collect();
+                zips.sort();
+                for z in zips {
+                    skipped.push(json!({ "folder": z, "why": "a .zip file: unpack it into its own folder, or Install it in the Mod Vault" }));
                 }
             }
             // (mods inside a game archive, read in place: Windows' tar.exe lists it and prints a file of it; nothing
@@ -2332,6 +2357,9 @@ fn player_mods(base: &Base) -> Vec<Value> {
             let b = |k: &str, d: bool| f.get(k).and_then(Value::as_bool).unwrap_or(d);
             let uid = s("uid");
             if uid.is_empty() || !seen.insert(uid.clone()) {
+                if str_of(&c, "kind") == "mods" {
+                    skipped.push(json!({ "folder": folder, "why": if uid.is_empty() { "its mod_info.lua names no uid" } else { "another mod has the same uid" } }));
+                }
                 continue;
             }
             let location = format!("{}/{}", str_of(&c, "location").trim_end_matches('/'), folder);
@@ -2356,7 +2384,7 @@ fn player_mods(base: &Base) -> Vec<Value> {
                 "author": s("author"), "note": s("description"), "kind": if ui_only { "UI" } else { "Sim" },
                 "ui_only": ui_only, "selectable": selectable, "enabled": selectable && on.contains(&uid),
                 "folder": place, "source": str_of(&c, "name"), "info": info, "requires": uids_of("requires"), "conflicts": uids_of("conflicts"),
-                "removable": str_of(&c, "kind") == "mods",
+                "removable": str_of(&c, "kind") == "mods", "reforged_only": b("reforged_only", false),
             });
             // (launcher 0.18.4: a vault mod as this copy unpacked it: its content hash, for the lobbies' check)
             if str_of(&c, "kind") == "mods" {
@@ -2367,7 +2395,7 @@ fn player_mods(base: &Base) -> Vec<Value> {
             out.push(entry);
         }
     }
-    out
+    (out, skipped)
 }
 
 // (launcher 0.18.0) The player's own mods folder, where mods are installed and removed: the "mods" content's path
@@ -2398,6 +2426,15 @@ fn mods_base(root: &Path) -> Base {
 fn mods(app: tauri::State<'_, App>) -> Value {
     match app.root.as_deref() {
         Some(root) => Value::Array(player_mods(&mods_base(root))),
+        None => json!([]),
+    }
+}
+
+// (vault5) The mods folders' folders left out of the mods list, and why (see player_mods_scan)
+#[tauri::command(async)]
+fn mods_hidden(app: tauri::State<'_, App>) -> Value {
+    match app.root.as_deref() {
+        Some(root) => Value::Array(player_mods_scan(&mods_base(root)).1),
         None => json!([]),
     }
 }
@@ -2624,6 +2661,7 @@ fn main() {
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
                                                  keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
                                                  settingsbackup::settings_backup, settingsbackup::settings_restore_preview, settingsbackup::settings_restore_apply,
+                                                 mods_hidden, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
                                                  vaultmods::vault_mod_remove,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,

@@ -617,6 +617,9 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .vault-map { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 12px; }
 .vm-img img, .vm-img .noimg { width: 110px; height: 110px; object-fit: cover; display: block; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); }
+/* (vault5, 0.22.3) a mod's picture is a 16:9 screenshot: its card puts it on top at that shape, whole */
+.vault-map.vm-mod { grid-template-columns: 1fr; }
+.vm-mod .vm-img img, .vm-mod .vm-img .noimg { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
 .vm-body { min-width: 0; font-size: 13px; }
 .share-grid { display: grid; grid-template-columns: 170px 1fr; gap: 10px 14px; align-items: center; }
 .share-grid .lbl { margin: 0; }
@@ -1448,3 +1451,20 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
   .dock-sub { font-size: 12px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .dock-upd > .faint { display: none; }
 }
+
+/* (vault5, 0.22.3) A map with a playable area smaller than the map: its picture is cropped to that area (object-view-box,
+   set in app.js picAttrs); a window that is not square is kept whole inside the square (the markers are put the same way),
+   the small pictures fill their frame as before */
+img.cropped { object-fit: contain; }
+.map-card img.cropped, .gc-map img.cropped, .host-map img.cropped { object-fit: cover !important; clip-path: none !important; }
+
+/* (vault5, 0.22.3) The update notice on the Map Vault and Mod Vault pages, and the Installed tab's cards */
+.vupd { margin-bottom: 14px; border-color: var(--cyan-2); }
+.vupd-line { font-size: 14px; }
+.vupd-rows { margin-top: 8px; display: grid; gap: 4px; }
+.vupd-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0; border-top: 1px solid var(--line); }
+.vupd-said { margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
+.vupd-said.bad { color: var(--warn); }
+.map-card.inst { cursor: default; }
+.map-card.inst:hover { transform: none; border-color: var(--line); }
+.vupd-err { font-size: 12px; color: var(--warn); padding: 0 0 4px; }

@@ -64,7 +64,7 @@ fn vault_list(root: &Path) -> Result<Vec<Mod>, String> {
 }
 
 /// A mod folder's uid and version (as the vault writes it), read from its mod_info.lua
-fn installed(mods: &Path, folder: &str) -> Option<(String, String)> {
+pub(crate) fn installed(mods: &Path, folder: &str) -> Option<(String, String)> {
     let text = fs::read_to_string(mods.join(folder).join("mod_info.lua")).ok()?;
     let f = crate::mod_info_fields(&text);
     let uid = f.get("uid").and_then(Value::as_str).unwrap_or("").to_string();
@@ -102,6 +102,28 @@ fn write_record(root: &Path, folder: &str, entry: Option<Value>) {
         let _ = fs::create_dir_all(d);
     }
     let _ = fs::write(&f, serde_json::to_string_pretty(&Value::Object(r)).unwrap_or_default());
+}
+
+/// (vault5) Every folder the record holds: { folder: { uid, version, content } }
+pub(crate) fn record_entries(root: &Path) -> serde_json::Map<String, Value> {
+    read_record(root)
+}
+
+/// (vault5) A folder taken out of the record (its mod was replaced by another folder's copy)
+pub(crate) fn forget_install(root: &Path, folder: &str) {
+    write_record(root, folder, None);
+}
+
+/// (vault5) The signed mod vault's mods that have a newer version than the installed copy, as the update notice lists them
+pub(crate) fn manifest_updates(root: &Path) -> Vec<Value> {
+    let (Ok(list), Ok(mods)) = (vault_list(root), crate::player_mods_folder(root)) else { return Vec::new() };
+    list.iter()
+        .filter_map(|m| match installed(&mods, &m.folder) {
+            Some((uid, v)) if uid == m.uid && v != m.version => Some(json!({ "kind": "vaultmod", "id": 0, "name": m.name, "folder": m.folder, "installed": m.folder,
+                                                                          "from": format!("v{}", v), "to": format!("v{}", m.version), "bytes": m.bytes })),
+            _ => None,
+        })
+        .collect()
 }
 
 /// (vault3) A mod fetched from the community vault recorded as a vault mod's install is: { uid, version, content }

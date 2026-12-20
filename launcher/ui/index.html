@@ -58,13 +58,13 @@
   </dialog>
 
   <!-- (the mods for a battle: picked from the Skirmish page and, by the host, from an online lobby; a
-       window of its own, by request; the side
-       bar's Mods opens it too, launcher 0.17) -->
+       window of its own, by request. Since launcher 0.22.3 only there: the menu's Mod Vault is the vault) -->
   <dialog id="modsDialog">
     <form method="dialog" class="dlg">
       <h2>Mods</h2>
       <p class="muted" id="modsNote"></p>
       <div id="modsList" class="mods-list"></div>
+      <p class="faint" id="modsRescanNote" role="status" aria-live="polite" style="margin:8px 0 0; font-size:12.5px"></p>
       <div class="dlg-actions">
         <button type="button" class="btn ghost" data-folder="mods">Open mods folder</button>
         <button type="button" class="btn ghost" id="modsRescan">Look for new mods</button>
@@ -147,6 +147,7 @@
   <script src="unit-manager.js"></script>
   <script src="api.js"></script>
   <script src="vault.js"></script>
+  <script src="vaultupd.js"></script>
   <script src="errors.js"></script>
   <script src="problems.js"></script>
   <script src="keyimport.js"></script>

@@ -191,6 +191,12 @@ window.Api = (() => {
     vaultModState: () => invoke("vault_mod_state"),
     vaultModCancel: () => invoke("vault_mod_cancel"),
     vaultModRemove: (folder, uid) => invoke("vault_mod_remove", { folder, uid }),
+    // vault5 (0.22.3, src-tauri/src/vaultupdates.rs): what the vault has newer than what is installed, and putting it in place
+    vaultUpdates: () => invoke("vault_updates"),
+    vaultUpdateApply: (kind, id, installed) => invoke("vault_update_apply", { kind, id, installed }),
+    vaultMapRemove: (folder) => invoke("vault_map_remove", { folder }),
+    vaultMapRecord: () => invoke("vault_map_record"),
+    modsHidden: () => invoke("mods_hidden"),
     replaySetup: (file) => invoke("replay_setup", { file }),
     discordState: () => invoke("discord_state"),
     discordSet: (on) => invoke("discord_set", { on }),

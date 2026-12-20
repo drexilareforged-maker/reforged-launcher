@@ -57,7 +57,7 @@
   // (new armies' colours, the original game's ten first, LAUNCHER_DATA.colors: blue, red, green, gold, violet, sea green,
   // ...; then the free ones, ours among them)
   const DEFAULT_COLORS = [3, 1, 2, 4, 10, 9, 5, 8, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
-  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Maps", settings: "Settings", about: "About", patch: "Patch notes", credits: "Credits" };
+  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", settings: "Settings", about: "About", patch: "Patch notes", credits: "Credits" };
   // The one engine games start on (requested: the engine fixed, with no choice offered): our own build.
   // There is no picker; other manifests (a developer's PC has some) are never offered.
   const ENGINE = "fa-remaster-fork";
@@ -88,7 +88,7 @@
     me: null, players: null, playerSearch: "", profile: null, profileData: null, reportFor: null, reportText: "", adminReports: null,
     netCheck: null, hostCheck: false, status: null, live: null, liveDelay: 0,
     vaultFilter: Object.assign({ q: "", player: "", map: "", days: 0, min_minutes: 0 }, store.get("vaultFilter", {})),
-    mapTab: "yours", vaultMaps: null, vaultAdmin: false, vaultMapSearch: "", vaultPreviews: {}, share: null,
+    mapTab: "vault", modTab: "vault", vaultMaps: null, vaultAdmin: false, vaultMapSearch: "", vaultPreviews: {}, share: null,
     mutedNames: store.get("mutedNames", []), hideModded: store.get("hideModded", false), discord: null, notice: null,
     // (launcher 0.20.1, PR-15: Settings > Import settings from another client; keyimport.js)
     keyImport: KeyImport.newState(),
@@ -110,6 +110,38 @@
   // (a catalog's own path under launcher/cache; the desktop app gives a whole address, its sc64cache scheme)
   const preview = (m) => (m && m.preview ? (/^[a-z][a-z0-9+.-]*:/i.test(m.preview) ? m.preview : "../cache/" + m.preview) : "");
   const mapOf = (folder) => S.maps.find((m) => m.folder === folder);
+  // (vault5, 0.22.3) A map's picture is the whole map, square (a map that is not square sits in the middle, its long side
+  // filling the picture). A map that is played in a smaller playable area (the catalog's "area": x0, z0, x1, z1 in map
+  // units, as the start markers are) is shown CROPPED to that area, as any normal map is, and every marker (start, mass,
+  // hydrocarbon) is put in the cropped picture: mapView gives the window, picAttrs the picture's crop, markAt a point's
+  // place in the box that holds it. A map with no such area is drawn as before.
+  function mapView(m) {
+    if (!m || !m.size || !Array.isArray(m.area) || m.area.length !== 4) return null;
+    const [w, h] = m.size, [x0, z0, x1, z1] = m.area, L = Math.max(w, h), pw = x1 - x0, ph = z1 - z0;
+    if (!(w > 0 && h > 0 && pw > 0 && ph > 0)) return null;
+    return { w, h, L, x0, z0, pw, ph, s: Math.max(pw, ph) };
+  }
+  function picAttrs(m) {
+    const v = mapView(m);
+    if (!v) return "";
+    const f = (a) => (a * 100).toFixed(3);
+    const l = ((v.L - v.w) / 2 + v.x0) / v.L, t = ((v.L - v.h) / 2 + v.z0) / v.L, r = ((v.L - v.w) / 2 + v.x0 + v.pw) / v.L, b = ((v.L - v.h) / 2 + v.z0 + v.ph) / v.L;
+    // (clip-path: object-view-box does not clip what lies outside the box where a picture sits in a bigger one, the bars of a
+    // playable area that is wider than it is high; the clip keeps the picture to the strip)
+    const cx = ((v.s - v.pw) / 2 / v.s) * 100, cy = ((v.s - v.ph) / 2 / v.s) * 100;
+    return ` class="cropped" style="object-view-box: inset(${f(t)}% ${f(1 - r)}% ${f(1 - b)}% ${f(l)}%); object-fit: contain; clip-path: inset(${cy.toFixed(3)}% ${cx.toFixed(3)}%)"`;
+  }
+  // (a point of the map: its place in the picture's box in per cent; inside is false when it lies outside the playable
+  // area, which the cropped picture does not show; with strict false it is held at the picture's edge)
+  function markAt(m, x, z, strict) {
+    const v = mapView(m);
+    const [w, h] = m.size, L = Math.max(w, h);
+    if (!v) return { left: (((L - w) / 2 + x) / L) * 100, top: (((L - h) / 2 + z) / L) * 100, inside: true };
+    const inside = x >= v.x0 && x <= v.x0 + v.pw && z >= v.z0 && z <= v.z0 + v.ph;
+    const cl = (a, lo, hi) => (strict ? a : Math.min(Math.max(a, lo), hi));
+    const left = ((cl(x, v.x0, v.x0 + v.pw) - v.x0 + (v.s - v.pw) / 2) / v.s) * 100, top = ((cl(z, v.z0, v.z0 + v.ph) - v.z0 + (v.s - v.ph) / 2) / v.s) * 100;
+    return { left, top, inside };
+  }
   // (launcher 0.18.3: words shown outside the page, in the launcher's language; i18n.js does the page itself)
   const tr = (s, v) => (window.I18N ? window.I18N.t(s, v) : s);
   const toast = (msg, ms = 2600) => { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms); };
@@ -388,7 +420,7 @@
           </div></div>
         <div style="display:grid; gap:16px">
           <div class="panel"><div class="setup-top">
-            ${m && !m.preview ? `<div><div class="map-spots gen-noimg"><span>${m.hidden ? "Hidden until the battle" : "No preview"}</span></div></div>` /* [mapgen] (a blind generated map has none) */ : m ? `<div><div class="map-spots"><img src="${esc(preview(m))}" alt="">${spotMarkers(m)}</div>
+            ${m && !m.preview ? `<div><div class="map-spots gen-noimg"><span>${m.hidden ? "Hidden until the battle" : "No preview"}</span></div></div>` /* [mapgen] (a blind generated map has none) */ : m ? `<div><div class="map-spots"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${spotMarkers(m)}</div>
               <div class="spot-hint">Numbers are teams. Pick a player, then click a start to move them.</div></div>` : `<div></div>`}
             <div>
               <div class="panel-title">Selected map</div>
@@ -518,31 +550,41 @@
           <div class="panel-body"><dl class="credit-list">${c.lines.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div></div>`).join("")}</div>`;
     },
 
+    // (vault5, 0.22.3) The Map Vault: the menu's Maps opens on the vault's list. Its Installed tab holds what the player
+    // got from the vault or put in their maps folder; the game's own maps are only in a game's setup (the map pickers)
     maps() {
       const o = S.online;
       const vaultOk = !!(Api.vaultMaps && o && o.configured && o.user);
-      const vault = S.mapTab === "vault" && vaultOk;
-      const cmodsOk = !!(window.CVault && Api.cvMods && o && o.configured && o.user);  // (vault3: the community vault's mods)
-      const cmods = S.mapTab === "cmods" && cmodsOk;
-      const maker = S.mapTab === "maker" && mmOffered();  // ([mapmaker] 0.21.0)
-      const right = vault || cmods ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
-      // (0.17.0-test.2: Your maps and the Map vault as the head's tabs, the Multiplayer page's; without the vault, the page's name)
+      const here = S.mapTab === "maker" && mmOffered() ? "maker" : S.mapTab === "yours" || !vaultOk ? "yours" : "vault";
+      const own = S.maps.filter((m) => m.source === "yours");
+      const right = here !== "yours" ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
       const vn = S.vaultMaps ? S.vaultMaps.filter((v) => v.status === "approved").length : null;
-      const tabList = [["yours", "Your maps", S.maps.length]].concat(vaultOk ? [["vault", "Map vault", vn]] : [], cmodsOk ? [["cmods", "Community mods", null]] : [], mmOffered() ? [["maker", "Map Maker", null]] : []);
-      const here = vault ? "vault" : cmods ? "cmods" : maker ? "maker" : "yours";
-      const tabs = tabList.length > 1 ? `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Maps">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-maptab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>` : "";
-      if (maker) return mapMakerView(tabs);
-      if (cmods) return CVault.modsView(tabs);
-      if (vault) return mapVaultView(tabs);
-      const maps = filteredMaps();
-      return `${tabs || pageHead("Maps", "", right, phCount(S.maps.length))}<p class="ph-note">From your own game and your maps folder. Put a downloaded map in your maps folder, as its folder or as its .zip: it shows here by itself. Click a map to set up a battle on it.</p>
+      const tabList = (vaultOk ? [["vault", "Map vault", vn]] : []).concat([["yours", "Installed", own.length]], mmOffered() ? [["maker", "Map Maker", null]] : []);
+      const tabs = `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Map Vault">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-maptab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>`;
+      if (here === "maker") return mapMakerView(tabs);
+      const bar = window.VaultUpd ? VaultUpd.barHtml() : "";
+      if (here === "vault") return mapVaultView(tabs + bar);
+      const q = S.filter.q.trim().toLowerCase();
+      const list = own.filter((m) => !q || m.name.toLowerCase().includes(q) || m.folder.toLowerCase().includes(q));
+      return `${tabs}${bar}<p class="ph-note">${vaultOk ? "The maps in your maps folder: those you got from the vault and those you put there yourself. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)." : "The maps in your maps folder. Sign in on the Multiplayer page to see the Map Vault. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
         ${mapProblemsHtml()}${shareFormHtml()}${S.share ? "" : ownMapsHtml()}
-        <div class="filters">
-          <input type="search" id="mapSearch" placeholder="Search ${S.maps.length} maps" value="${esc(S.filter.q)}">
-          <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") + " players" : "All"}</button>`).join("")}</div>
-          ${mapFilterHtml()}
-        </div>
-        <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${maps.map((x) => mapCard(x)).join("") || (S.maps.length ? noMapHtml() : listState("empty", "No maps found", "Check the game folder in Settings, then press Look for new maps."))}</div>`;
+        <div class="filters"><input type="search" id="mapSearch" placeholder="Search ${own.length} maps" value="${esc(S.filter.q)}"></div>
+        <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${list.map(installedMapCard).join("") || (own.length ? noMapHtml() : listState("empty", "No maps installed yet", vaultOk ? "Get one in the Map vault tab, or put a map's folder in your maps folder." : "Put a map's folder in your maps folder, then press Look for new maps."))}</div>`;
+    },
+
+    // (vault5, 0.22.3) The Mod Vault: the community vault's mods (and the signed vault's) with an Installed tab. The mods
+    // window is only in a game's setup: there each mod is picked
+    mods() {
+      const o = S.online;
+      const vaultOk = !!(window.CVault && Api.cvMods && o && o.configured && o.user);
+      const here = S.modTab === "yours" || !vaultOk ? "yours" : "vault";
+      const own = S.mods.filter((m) => !m.builtin && m.removable);  // (the player's mods folder: not the game's own mods)
+      const right = here !== "yours" ? "" : `${Api.openFolder ? `<button class="btn" data-folder="mods">Open mods folder</button>` : ""}<button class="btn ghost" id="modsRescan">Look for new mods</button>`;
+      const tabList = (vaultOk ? [["vault", "Mod vault", null]] : []).concat([["yours", "Installed", own.length]]);
+      const tabs = `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Mod Vault">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-modtab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>`;
+      const bar = window.VaultUpd ? VaultUpd.barHtml() : "";
+      if (here === "vault") return CVault.modsView(tabs + bar + (Api.vaultMods && modVaultHtml(false).trim() ? `<div class="panel" style="margin-bottom:14px"><div class="panel-body">${modVaultHtml(false)}</div></div>` : ""));
+      return `${tabs}${bar}${installedModsHtml(own, vaultOk)}`;
     },
 
     settings() {
@@ -711,7 +753,7 @@
   // (attr: what a click does: data-map picks it for Skirmish, data-lmap for an online lobby's host)
   function mapCard(m, picked = S.map, attr = "data-map") {
     return `<button class="map-card ${m.folder === picked ? "sel" : ""}" ${attr}="${esc(m.folder)}" title="${esc(m.name)}">
-      ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<div class="noimg"></div>`}
+      ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
       <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div></div></button>`;
   }
   // The start positions on the map preview (the map catalog's start markers, in the order the engine hands armies
@@ -726,14 +768,12 @@
   }
   function spotMarkers(m) {
     if (!m.spots || !m.size) return "";
-    const [w, h] = m.size;
-    const L = Math.max(w, h);
     const sel = selected();
     return m.spots.map((p, k) => {
       if (p.x === undefined) return "";
       const s = S.slots[k];
       if (!s) return "";
-      const left = (((L - w) / 2 + p.x) / L) * 100, top = (((L - h) / 2 + p.z) / L) * 100;
+      const { left, top } = markAt(m, p.x, p.z);
       const open = s.kind === "open", you = s.kind === "human";
       const ai = s.kind === "ai" ? D.ais.find((a) => a.key === s.ai) : null;
       const who = open ? "Open" : you ? S.playerName + " (you)" : (ai ? ai.name : "AI");
@@ -1118,9 +1158,8 @@
   };
   const SB_GROUPS = [["Play", ["home", "play", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods"]], ["Reforged", ["patch", "about", "credits"]]];
   function drawSidebar() {
-    const item = (k) => k === "mods"
-      ? `<button type="button" class="sb-item" id="sbMods" title="Mods: the mods in your battles (a window)" aria-haspopup="dialog">${SB_ICONS.mods}<span class="sb-label">Mods</span></button>`
-      : `<button type="button" class="nav sb-item" data-view="${k}" title="${TITLES[k]}">${SB_ICONS[k]}<span class="sb-label">${TITLES[k]}</span>${k === "chat" ? `<span class="nav-badge" id="chatBadge" hidden></span>` : `<span class="sb-count" id="sbCount-${k}" hidden></span>`}</button>`;
+    // (vault5, 0.22.3: Maps and Mods are the Map Vault and the Mod Vault; the mods window is only in a game's setup)
+    const item = (k) => `<button type="button" class="nav sb-item" data-view="${k}" title="${TITLES[k]}">${SB_ICONS[k]}<span class="sb-label">${TITLES[k]}</span>${k === "chat" ? `<span class="nav-badge" id="chatBadge" hidden></span>` : `<span class="sb-count" id="sbCount-${k}" hidden></span>`}</button>`;
     $("#sbNav").innerHTML = SB_GROUPS.map(([g, keys]) => `<div class="sb-group" role="group" aria-label="${g}"><div class="sb-group-name" aria-hidden="true">${g}</div>${keys.map(item).join("")}</div>`).join("");
     $("#sbBottom").innerHTML = `<button type="button" class="nav sb-item" data-view="settings" title="Settings">${SB_ICONS.settings}<span class="sb-label">Settings</span></button>
       <button type="button" class="sb-user" id="userChip"></button><div class="sb-build" id="sbBuild"></div>`;
@@ -1260,6 +1299,10 @@
   }
   function go(view) {
     closeChatMenu();
+    // (vault5, 0.22.3) the menu's Maps and Mods open straight on the vault's list (not on to the Installed tab or the Map Maker
+    // the player was last in), when the player is coming from another page
+    if (S.view !== view && view === "maps") S.mapTab = "vault";
+    if (S.view !== view && view === "mods") S.modTab = "vault";
     S.view = view;
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
     render();
@@ -1285,7 +1328,8 @@
     }
     if (view === "replays") loadVault();
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
-    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); }
+    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); if (window.VaultUpd) VaultUpd.check(true); }
+    if (view === "mods") enterMods();
     if (view === "multiplayer") refreshLive();
     if (view === "multiplayer" && Api.lanInfo) {  // (this PC's address: it can change between visits, as on a laptop)
       Api.lanInfo().then((lan) => {
@@ -1391,7 +1435,6 @@
     if (t.dataset.win && win) return (t.dataset.win === "min" ? win.minimize() : t.dataset.win === "max" ? win.toggleMaximize() : win.close()).catch(() => {});
     if (t.classList.contains("nav")) return go(t.dataset.view);
     // (0.17: the side bar's Mods, the window; the player at its foot: their page, or the sign-in)
-    if (t.id === "sbMods") return openMods(inLobby() ? "lobby" : "skirmish");
     if (t.id === "userChip") { const o = S.online; return o && o.user ? openProfile(o.user) : go(o && o.configured ? "multiplayer" : "settings"); }
     // (0.17: the Multiplayer page)
     if (t.dataset.gcard !== undefined) return mpSelect(+t.dataset.gcard);
@@ -1481,7 +1524,9 @@
     if (t.dataset.rehost !== undefined) return rehost(t.dataset.rehost);
     if (t.dataset.vaultrehost) return rehostVault(+t.dataset.vaultrehost);
     if (t.id === "vfGo") return searchVault();
-    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker") mmEnter(); return render(); }
+    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker") mmEnter(); if (window.VaultUpd) VaultUpd.check(true); return render(); }
+    if (t.dataset.modtab) { S.modTab = t.dataset.modtab; enterMods(); return render(); }
+    if (t.dataset.vmremove) return removeVaultMap(t.dataset.vmremove);
     // ([mapmaker] 0.21.0) the Map Maker's buttons
     if (t.id === "mmMake" || t.id === "mmAnother") return mmMake();
     if (t.dataset.mmtool) { S.mm.tool = t.dataset.mmtool; return render(); }
@@ -1606,7 +1651,8 @@
     if (t.id === "umOk") return umSave();
     if (t.dataset.resume) { if (S.view !== "multiplayer") go("multiplayer"); return onlineDo({ resume: t.dataset.resume }); }
     if (t.id === "openMods") return openMods(t.dataset.for === "lobby" ? "lobby" : "skirmish");
-    if (t.id === "modsRescan") { const r = Api.refreshMods ? await Api.refreshMods() : null; S.mods = await Api.mods(); drawMods(); return toast(r && !r.ok ? plainError(r.error, "Not read") : "Mods read again", 2500); }
+    if (t.id === "modsRescan") return rescanMods(t);
+    if (t.dataset.gomods) { const d = $("#modsDialog"); if (d && d.open) d.close(); return go("mods"); }
     if (t.id === "refreshMaps") return refreshMaps(t);
     if (t.dataset.log) return showLog(t.dataset.log);
     if (t.id === "useGameDir") return setGameDir($("#gameDir").value);
@@ -2083,7 +2129,7 @@
       ffaOnly ? "Every army is on its own team, so there is nothing to balance: the starts stay as shown here." : "",
       options.LobbyRandomMap && options.LobbyRandomMap !== "off" ? "The map is drawn when the host launches." : ""].filter(Boolean).map((t) => `<span>${t}</span>`).join(" ");
     // (the map with its starts: an open one taken with a click)
-    const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt="">${resourceMarks(m)}${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
+    const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m)}${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
         <div class="pane-body"><h2 class="pane-title" data-no-i18n>${esc(m ? m.name : st.map)}</h2>
           <div class="pane-sub">${m ? `${m.km} km · ${m.players} starts` : ""}</div>
           ${quality != null ? `<div class="lobby-quality" data-quality="${(quality * 100).toFixed(2)}" title="The chance of a draw between the two teams as the ratings see them: the higher, the more even the game"><span>Game quality</span> <b data-no-i18n>${(quality * 100).toFixed(2)}%</b></div>` : ""}
@@ -2250,18 +2296,15 @@
   // (U2, 2026-12-11) The map's mass points and hydrocarbon vents as small icons under the start markers (the catalog's "x,z x,z" lists)
   function resourceMarks(m) {
     if (!m.size || !S.showRes || !(m.mass || m.hydro)) return "";
-    const [w, h] = m.size;
-    const L = Math.max(w, h);
     const dots = (list, cls) => (list || "").split(" ").filter(Boolean).map((p) => {
       const [x, z] = p.split(",").map(Number);
-      return `<i class="res ${cls}" style="left:${((((L - w) / 2 + x) / L) * 100).toFixed(2)}%; top:${((((L - h) / 2 + z) / L) * 100).toFixed(2)}%" aria-hidden="true"></i>`;
+      const at = markAt(m, x, z, true);
+      return at.inside ? `<i class="res ${cls}" style="left:${at.left.toFixed(2)}%; top:${at.top.toFixed(2)}%" aria-hidden="true"></i>` : "";
     }).join("");
     return dots(m.mass, "mass") + dots(m.hydro, "hydro");
   }
   function lobbySpots(m, st, starting) {
     if (!m.spots || !m.size) return "";
-    const [w, h] = m.size;
-    const L = Math.max(w, h);
     // (U3, 2026-12-11: starts drawn at launch and not revealed: once drawn, while the game starts, the map shows only the
     // player's own; the others are found by scouting)
     const spawn = (st.options || {}).TeamSpawn;
@@ -2269,7 +2312,7 @@
     return m.spots.map((p, k) => {
       const x0 = st.slots[k];
       if (p.x === undefined || !x0) return "";
-      const left = (((L - w) / 2 + p.x) / L) * 100, top = (((L - h) / 2 + p.z) / L) * 100;
+      const { left, top } = markAt(m, p.x, p.z);
       const you = x0.kind === "player" && x0.user === S.online.me;
       const x = hidden && !you && x0.kind !== "closed" ? { kind: "open", spot: x0.spot } : x0;
       const army = x.kind === "player" || x.kind === "ai";
@@ -2294,7 +2337,7 @@
   function bigMapHtml(m, st, starting) {
     if (!S.bigMap || !m || !m.preview) return "";
     return `<div class="bigmap" role="dialog" aria-label="Large map preview"><div class="bigmap-in"><div class="bigmap-head"><b data-no-i18n>${esc(m.name)}</b><span class="faint">${m.km} km · ${m.players} starts</span><button type="button" class="btn tiny" data-lbig="0">Close</button></div>
-      <div class="map-spots lobby-spots big"><img src="${esc(preview(m))}" alt="">${resourceMarks(m)}${lobbySpots(m, st, starting)}</div></div></div>`;
+      <div class="map-spots lobby-spots big"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m)}${lobbySpots(m, st, starting)}</div></div></div>`;
   }
   async function lobbyChange(op, mine) {
     const r = await Api.onlineChange(op, mine);
@@ -2605,7 +2648,7 @@
     // (lobby6, PR-110: a battle under way says on its card whether it can be watched live: a span, as a button can't hold one)
     const lv = g.in_game ? liveOf(g) : null;
     const watch = lv && buildNo() >= 35 ? (lv.watchable ? `<span class="gc-watch" role="link" data-live="${esc(lv.game)}" title="Watch it live, a few minutes behind">Watch live</span>` : `<span class="gc-watch wait" title="It can be watched a few minutes after its start">Live soon</span>`) : "";
-    const pic = m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`;
+    const pic = m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<span class="gc-noimg" aria-hidden="true"></span>`;
     return `<button type="button" class="gcard ${sel ? "sel" : ""} ${g.in_game ? "playing" : ""}" role="option" aria-selected="${sel}" data-gcard="${g.id}" title="${esc(g.name)}">
         <span class="gc-map">${pic}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
         <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span>
@@ -2644,7 +2687,7 @@
   function liveCardHtml(g, canWatch, tag) {
     const m = mapByFolder(g.map);
     return `<div class="gcard live" data-livecard="${esc(g.game)}">
-        <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
+        <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
         <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span><span class="gc-host" data-no-i18n>${esc((g.players || []).join(", "))}</span>${tag ? `<span class="gc-tags">${tag}</span>` : ""}
           <span class="gc-foot"><span class="gc-age">${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span>
           ${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary tiny" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint">Watchable in a few minutes</span>`}</span></span></div>`;
@@ -2653,16 +2696,15 @@
     if (!m || !m.preview) return `<div class="pane-map noimg"><span>${esc(m ? m.name : g.map)}${m ? "" : "<br><small>Not on this PC: it is fetched when you join</small>"}</span></div>`;
     let marks = "";
     if (v && v.slots && m.spots && m.size) {
-      const [w, h] = m.size, L = Math.max(w, h);
       marks = m.spots.map((p, k) => {
         const x = v.slots[k];
         if (p.x === undefined || !x) return "";
         const army = isArmy(x);
-        const left = (((L - w) / 2 + p.x) / L) * 100, top = (((L - h) / 2 + p.z) / L) * 100;
+        const { left, top } = markAt(m, p.x, p.z);
         return `<i class="spot-mark ${army ? "" : "open"}" style="left:${left.toFixed(2)}%; top:${top.toFixed(2)}%;${army ? ` background:${D.colors[(x.color || 1) - 1]}` : ""}">${army && x.team > 0 ? x.team : ""}</i>`;
       }).join("");
     }
-    return `<div class="pane-map"><img src="${esc(preview(m))}" alt="">${marks}</div>`;
+    return `<div class="pane-map"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${marks}</div>`;
   }
   // Its armies by team: each one's colour, faction, name (an AI named as one) and rating; the open starts; who watches
   function paneTeamsHtml(g, v) {
@@ -2759,7 +2801,7 @@
       <div class="panel-body host-form">
         <label class="lbl" for="onGameName">Name</label><input type="text" id="onGameName" placeholder="${esc(o.user)}'s game" value="${esc(S.hostName)}" maxlength="40">
         <div class="lbl">Who can join</div><div class="seg"><button type="button" data-lock="0" class="${S.hostLocked ? "" : "on"}" title="In the games list: anyone signed in can join">Open</button><button type="button" data-lock="1" class="${S.hostLocked ? "on" : ""}" title="Not in the list: joined only with its code">Locked with a code</button></div>
-        <div class="host-map">${m && m.preview ? `<img src="${esc(preview(m))}" alt="">` : `<span class="gc-noimg"></span>`}<div><div class="lbl">Map</div><b>${esc(m ? m.name : S.map)}</b>
+        <div class="host-map">${m && m.preview ? `<img src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<span class="gc-noimg"></span>`}<div><div class="lbl">Map</div><b>${esc(m ? m.name : S.map)}</b>
           <div class="faint" style="font-size:12.5px; margin-top:3px">${armies} armies, ${ais} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.</div>
           <button type="button" class="btn tiny ${S.hostMaps ? "primary" : ""}" id="hostMaps" aria-expanded="${!!S.hostMaps}" style="margin-top:6px">${S.hostMaps ? "Close the maps" : "Change map"}</button></div></div>
         ${hostMapsHtml()}
@@ -3387,19 +3429,26 @@
     const card = (v) => {
       const have = !!mapOf(v.folder);
       const img = S.vaultPreviews[v.id];
+      // (vault5) the vault's newer version of a map you got from it: Update (it replaces the old folder); another version of
+      // it already installed: no second copy from here
+      const up = window.VaultUpd ? VaultUpd.updateFor("map", v.id) : null;
+      const other = !have && !up && window.VaultUpd ? VaultUpd.installedFamily(v.folder) : "";
       return `<div class="vault-map panel"><div class="vm-img">${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : `<div class="noimg"></div>`}</div>
         <div class="vm-body"><b data-no-i18n>${esc(v.name)}</b><div class="faint" style="font-size:12px"><span data-no-i18n>${esc(v.author)}</span> · ${v.players || "?"} players${v.size ? " · " + esc(v.size) + " km" : ""} · ${fileSize(v.bytes)} · ${v.downloads} download${v.downloads === 1 ? "" : "s"}</div>
           ${CVault.sharedLine(v)}
           ${v.description ? `<div style="font-size:12.5px; margin-top:4px" data-no-i18n>${esc(v.description)}</div>` : ""}
           <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${CVault.statusTag(v)}${CVault.reportButton(v)}
-            ${have ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
+            ${up ? `<button type="button" class="btn primary" data-vupd="${esc(VaultUpd.keyOf(up))}" title="You have ${esc(up.from)}: Update replaces it">Update</button>`
+              : have ? `<span class="tag accent">You have it</span>`
+              : other ? `<span class="tag" title="${esc(other)} is installed from the vault">You have another version</span>`
+              : v.status === "approved" ? `<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     };
     return `${tabs}<p class="ph-note">${CVault.introMaps()}</p>
       <div class="filters"><input type="search" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}"></div>
       ${CVault.panels("map")}
       ${!list ? (S.vaultMapsError ? failState(S.vaultMapsError, "The vault's maps", "vaultmaps") : listState("loading", "Looking in the map vault…"))
-        : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", CVault.canShare() ? "Share a map you made, or one whose author allows it, from Your maps." : "Maps will show here once the Reforged team has added some."))
+        : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", CVault.canShare() ? "Share a map you made, or one whose author allows it, from the Installed tab." : "Maps will show here once the Reforged team has added some."))
         : `<div class="vault-grid">${list.map(card).join("")}</div>`}`;
   }
   // [B1] (0.18.5) The maps in the player's maps folder that the game couldn't play, each with what to do (the launcher's
@@ -3452,6 +3501,55 @@
     if (!own.length) return "";
     return `<details class="more" style="margin-bottom:14px" ${S.share ? "open" : ""}><summary>Share one of your own maps to the map vault (${own.length} in your maps folder)</summary>
       <table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px"><span data-no-i18n>${esc(m.folder)}</span> · ${m.players} players</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-share="${esc(m.folder)}">Share</button></td></tr>`).join("")}</tbody></table></details>`;
+  }
+  // (vault5, 0.22.3) A map of the Installed tab: where it came from, its Update (a newer version in the vault) and Remove
+  // (only for what the vault gave: a map you put there yourself is not the launcher's to delete)
+  function installedMapCard(m) {
+    const fromVault = !!(window.VaultUpd && VaultUpd.isVaultMap(m.folder));
+    const up = window.VaultUpd ? VaultUpd.updateOfInstalled("map", m.folder) : null;
+    return `<div class="map-card inst" title="${esc(m.name)}" data-instmap="${esc(m.folder)}">
+      ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
+      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km · ${fromVault ? `<span>From the vault</span>` : `<span style="color:var(--mag)">Yours</span>`}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div>
+        ${up ? `<div class="mm" style="color:var(--gold, #e8b84a)">${esc(up.from)} → ${esc(up.to)}</div>` : ""}
+        <div class="row" style="gap:6px; margin-top:6px; flex-wrap:wrap">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${fromVault ? `<button type="button" class="btn ghost tiny" data-vmremove="${esc(m.folder)}" title="Out of your maps folder and deleted: the vault has it whenever you want it again">Remove</button>` : ""}</div></div></div>`;
+  }
+  // The Mod Vault opens: the community vault's list, the signed vault's, the mods folder read again, the updates asked for
+  function enterMods() {
+    if (window.CVault) CVault.enter("cmods");
+    loadModVault();
+    Api.mods().then((mods) => { if (JSON.stringify(mods) !== JSON.stringify(S.mods)) { S.mods = mods; if (S.view === "mods") render(); } });
+    if (Api.modsHidden) Api.modsHidden().then((h) => { const k = JSON.stringify(h); if (k !== JSON.stringify(S.modsHidden || [])) { S.modsHidden = h; if (S.view === "mods") render(); } }).catch(() => {});
+    if (window.VaultUpd) VaultUpd.check(true);
+  }
+  async function removeVaultMap(folder) {
+    const m = mapOf(folder);
+    const r = await Api.vaultMapRemove(folder).catch((e) => ({ ok: false, error: String(e) }));
+    toast(r.ok ? `${m ? m.name : folder} is out of your maps folder. The vault has it whenever you want it again.` : plainError(r.error, "Not removed."), 6000);
+    S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+    if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
+    if (window.VaultUpd) await VaultUpd.check(true);
+    render();
+  }
+  // The Mod Vault's Installed tab: the mods in the player's mods folder (the game's own built-in ones are not here), what
+  // came from the vault, Update and Remove, the install box, and the folders the launcher can't use, with why
+  function installedModsHtml(own, vaultOk) {
+    const hid = S.modsHidden || [];
+    const row = (m) => {
+      const fromVault = !!(window.VaultUpd && VaultUpd.isVaultMod(m));
+      const up = window.VaultUpd ? VaultUpd.updateOfMod(m) : null;
+      return `<div class="mod-row" data-instmod="${esc(m.uid)}"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>
+        <div class="faint" style="font-size:12.5px">${fromVault ? "From the vault" : "Yours"} · ${m.ui_only ? "A UI mod: it changes only your own screen" : m.selectable === false ? "The game uses it by itself" : "A sim mod: pick it when you set up a battle"}</div>
+        ${m.note ? `<div class="faint" style="font-size:12.5px" data-no-i18n>${esc(m.note)}</div>` : ""}
+        ${up ? `<div class="mod-warn">${esc(up.from)} → ${esc(up.to)}: the vault has a newer version.</div>` : ""}</div>
+        <div class="row" style="gap:6px">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${m.removable && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Out of your mods folder (kept in mods-removed beside it)">Remove</button>` : ""}</div></div>`;
+    };
+    const install = Api.modInstall ? `<div class="mod-install" style="margin-bottom:14px"><div class="lbl">Install a mod</div><div class="row" style="gap:8px"><input type="text" id="modPath" placeholder="Drop a mod's .zip or folder on this window, or paste its path here" style="flex:1"><button type="button" class="btn" id="modInstall">Install</button></div></div>` : "";
+    return `<p class="ph-note">${vaultOk ? "The mods in your mods folder: those you got from the vault and those you put there yourself. To use a mod, pick it when you set up a battle (Skirmish, or a lobby)." : "The mods in your mods folder. Sign in on the Multiplayer page to see the Mod Vault. To use a mod, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
+      ${install}
+      <p class="faint" id="modsRescanLine" role="status" aria-live="polite" style="font-size:12.5px; margin:0 0 10px"><span>${esc(S.modsRescanNote || "")}</span>${S.modsRescanNote && hid.length ? ` <span>${hid.length === 1 ? "1 folder in it can't be used (see below)." : `${hid.length} folders in it can't be used (see below).`}</span>` : ""}</p>
+      ${hid.length ? `<div class="mod-missing" id="modsHiddenBox"><b>${hid.length === 1 ? "1 folder in your mods folder can't be used:" : `${hid.length} folders in your mods folder can't be used:`}</b>
+        ${hid.map((h) => `<div><span data-no-i18n>${esc(h.folder)}</span><span>: </span><span>${esc(h.why)}</span></div>`).join("")}</div>` : ""}
+      ${own.length ? own.map(row).join("") : listState("empty", "No mods installed yet", vaultOk ? "Get one in the Mod vault tab, or put a mod's folder in your mods folder and press Look for new mods." : "Put a mod's folder in your mods folder, then press Look for new mods.")}`;
   }
   function shareFormHtml() {
     const f = S.share;
@@ -3516,10 +3614,12 @@
   async function installMods(paths) {
     for (const p of paths.filter((x) => x && x.trim())) {
       const r = await Api.modInstall(p);
-      toast(r.ok ? `Installed: ${r.folder}. Turn it on below.` : plainError(r.error, "Not installed."), 6000);
+      toast(r.ok ? `Installed: ${r.folder}. Pick it when you set up a battle.` : plainError(r.error, "Not installed."), 6000);
     }
     S.mods = await Api.mods();
+    if (Api.modsHidden) S.modsHidden = await Api.modsHidden().catch(() => []);
     drawMods();
+    if (S.view === "mods") render();
   }
   async function removeMod(uid) {
     const m = S.mods.find((x) => x.uid === uid);
@@ -3527,6 +3627,7 @@
     toast(r.ok ? `${m ? m.name : "The mod"} is out of your mods folder (kept in mods-removed beside it).` : plainError(r.error, "Not removed."), 6000);
     S.mods = await Api.mods();
     drawMods();
+    if (S.view === "mods") { render(); if (window.VaultUpd) VaultUpd.check(true); }
   }
 
   // Discord status: what the player is doing, on their Discord profile, when they turned it on (Settings)
@@ -4800,7 +4901,7 @@
     if (b && b.id === "launch" && !b.disabled) return launch();
     toast("The battle is set up on your map: press Launch when the game is ready.", 6000);
   }
-  // The map in the vault's share form (the Your maps tab), saved first when it isn't
+  // The map in the vault's share form (the Installed tab), saved first when it isn't
   async function mmShare() {
     const m = S.mm;
     if (!(S.online && S.online.user)) return toast("Sign in on the Multiplayer page to share a map.", 4500);
@@ -4823,7 +4924,7 @@
     const help = `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Make a map</span></div><div class="panel-body">
         <p class="muted" style="margin:0 0 8px; font-size:13px; line-height:1.5">The Map Maker below makes a new map and lets you move its starts and resource spots, then play it or share it. To shape the terrain itself you need a map editor.</p>
         <p style="margin:0 0 8px; font-size:13px">Reforged Map Editor, coming later</p>
-        <p class="muted" style="margin:0; font-size:13px; line-height:1.5">A map is one folder with its .scmap, _scenario.lua, _save.lua and _script.lua files. Put a map's folder in your maps folder and it shows in Your maps by itself.</p>${folder}
+        <p class="muted" style="margin:0; font-size:13px; line-height:1.5">A map is one folder with its .scmap, _scenario.lua, _save.lua and _script.lua files. Put a map's folder in your maps folder and it shows in the Installed tab by itself.</p>${folder}
         ${Api.openFolder ? `<div style="margin-top:10px"><button class="btn ghost tiny" data-folder="maps">Open maps folder</button></div>` : ""}</div></div>`;
     const left = `<div class="panel"><div class="panel-head"><span class="panel-title">1. Make a map</span></div><div class="panel-body">
         <div class="gen-grid" style="grid-template-columns: 1fr 1fr">
@@ -4940,7 +5041,7 @@
     if (!Api.vaultMods) return;
     S.modVault = await Api.vaultMods().catch((e) => ({ ok: false, error: String(e) }));
     drawMods();
-    if (inLobby()) render();
+    if (inLobby() || S.view === "mods") render();
   }
   async function getVaultMod(folder) {
     if (!Api.vaultModGet) return;
@@ -4996,6 +5097,30 @@
     CVault.init({ S, render, toast, plainError, loadVaultMaps,
       afterInstall: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); S.mods = await Api.mods(); drawMods(); render(); } });
   }
+  // ---- (vault5, 0.22.3) update notices for what came from the vault: vaultupd.js asks, draws and applies; these are its hooks ----
+  if (window.VaultUpd) {
+    VaultUpd.init({ S, Api, toast, render, plainError, setCount,
+      // (an update of the signed mod vault's: its own download job, watched by watchVaultMod; the notice waits for it)
+      startVaultMod: async (folder) => {
+        if (!Api.vaultModGet) return { ok: false, error: "Not available." };
+        const r = await Api.vaultModGet(folder);
+        if (!r.ok) return r;
+        const v = ((S.modVault && S.modVault.mods) || []).find((x) => x.folder === folder) || {};
+        S.modJob = { folder, name: v.name || folder, phase: "download", done: 0, total: v.bytes || 0, running: true };
+        drawMods();
+        watchVaultMod();
+        return { ok: true };
+      },
+      // (the lists the pages draw, read again after an update)
+      refreshLists: async () => {
+        S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+        if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
+        S.mods = await Api.mods();
+        S.modsHidden = Api.modsHidden ? await Api.modsHidden().catch(() => []) : [];
+        await loadModVault();
+        drawMods();
+      } });
+  }
   // ---- launches watched (0.18.3): a launch refused says its code (RF-501/502); a game that ends in its first seconds
   // says why from its exit code and log (RF-502/503/504); the dock keeps it until the next start ----
   if (Api.launchWatch) {
@@ -5026,6 +5151,7 @@
   // says so in the dock and in Settings, and runs on demand from the Check for updates button; one at a time)
   let updateRun = null;
   function checkUpdate(byHand) {
+    if (window.VaultUpd) VaultUpd.check(false);  // (vault5: the vault's maps and mods with a newer version: at the start and every half hour)
     if (updateRun) return updateRun;
     updateRun = checkUpdateNow(byHand).finally(() => { updateRun = null; });
     return updateRun;
@@ -5492,25 +5618,37 @@
     const lobby = S.modsFor === "lobby" && inLobby();
     const host = lobby && lobbyHost() && !S.online.lobby.starting && !S.online.running && !S.online.lobby.setup.resume;
     const lobbyMods = lobby ? S.online.lobby.setup.mods || [] : [];
-    const isOn = (m) => (lobby ? lobbyMods.some((x) => x.uid === m.uid) : m.enabled);
-    const own = S.mods.filter((m) => !m.builtin);
-    const sim = own.filter((m) => !m.ui_only && m.selectable !== false);
-    const row = (m) => {
-      const on = isOn(m);
-      // (what it needs that isn't here, and what it can't be on with that is on)
+    const isOn = (m, mine) => (lobby && !mine ? lobbyMods.some((x) => x.uid === m.uid) : m.enabled);
+    // (vault5, 0.22.3) Only the mods usable now are listed: downloaded and readable (S.mods has no others), not needing a mod that
+    // isn't here, not for Reforged only while the battle is Vanilla. A mod that is on stays listed so it can be turned off.
+    const mode = (lobby ? (S.online.lobby.setup.options || {}) : S.options).ReforgedMode;
+    const why = (m) => {
       const needs = (m.requires || []).filter((u) => !S.mods.some((x) => x.uid === u));
+      if (needs.length) return `needs ${needs.join(", ")}`;
+      if (m.reforged_only && isVanilla(mode)) return "works only in a Reforged battle";
+      return "";
+    };
+    const all = S.mods.filter((m) => !m.builtin);
+    const cant = all.filter((m) => why(m) && !isOn(m, m.ui_only));
+    const own = all.filter((m) => !cant.includes(m));
+    const folderHid = S.modsHidden || [];
+    const hiddenN = cant.length + folderHid.length;
+    const sim = own.filter((m) => !m.ui_only && m.selectable !== false);
+    const row = (m, mine) => {
+      const on = isOn(m, mine);
+      // (what it can't be on with that is on; what it needs that isn't here is why() above)
       const clashes = (m.conflicts || []).filter((u) => S.mods.some((x) => x.uid === u && isOn(x)));
-      const control = lobby && !host ? `<span class="tag ${on ? "accent" : ""}">${on ? "On" : "Off"}</span>`
-        : `<button type="button" class="btn ${on ? "primary" : ""}" ${lobby ? "data-lmod" : "data-mod"}="${esc(m.uid)}" data-on="${on ? 0 : 1}">${on ? "On" : "Off"}</button>`;
+      const control = lobby && !host && !mine ? `<span class="tag ${on ? "accent" : ""}">${on ? "On" : "Off"}</span>`
+        : `<button type="button" class="btn ${on ? "primary" : ""}" ${lobby && !mine ? "data-lmod" : "data-mod"}="${esc(m.uid)}" data-on="${on ? 0 : 1}">${on ? "On" : "Off"}</button>`;
       return `<div class="mod-row"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>
         ${m.note ? `<div class="faint" style="font-size:12.5px"${m.builtin ? "" : " data-no-i18n"}>${esc(m.note)}</div>` : ""}
-        ${needs.length ? `<div class="mod-warn">Needs a mod you don't have (${esc(needs.join(", "))})</div>` : ""}${on && clashes.length ? `<div class="mod-warn">Can't be on with ${esc(clashes.map((u) => (S.mods.find((x) => x.uid === u) || { name: u }).name).join(", "))}</div>` : ""}</div>
-        <div class="row" style="gap:6px">${m.removable && !lobby && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Out of your mods folder (kept in mods-removed beside it)">Remove</button>` : ""}${control}</div></div>`;
+        ${why(m) ? `<div class="mod-warn">Not usable here: ${esc(why(m))}</div>` : ""}${on && clashes.length ? `<div class="mod-warn">Can't be on with ${esc(clashes.map((u) => (S.mods.find((x) => x.uid === u) || { name: u }).name).join(", "))}</div>` : ""}</div>
+        <div class="row" style="gap:6px">${control}</div></div>`;
     };
     const missing = lobby ? lobbyMods.filter((x) => !S.mods.some((m) => m.uid === x.uid)) : [];
-    const uiMods = own.filter((m) => m.ui_only && m.selectable !== false);  // (0.13.0: on from here)
-    const others = own.filter((m) => !sim.includes(m) && (lobby || !uiMods.includes(m)));
-    const install = Api.modInstall && !lobby ? `<div class="mod-install"><div class="lbl">Install a mod</div><div class="row" style="gap:8px"><input type="text" id="modPath" placeholder="Drop a mod's .zip or folder on this window, or paste its path here" style="flex:1"><button type="button" class="btn" id="modInstall">Install</button></div></div>` : "";
+    const uiMods = own.filter((m) => m.ui_only && m.selectable !== false);  // (0.13.0: on from here; 0.22.3: each player's own, in an online lobby too)
+    const others = own.filter((m) => !sim.includes(m) && !uiMods.includes(m));
+    const install = "";
     // (0.18.0: those the vault has are one press away, in its part below)
     const fromVault = missing.filter((x) => vaultModOf(x.uid));
     const where = fromVault.length === missing.length ? `Get ${missing.length > 1 ? "them" : "it"} from the vault below.`
@@ -5518,11 +5656,13 @@
     // (0.18.4: those here in another version than the lobby's)
     const diffs = lobby && !lobbyHost() ? lobbyModDiffs() : [];
     return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b data-no-i18n>${missing.map((x) => esc((vaultModOf(x.uid) || {}).name || lobbyModName(x))).join(", ")}</b>. ${where}</div>` : ""}${diffs.map((d) => `<div class="mod-missing" data-moddiff="${esc(d.uid)}">${esc(d.text)}</div>`).join("")}
-      ${modVaultHtml(lobby)}
-      <div class="lbl">Sim mods</div>
-      ${sim.length ? sim.map(row).join("") : `<p class="faint">No sim mods in your mods folder yet.${Api.openFolder ? " Open it below, put a mod's folder in it, and press Look for new mods." : ""}</p>`}
-      ${!lobby && uiMods.length ? `<div class="lbl" style="margin-top:14px">UI mods</div><p class="faint" style="font-size:12.5px; margin:0 0 6px">They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.</p>${uiMods.map(row).join("")}` : ""}
-      ${others.length ? `<div class="lbl" style="margin-top:14px">Others</div>${others.map((m) => `<div class="mod-row"><div><b data-no-i18n>${esc(m.name)}</b><div class="faint" style="font-size:12.5px">${m.ui_only ? "A UI mod: turn it on here, outside a lobby's mods." : "The game uses it by itself: nothing to turn on."}</div></div></div>`).join("")}` : ""}
+      ${lobby ? modVaultHtml(lobby) : ""}
+      <div class="lbl">${lobby ? "Sim mods (the battle's)" : "Sim mods"}</div>
+      ${sim.length ? sim.map((m) => row(m, false)).join("") : `<p class="faint">No sim mods you can use yet. Get some in the Mod Vault.</p>`}
+      ${uiMods.length ? `<div class="lbl" style="margin-top:14px">UI mods${lobby ? " (yours only)" : ""}</div><p class="faint" style="font-size:12.5px; margin:0 0 6px">They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.</p>${uiMods.map((m) => row(m, true)).join("")}` : ""}
+      ${others.length ? `<div class="lbl" style="margin-top:14px">Others</div>${others.map((m) => `<div class="mod-row"><div><b data-no-i18n>${esc(m.name)}</b><div class="faint" style="font-size:12.5px">The game uses it by itself: nothing to turn on.</div></div></div>`).join("")}` : ""}
+      ${hiddenN ? `<p class="faint" id="modsHiddenNote" style="font-size:12.5px; margin:12px 0 0" title="${esc(cant.map((m) => `${m.name}: ${why(m)}`).concat(folderHid.map((h) => `${h.folder}: ${h.why}`)).join("\n"))}">${hiddenN === 1 ? "1 mod hidden: not usable here" : `${hiddenN} mods hidden: not usable here`}</p>` : ""}
+      <p style="margin:10px 0 0"><button type="button" class="btn ghost tiny" data-gomods="1">Open the Mod Vault</button></p>
       <div class="lbl" style="margin-top:14px">Built in, used when needed</div>
       ${S.mods.filter((m) => m.builtin).map((m) => `<div class="mod-row"><div><b>${esc(m.name)}</b> <span class="tag ${m.kind === "AI" ? "accent" : "gold"}">${esc(m.kind)}</span><div class="faint" style="font-size:12.5px">${esc(m.note || "")}</div></div></div>`).join("")}`;
   }
@@ -5530,6 +5670,8 @@
     const d = $("#modsDialog");
     if (!d || !d.open) return;
     const lobby = S.modsFor === "lobby" && inLobby();
+    const rn = $("#modsRescanNote");
+    if (rn) rn.textContent = S.modsRescanNote || "";
     $("#modsNote").textContent = !lobby ? "The sim mods turned on here are in every skirmish you start, and each game's replay names them."
       : lobbyHost() ? "The mods in this online battle. Every player needs them too: the games check before the battle starts."
       : "The host picks the mods in this battle. You need each of them too: the games check before the battle starts.";
@@ -5537,11 +5679,37 @@
   }
   async function openMods(where) {
     S.modsFor = where;
+    S.modsRescanNote = "";
     $("#modsDialog").showModal();
     drawMods();
     const mods = await Api.mods();  // (mods put in the folder meanwhile)
-    if (JSON.stringify(mods) !== JSON.stringify(S.mods)) { S.mods = mods; drawMods(); }
+    const hid = Api.modsHidden ? await Api.modsHidden().catch(() => []) : [];
+    if (JSON.stringify(mods) !== JSON.stringify(S.mods) || JSON.stringify(hid) !== JSON.stringify(S.modsHidden || [])) { S.mods = mods; S.modsHidden = hid; drawMods(); }
     loadModVault();  // (0.18.0: the vault's list, asked for each time the window opens)
+  }
+  // "Look for new mods": the mods folder read again, and what it found said on the page where the player is looking (a toast
+  // hides behind the open window), the folders it can't use listed with why
+  async function rescanMods(button) {
+    if (button) button.disabled = true;
+    S.modsRescanNote = "Looking…";
+    drawMods(); if (S.view === "mods") render();
+    let note = "";
+    try {
+      const had = new Set(S.mods.map((m) => m.uid));
+      const [mods, hid] = await Promise.all([Api.mods(), Api.modsHidden ? Api.modsHidden() : []]);
+      S.mods = mods;
+      S.modsHidden = Array.isArray(hid) ? hid : [];
+      const added = mods.filter((m) => !m.builtin && !had.has(m.uid));
+      const gone = [...had].filter((u) => !mods.some((m) => m.uid === u));
+      note = added.length ? `Found ${added.length === 1 ? "a new mod" : added.length + " new mods"}: ${added.map((m) => m.name).join(", ")}.` : gone.length ? "A mod that was here is gone." : "Nothing new: the mods folder is read again.";
+    } catch (e) {
+      note = "Not read: " + plainError(String(e), "try again in a moment.");
+    }
+    S.modsRescanNote = note;
+    if (button) button.disabled = false;
+    drawMods();
+    if (S.view === "mods") render();
+    if (window.VaultUpd) VaultUpd.check(true);
   }
   async function lobbyMod(uid, on) {
     const list = (S.online.lobby.setup.mods || []).filter((x) => x.uid !== uid);
@@ -5622,7 +5790,7 @@
       wv.onDragDropEvent((e) => {
         const p = e.payload || {};
         if (p.type !== "drop" || !(p.paths || []).length) return;
-        if (!($("#modsDialog") && $("#modsDialog").open)) return toast("To install a mod, open Mods (in the side bar) and drop it there.", 5000);
+        if (S.view !== "mods") return toast("To install a mod, open the Mod Vault (in the side bar) and drop it there.", 5000);
         installMods(p.paths);
       }).catch(() => {});
     }

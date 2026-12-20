@@ -16,7 +16,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
@@ -248,6 +248,56 @@ impl Patterns {
     }
 }
 
+// (vault5, launcher 0.22.3) The area a map is played in, when it is smaller than the map: the rectangle its script hands to
+// SetPlayableArea (a quoted area name, or ScenarioUtils.AreaToRect('name')), read from the save's Areas. A call in a comment
+// does not count; only the first call does. None when no call is made, the area is not in the save, or it is (about) the
+// whole map. The numbers are in map units, as the start markers are.
+pub(crate) fn playable_area(script: &str, save: &str, w: f64, h: f64) -> Option<[f64; 4]> {
+    let block = Regex::new(r"(?s)--\[=*\[.*?\]=*\]").unwrap();
+    let script = block.replace_all(script, "");
+    let call = Regex::new(r#"SetPlayableArea\s*\(\s*(?:ScenarioUtils\s*\.\s*AreaToRect\s*\(\s*)?['"]([^'"]+)['"]"#).unwrap();
+    let code: String = script
+        .lines()
+        .map(|l| {
+            // (a line comment: from `--` that is not inside a quote)
+            let mut q: Option<char> = None;
+            let b: Vec<char> = l.chars().collect();
+            let mut i = 0;
+            while i < b.len() {
+                match q {
+                    Some(c) if b[i] == c => q = None,
+                    Some(_) => {}
+                    None if b[i] == '"' || b[i] == '\'' => q = Some(b[i]),
+                    None if b[i] == '-' && i + 1 < b.len() && b[i + 1] == '-' => return b[..i].iter().collect::<String>(),
+                    None => {}
+                }
+                i += 1;
+            }
+            l.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let name = call.captures(&code)?[1].to_string();
+    let num = r"(-?\d+(?:\.\d+)?)";
+    let rect = Regex::new(&format!(
+        r#"(?s)\[\s*['"]{}['"]\s*\]\s*=\s*\{{[^{{}}]*?\[\s*['"]rectangle['"]\s*\]\s*=\s*RECTANGLE\s*\(\s*{n}\s*,\s*{n}\s*,\s*{n}\s*,\s*{n}\s*\)"#,
+        regex::escape(&name),
+        n = num
+    ))
+    .unwrap();
+    let c = rect.captures(save)?;
+    let v = |i: usize| c[i].parse::<f64>().unwrap_or(0.0);
+    let (x0, z0, x1, z1) = (v(1).max(0.0), v(2).max(0.0), v(3).min(w), v(4).min(h));
+    if x1 - x0 < 16.0 || z1 - z0 < 16.0 {
+        return None;
+    }
+    // (a margin of a few units at the edge, as a map's own border, is not a smaller playable area)
+    if x0 <= 0.02 * w && z0 <= 0.02 * h && x1 >= 0.98 * w && z1 >= 0.98 * h {
+        return None;
+    }
+    Some([x0, z0, x1, z1])
+}
+
 // (as Python's round(x, 1): a tie goes to the even digit, 3230.25 to 3230.2)
 fn round1(x: f64) -> f64 {
     (x * 10.0).round_ties_even() / 10.0
@@ -267,6 +317,14 @@ fn scenario_info(p: &Patterns, path: &Path) -> Option<Value> {
     let save_path = path.parent()?.join(save_name);
     let positions = p.start_positions(&save_path);
     let (mass, hydro) = p.resources(&save_path);
+    // (vault5) The playable area, when the map plays in less than its whole square: the picture is shown cropped to it
+    let script_name = p.lua_string(&text, "script").replace('\\', "/").rsplit('/').next().unwrap_or("").to_string();
+    let script_path = path.parent()?.join(if script_name.is_empty() { path.file_name()?.to_string_lossy().replace("_scenario.lua", "_script.lua") } else { script_name });
+    let area = size.and_then(|(w, h)| {
+        let script: String = fs::read(&script_path).ok()?.iter().map(|&b| b as char).collect();
+        let save: String = fs::read(&save_path).ok()?.iter().map(|&b| b as char).collect();
+        playable_area(&script, &save, w as f64, h as f64)
+    });
     let spots: Vec<Value> = armies
         .iter()
         .map(|a| match positions.get(a) {
@@ -282,6 +340,9 @@ fn scenario_info(p: &Patterns, path: &Path) -> Option<Value> {
         "players": armies.len(),
         "spots": spots,
     });
+    if let Some(a) = area {
+        info["area"] = json!([a[0], a[1], a[2], a[3]]);
+    }
     // (U2: the preview's resource icons; a map with none has no such key)
     if !mass.is_empty() {
         info["mass"] = json!(mass);
@@ -312,6 +373,26 @@ pub fn build(game_maps: &Path, player_maps: Option<&Path>, cache: &Path) -> Resu
 // name), wherever it is, is "source": "generated", with "generated": its name's facts (version, spawns, size, teams,
 // type), a short "name" of its own in place of the long one (the folder keeps that), and "hidden": true when its
 // scenario hides the starts and resources from the preview (blind and unexplored maps).
+/// The pictures the vault gave for the vault maps recorded in launcher/state/vault-maps.json: { folder (lower case) -> file }, only
+/// those at least 512 pixels wide (the whole-map pictures; the small old ones are left to the map file's own)
+fn vault_pictures(cache: &Path) -> std::collections::HashMap<String, PathBuf> {
+    let mut out = std::collections::HashMap::new();
+    let Some(launcher) = cache.parent() else { return out };
+    let rec: Value = fs::read(launcher.join("state").join("vault-maps.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    for (folder, e) in rec.as_object().into_iter().flatten() {
+        let Some(id) = e["id"].as_i64() else { continue };
+        let file = cache.join("vault").join(format!("{}-pic.png", id));
+        let mut head = [0u8; 24];
+        let wide = fs::File::open(&file).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok()
+            && head.starts_with(b"\x89PNG")
+            && u32::from_be_bytes([head[16], head[17], head[18], head[19]]) >= 512;
+        if wide {
+            out.insert(folder.to_lowercase(), file);
+        }
+    }
+    out
+}
+
 pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option<&Path>, cache: &Path) -> Result<Built, String> {
     let previews = cache.join("maps");
     fs::create_dir_all(&previews).map_err(|e| format!("Could not make {}: {}", previews.display(), e))?;
@@ -329,6 +410,8 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
     let mut seen = std::collections::HashSet::new();
     let mut catalog = Vec::new();
     let mut problems = Vec::new();
+    // (vault5, 0.22.3) the whole-map pictures the vault holds for the vault maps kept here: folder -> picture file
+    let vault_pics = vault_pictures(cache);
     let bases: Vec<&Path> = std::iter::once(game_maps).chain(player_maps).chain(generated).collect();
     for (base, source) in sources {
         let mut folders: Vec<String> = fs::read_dir(&base).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -371,9 +454,19 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
                 .find(|x| x.is_file())
                 .unwrap_or_else(|| base.join(&folder).join(format!("{}.scmap", folder)));
             let mut preview = Value::Null;
-            if let Some(png) = scmap_preview(&scmap).and_then(|d| dds_to_png(&d)) {
-                if fs::write(previews.join(format!("{}.png", folder)), png).is_ok() {
+            // (a vault map's picture from the vault is the whole map and nothing else; the one inside some older map files is the
+            // game's capture of the map repeated three by three with only the middle ninth lit, which the markers can't be put on)
+            let from_vault = if source == "yours" { vault_pics.get(&folder.to_lowercase()) } else { None };
+            if let Some(pic) = from_vault.and_then(|f| fs::read(f).ok()) {
+                if fs::write(previews.join(format!("{}.png", folder)), pic).is_ok() {
                     preview = json!(format!("maps/{}.png", folder));
+                }
+            }
+            if preview.is_null() {
+                if let Some(png) = scmap_preview(&scmap).and_then(|d| dds_to_png(&d)) {
+                    if fs::write(previews.join(format!("{}.png", folder)), png).is_ok() {
+                        preview = json!(format!("maps/{}.png", folder));
+                    }
                 }
             }
             let obj = entry.as_object_mut().unwrap();
@@ -428,6 +521,50 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // (vault5) A vault map's whole-map picture (512 pixels or more) is the one the picker uses; a small one is left to the map file's
+    #[test]
+    fn vault_pictures_of_the_records() {
+        let root = std::env::temp_dir().join(format!("sc64-vaultpics-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (cache, state) = (root.join("cache"), root.join("state"));
+        fs::create_dir_all(cache.join("vault")).unwrap();
+        fs::create_dir_all(&state).unwrap();
+        let head = |w: u32| {
+            let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            v.extend_from_slice(&w.to_be_bytes());
+            v.extend_from_slice(&w.to_be_bytes());
+            v
+        };
+        fs::write(cache.join("vault").join("7-pic.png"), head(1024)).unwrap();
+        fs::write(cache.join("vault").join("8-pic.png"), head(256)).unwrap();
+        fs::write(cache.join("vault").join("9.png"), head(1024)).unwrap(); // (an older launcher's name: never taken)
+        fs::write(state.join("vault-maps.json"), r#"{"Big_Map.v0002":{"id":7},"Small_Map":{"id":8},"Old_Map":{"id":9},"Gone":{"id":10}}"#).unwrap();
+        let got = vault_pictures(&cache);
+        assert_eq!(got.len(), 1);
+        assert!(got.contains_key("big_map.v0002"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // (vault5) The playable area a script hands to SetPlayableArea, from the save's Areas
+    #[test]
+    fn playable_area_of_a_map() {
+        let save = "Areas = { ['AREA_1'] = { ['rectangle'] = RECTANGLE( 64, 64, 448, 448 ), }, ['PlayableArea'] = { ['rectangle'] = RECTANGLE( 300, 100, 1748, 924 ), }, ['FULL'] = { ['rectangle'] = RECTANGLE( 0, 0, 512, 512 ), }, }";
+        // a quoted name, with options after it
+        assert_eq!(playable_area("ScenarioFramework.SetPlayableArea('AREA_1' , false)", save, 512.0, 512.0), Some([64.0, 64.0, 448.0, 448.0]));
+        // through AreaToRect, double quotes
+        assert_eq!(playable_area("ScenarioFramework.SetPlayableArea(ScenarioUtils.AreaToRect(\"PlayableArea\"), false)", save, 2048.0, 1024.0), Some([300.0, 100.0, 1748.0, 924.0]));
+        // a call in a comment is no call: a line comment, a block comment
+        assert_eq!(playable_area("-- ScenarioFramework.SetPlayableArea('AREA_1')", save, 512.0, 512.0), None);
+        assert_eq!(playable_area("x = 1 --[[ one\nScenarioFramework.SetPlayableArea('AREA_1')\n]] y = 2", save, 512.0, 512.0), None);
+        assert_eq!(playable_area("print('--') ScenarioFramework.SetPlayableArea('AREA_1')", save, 512.0, 512.0), Some([64.0, 64.0, 448.0, 448.0]));
+        // the whole map, an area not in the save, no call: nothing to crop
+        assert_eq!(playable_area("ScenarioFramework.SetPlayableArea('FULL', false)", save, 512.0, 512.0), None);
+        assert_eq!(playable_area("ScenarioFramework.SetPlayableArea('NOPE', false)", save, 512.0, 512.0), None);
+        assert_eq!(playable_area("OnPopulate = function() end", save, 512.0, 512.0), None);
+        // an area larger than the map is held to the map
+        assert_eq!(playable_area("ScenarioFramework.SetPlayableArea('PlayableArea')", save, 1024.0, 1024.0), Some([300.0, 100.0, 1024.0, 924.0]));
+    }
 
     // (U2, 2026-12-11) a save's mass points and hydrocarbon vents, for the preview: by their type, a position to a whole unit
     #[test]
