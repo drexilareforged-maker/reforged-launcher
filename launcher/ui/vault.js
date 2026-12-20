@@ -16,7 +16,7 @@ window.CVault = (() => {
     info: null,                     // { terms_version, email, licences } from the program
     status: null,                   // the server's { uploads, ... }: players' uploads are a switch there (off: only admins add)
     mods: null, modsError: "", modSearch: "", modPreviews: {},
-    mine: null, mineError: "", admin: null, adminError: "",
+    mine: null, mineError: "", mineTried: false, admin: null, adminError: "",
     share: null,                    // the mod share form: { folder, author, permission, note, description, licence, terms, rights, busy }
     lobby: { id: 0, items: [] },    // what the open lobby uses that the vault has
     auto: ls.get(KEY_AUTO) === "1",
@@ -74,6 +74,10 @@ window.CVault = (() => {
     "Shared: it shows in the vault once an admin has looked at it.", "It's in your mods folder: ", "Not shared.", "Not got.", "That didn't work.",
     "Uploads open soon.", "Original author:", "Licence:", "Source:", "Copy the link", "Copied.", "Added: it is in the vault now.", "Mods will show here once the Reforged team has added some.", "Name the original's author, its licence and a link to its source (or tick that it was made here).", "Where it came from (shown to every player)", "Made here: there is no original to credit.", "Original author", "Licence of the original (its name)", "Link to the source", "It copies someone else's work (a copyright notice)", "It contains files from the original game", "It is harmful (malware, or it damages saved games or the PC)", "It is offensive or unlawful", "It is broken: it doesn't work", "Something else", "Restored", "Removed", 
     "Reported:", "Dismissed", "You took it out of the vault", "Reported and hidden for now: an admin will look at it.",
+    // (0.22.1)
+    "The Reforged team adds maps made here and community maps under open licences, each credited. One you get goes in your maps folder.",
+    "The Reforged team adds mods made here and community mods under open licences, each credited. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust.",
+    "Made by Reforged", "Community mods are not available on this server yet.", "Maps will show here once the Reforged team has added some.",
   ];
   // (the words with a number in them: ru.json's "patterns")
   const PATTERNS = ["I have read the vault's upload terms and accept them (version {#n})", "Share {x} to the vault", "Your uploads ({#n})", "Reports to look at ({#n})"];
@@ -90,12 +94,23 @@ window.CVault = (() => {
   // Whether the server takes players' uploads (it says; a server that doesn't answer, or an old one, takes none)
   function loadStatus() {
     if (!window.Api || !Api.cvStatus) return Promise.resolve();
-    return Api.cvStatus().then((r) => { const was = uploadsOpen(); st.status = r && r.ok ? r : { uploads: false }; if (was !== uploadsOpen()) refresh(); }).catch(() => { st.status = { uploads: false }; });
+    return Api.cvStatus().then((r) => { const was = uploadsOpen(), first = !st.status; st.status = r && r.ok ? r : { uploads: false }; if (first || was !== uploadsOpen()) refresh(); }).catch(() => { const first = !st.status; st.status = { uploads: false }; if (first) refresh(); });
   }
   const uploadsOpen = () => !!(st.status && st.status.uploads);
   // An admin may add while players' uploads are off
   const canShare = () => uploadsOpen() || !!(H && S().vaultAdmin);
-  const soonLine = () => `<p class="faint cv-soon" style="margin:10px 0 14px">Uploads open soon.</p>`;
+  // (0.22.1) Said to every signed-in player while uploads are off, also one with no maps or mods of their own; not before the
+  // server has said whether they are open and whether this account is an admin (no flash of it for an admin or when open)
+  const soonLine = () => (!st.status || !st.mineTried ? "" : `<p class="faint cv-soon" style="margin:10px 0 14px">Uploads open soon.</p>`);
+  // (0.22.1) The line under the tabs: while only the team adds items, it says so; once players may upload, it says that
+  const introMaps = () => (uploadsOpen()
+    ? "Maps made by players, shared with their authors' leave. One you get goes in your maps folder."
+    : "The Reforged team adds maps made here and community maps under open licences, each credited. One you get goes in your maps folder.");
+  const introMods = () => (uploadsOpen()
+    ? "Mods made by players, shared with their authors' leave. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust."
+    : "The Reforged team adds mods made here and community mods under open licences, each credited. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust.");
+  // (0.22.1) What the Community mods tab says when the server doesn't know the call (a server before 0.7.7)
+  const modsErrorText = (e) => (/answered (404|405)/i.test(e || "") ? "Community mods are not available on this server yet." : e);
   // What an admin's addition says of where it came from, for the program to send; null for anyone else
   function creditOf(f) {
     if (!(H && S().vaultAdmin)) return null;
@@ -138,6 +153,8 @@ window.CVault = (() => {
     const lic = v.licence ? ` · <span class="tag accent" data-no-i18n>${esc((info().licences.find((x) => x.id === v.licence) || { name: v.licence }).name)}</span>` : "";
     const credit = v.orig_author || v.source_url
       ? `<div class="faint" style="font-size:12px; margin-top:2px">${v.orig_author ? `<div><span>Original author:</span> <b data-no-i18n>${esc(v.orig_author)}</b></div>` : ""}${v.licence_name ? `<div><span>Licence:</span> <span data-no-i18n>${esc(v.licence_name)}</span></div>` : ""}${v.source_url ? `<div><span>Source:</span> <span data-no-i18n style="user-select:text; word-break:break-all">${esc(v.source_url)}</span> <button type="button" class="btn ghost tiny" data-cv="copylink" data-url="${esc(v.source_url)}">Copy the link</button></div>` : ""}</div>` : "";
+    // (0.22.1) an addition of the team's own with nothing to credit (the server says made_here): a label, no "shared by"
+    if (v.made_here) return `<div style="font-size:12px; margin-top:2px"><span class="tag accent">Made by Reforged</span>${lic}</div>`;
     return `${credit}<div class="faint" style="font-size:12px"><span>Shared by</span> <span data-no-i18n>${esc(v.uploader)}</span><span>, who states they have the right to share it.</span>${leave}${lic}</div>`;
   }
   const reportButton = (v) => (signedIn() && !mine(v) && v.status === "approved" ? `<button type="button" class="btn ghost tiny" data-cv="report" data-id="${v.id}" title="Report this ${v.kind === "mod" ? "mod" : "map"}">Report</button>` : "");
@@ -156,10 +173,10 @@ window.CVault = (() => {
             ${have(v) ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-cv="getmod" data-id="${v.id}">Get it</button>` : ""}
             ${reportButton(v)}
             ${s.vaultAdmin && v.status === "pending" ? `<button type="button" class="btn" data-cv="approve" data-id="${v.id}" data-status="approved">Approve</button><button type="button" class="btn ghost" data-cv="approve" data-id="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
-    return `${tabs}<p class="ph-note">Mods made by players, shared with their authors' leave. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust.</p>
+    return `${tabs}<p class="ph-note">${introMods()}</p>
       <div class="filters"><input type="search" id="cvModSearch" placeholder="Search the vault" value="${esc(st.modSearch)}"></div>
       ${panels("mod")}
-      ${!list ? (st.modsError ? `<p class="gen-hint bad" style="color:var(--warn)">${esc(st.modsError)}</p>` : `<p class="faint">Looking in the mod vault…</p>`)
+      ${!list ? (st.modsError ? `<p class="gen-hint bad" style="color:var(--warn)">${esc(modsErrorText(st.modsError))}</p>` : `<p class="faint">Looking in the mod vault…</p>`)
         : !list.length ? `<div class="empty"><b>${st.modSearch ? "No mod matches" : "No mods in the vault yet"}</b><div class="faint">${st.modSearch ? "Try another name." : canShare() ? "Share a mod you made, or one whose author allows it, from Your mods below." : "Mods will show here once the Reforged team has added some."}</div></div>`
         : `<div class="vault-grid">${list.map(card).join("")}</div>`}
       ${shareFormHtml()}${ownModsHtml()}`;
@@ -233,6 +250,7 @@ window.CVault = (() => {
     st.mineError = r.ok ? "" : r.error || "";
     if (r.ok) st.mine = r.items;
     if (r.ok && r.admin) S().vaultAdmin = true;   // (the server says it here too: the lists may not have answered yet)
+    st.mineTried = true;
     if (S().vaultAdmin && Api.cvAdmin) {
       const a = await Api.cvAdmin("reports", {}).catch((e) => ({ ok: false, error: String(e) }));
       if (a.ok) st.admin = a.items;
@@ -525,5 +543,5 @@ window.CVault = (() => {
     }
   }
 
-  return { init, WORDS, PATTERNS, canShare, soonLine, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
+  return { init, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
 })();

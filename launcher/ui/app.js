@@ -1281,7 +1281,7 @@
     }
     if (view === "replays") loadVault();
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
-    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault && (S.mapTab === "vault" || S.mapTab === "cmods")) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); }
+    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); }
     if (view === "multiplayer") refreshLive();
     if (view === "multiplayer" && Api.lanInfo) {  // (this PC's address: it can change between visits, as on a laptop)
       Api.lanInfo().then((lan) => {
@@ -1432,7 +1432,7 @@
     if (t.dataset.rehost !== undefined) return rehost(t.dataset.rehost);
     if (t.dataset.vaultrehost) return rehostVault(+t.dataset.vaultrehost);
     if (t.id === "vfGo") return searchVault();
-    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault && (S.mapTab === "vault" || S.mapTab === "cmods")) CVault.enter(S.mapTab); if (S.mapTab === "maker") mmEnter(); return render(); }
+    if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker") mmEnter(); return render(); }
     // ([mapmaker] 0.21.0) the Map Maker's buttons
     if (t.id === "mmMake" || t.id === "mmAnother") return mmMake();
     if (t.dataset.mmtool) { S.mm.tool = t.dataset.mmtool; return render(); }
@@ -3240,11 +3240,11 @@
             ${have ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     };
-    return `${tabs}<p class="ph-note">Maps made by players, shared with their authors' leave. One you get goes in your maps folder.</p>
+    return `${tabs}<p class="ph-note">${CVault.introMaps()}</p>
       <div class="filters"><input type="search" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}"></div>
       ${CVault.panels("map")}
       ${!list ? (S.vaultMapsError ? failState(S.vaultMapsError, "The vault's maps", "vaultmaps") : listState("loading", "Looking in the map vault…"))
-        : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", "Share a map you made, or one whose author allows it, from Your maps."))
+        : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", CVault.canShare() ? "Share a map you made, or one whose author allows it, from Your maps." : "Maps will show here once the Reforged team has added some."))
         : `<div class="vault-grid">${list.map(card).join("")}</div>`}`;
   }
   // [B1] (0.18.5) The maps in the player's maps folder that the game couldn't play, each with what to do (the launcher's
@@ -3292,8 +3292,9 @@
   function ownMapsHtml() {
     if (!Api.vaultMapShare || !(S.online && S.online.user)) return "";
     const own = S.maps.filter((m) => m.source === "yours");
+    // (vault3: players' uploads are off on the server for now; 0.22.1: every signed-in player is told, also one with no maps of their own)
+    if (window.CVault && !CVault.canShare()) return CVault.soonLine();
     if (!own.length) return "";
-    if (window.CVault && !CVault.canShare()) return CVault.soonLine();   // (vault3: players' uploads are off on the server for now)
     return `<details class="more" style="margin-bottom:14px" ${S.share ? "open" : ""}><summary>Share one of your own maps to the map vault (${own.length} in your maps folder)</summary>
       <table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px"><span data-no-i18n>${esc(m.folder)}</span> · ${m.players} players</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-share="${esc(m.folder)}">Share</button></td></tr>`).join("")}</tbody></table></details>`;
   }
