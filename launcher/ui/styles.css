@@ -1511,3 +1511,51 @@ tr.rs-gap td { text-align: center; color: var(--text-3); letter-spacing: 0.3em; 
 .rs-rules ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.45; color: var(--text-2); }
 .rs-dome { width: 120px; height: auto; }
 @media (max-width: 1180px) { .rs-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* (pg-launcher, 0.23.3) The Type filter's lines, a map's own options, and the survival playground's cards */
+.kind-tag { color: var(--mag); }
+.map-more { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; padding: 6px 10px; font-size: 12.5px; color: var(--text-2); border-left: 3px solid var(--mag); background: rgba(19, 35, 59, 0.5); }
+.map-type-hint { margin: 8px 0 0; font-size: 12px; }
+.mapopts .mo-note { margin: 0 0 8px; font-size: 12.5px; }
+.mo-list { display: grid; gap: 0; }
+.mo-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: center; gap: 10px; padding: 4px 0; font-size: 12.5px; border-top: 1px solid rgba(26, 43, 71, 0.6); }
+.mo-list > .mo-row:first-child { border-top: 0; }
+.mo-k { color: var(--text-2); }
+.mo-row.changed .mo-k { color: var(--text); }
+.mo-row select { width: 100%; padding: 4px 6px; font-size: 12.5px; }
+.mo-row.changed select { border-color: rgba(63, 140, 255, 0.55); }
+.mo-seg { display: flex; flex-wrap: wrap; }
+.mo-seg button { flex: 1 1 auto; padding: 4px 8px; font-size: 12px; }
+.mo-read .lo-v { color: var(--text); }
+.mo-row.changed .lo-v { color: var(--cyan); font-weight: 600; }
+.mo-more { margin-top: 8px; border-top: 1px solid rgba(26, 43, 71, 0.6); }
+.mo-more > summary { cursor: pointer; padding: 6px 0; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--mag); }
+.mo-presets { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+.mo-presets .seg { flex-wrap: wrap; }
+.pg { margin-top: 22px; }
+.pg-head { display: grid; gap: 8px; margin-bottom: 14px; }
+.pg-head > div:first-child { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pg-h { margin: 0; font-family: var(--font-head); font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase; }
+.pg-head p { margin: 0; font-size: 13.5px; line-height: 1.5; max-width: 90ch; }
+.pg-group { margin-top: 18px; }
+.pg-group-title { margin: 0 0 10px; font-family: var(--font-head); font-size: 13px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; color: var(--mag); }
+.pg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.pg-card { display: grid; grid-template-columns: 150px minmax(0, 1fr); border: 1px solid var(--line); background: rgba(13, 24, 41, 0.7); min-width: 0; }
+.pg-card[data-pg-state="old"], .pg-card[data-pg-state="missing"] { border-color: rgba(255, 157, 60, 0.4); }
+.pg-pic { background: var(--bg-3); }
+.pg-pic img, .pg-pic .noimg { width: 150px; height: 150px; display: block; object-fit: cover; background: var(--bg-3); }
+.pg-body { padding: 10px 14px 12px; min-width: 0; }
+.pg-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pg-title h3 { margin: 0; font-family: var(--font-head); font-size: 16px; letter-spacing: 0.04em; text-transform: uppercase; }
+.pg-tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.pg-tags .tag { font-size: 9.5px; padding: 1px 6px; }
+.pg-credit { margin: 4px 0; font-size: 12.5px; color: var(--text-2); }
+.pg-desc { margin: 6px 0; font-size: 13px; line-height: 1.5; }
+.pg-hint { margin: 4px 0; font-size: 12.5px; color: var(--warn); }
+.pg-where { font-size: 11.5px; }
+.pg-settings { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); background: rgba(8, 16, 28, 0.6); }
+.pg-actions { margin-top: 10px; }
+@media (max-width: 1180px) { .pg-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .pg-card { grid-template-columns: minmax(0, 1fr); } .pg-pic img, .pg-pic .noimg { width: 100%; height: 160px; } }
+.pg-ally { margin: 6px 0 0; }
+.pg-ally-note { font-size: 12px; line-height: 1.35; margin: 4px 0 8px; max-width: 520px; }

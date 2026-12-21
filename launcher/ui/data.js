@@ -328,7 +328,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-81", build: "b5f53862", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-82", build: "51118fd0", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 

@@ -31,6 +31,7 @@ mod settingsbackup;
 mod factions;
 mod lan;
 mod mapfix;
+mod mapoptions;
 mod winfolders;
 mod mapgen;
 mod mapmaker;
@@ -1177,7 +1178,10 @@ fn lobby_vars(config: &Value, kind: &Value, engine: &str, v: &mut Vars, notes: &
     let mut slots: Vec<Value> = config.get("slots").and_then(Value::as_array).cloned().unwrap_or_default();
     slots.retain(|s| str_of(s, "kind") != "open");
     slots.sort_by_key(|s| s.get("spot").and_then(Value::as_u64).unwrap_or(0));
-    if slots.len() < 2 {
+    // (0.23.3, pg-launcher: the survival playground's cards start a battle with one army when the player picks no AI teammate: the game takes it,
+    // many survival maps scale their waves by the number of armies. `allowSingle` is set by those cards only; everywhere else the check stays.)
+    let single_ok = config.get("allowSingle").and_then(Value::as_bool).unwrap_or(false);
+    if slots.len() < 2 && !(single_ok && slots.len() == 1 && str_of(&slots[0], "kind") == "human") {
         return Err("A battle needs at least two armies.".into());
     }
     v.set("armies", slots.len().to_string());
@@ -1968,7 +1972,8 @@ fn maps_seen(maps: &Path) -> String {
     lines.sort();
     // (U2: "catalog 2": the catalog holds the maps' mass and hydrocarbon markers; a cache made before is made again once)
     // (fix-loudsetup: "catalog 3": and the number of path nodes of each map, "nodes")
-    format!("catalog 3\n{}\n{}", maps.display(), lines.join("\n"))
+    // (pg-launcher: "catalog 4": and each map's "kind" (Standard, Survival, ...), its "extra_armies" and its own options, "map_options")
+    format!("catalog 4\n{}\n{}", maps.display(), lines.join("\n"))
 }
 
 // [B1] (0.18.5) The page asks when it comes back to the front, opens Maps or Skirmish, and once at its start: has the
@@ -3800,6 +3805,24 @@ mod tests {
         let e = match plan(&b, &rts, "skirmish", &watch) { Err(e) => e, Ok(_) => panic!("RTS Core took a spectator") };
         assert!(e.contains("can't start you as a spectator") && e.contains("pick yourself"), "{}", e);
         assert!(plan(&b, &rts, "skirmish", &setup()).is_ok(), "with a slot of his it plays as before");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // (0.23.3, pg-launcher) The survival playground's cards play alone: one human army is taken when the config says allowSingle (those cards only);
+    // anything else with one army, or with one army that is an AI, is refused as before.
+    #[test]
+    fn one_army_only_where_allowed() {
+        let (root, _) = temp_project("single", "{}");
+        let b = Base { root: root.clone(), ..base() };
+        let m = find_engine(&root, "rts-core-engine").unwrap();
+        let mut one = setup();
+        one["slots"] = json!([{ "spot": 1, "kind": "human", "team": 1, "faction": 1, "color": 1 }]);
+        let e = match plan(&b, &m, "skirmish", &one) { Err(e) => e, Ok(_) => panic!("one army was taken without the flag") };
+        assert!(e.contains("at least two armies"), "{}", e);
+        one["allowSingle"] = json!(true);
+        assert!(plan(&b, &m, "skirmish", &one).is_ok(), "the flag lets a lone human army start");
+        one["slots"][0]["kind"] = json!("ai");
+        assert!(plan(&b, &m, "skirmish", &one).is_err(), "an AI alone is not a battle, flag or not");
         let _ = fs::remove_dir_all(&root);
     }
 

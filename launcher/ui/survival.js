@@ -55,6 +55,7 @@ window.Survival = (() => {
     "Ranked can't start without this week's seed.", "How it plays",
     "You start in the middle of a dark map under a dome, with four mass extractors.",
     "Build while the dome is up. When it drops, a wave comes out of the dark from every side.",
+    "Every wave has a time limit; when it runs out the dome closes and what is left of the wave is destroyed. Ranked can't be paused.",
     "Destroy every enemy and the dome comes back a little bigger, taking in 1 to 4 more mass points.",
     "Anything still outside the dome when it closes is destroyed. The Recall button sends your units home.",
     "The run ends when your commander dies. Rank: most rounds, then the shortest time, then the score.",
@@ -323,6 +324,7 @@ window.Survival = (() => {
           <div class="rs-row"><button type="button" class="btn primary" data-rs="play" data-mode="easy" ${practiceWhy || st.busy ? "disabled" : ""}>${T("Easy")}</button>
             <button type="button" class="btn" data-rs="play" data-mode="hard" ${practiceWhy || st.busy ? "disabled" : ""}>${T("Hard")}</button></div>
           ${practiceWhy ? note(practiceWhy, "warn") : ""}</div>
+        <p class="faint rs-small rs-timer" data-rs-timer>${T("Every wave has a time limit; when it runs out the dome closes and what is left of the wave is destroyed. Ranked can't be paused.")}</p>
         ${getMap}${startingNote}${st.startError ? note(["Could not start it: {x}", { x: st.startError }], "bad") : ""}
       </div></div>`;
   }
@@ -398,8 +400,8 @@ window.Survival = (() => {
   function view() {
     const head = H.pageHead("Reforged Survival", T("Hold the dome against waves that grow every round. One player, one commander, no allies."));
     return `${head}<div class="rs-grid" data-rs-page>
-      <div class="rs-col">${playPanel()}${runPanel()}${bestPanel()}${rulesPanel()}</div>
-      <div class="rs-col">${boardPanel()}</div></div>`;
+      <div class="rs-col">${playPanel()}${runPanel()}</div>
+      <div class="rs-col">${boardPanel()}${bestPanel()}</div></div>${window.Playground ? Playground.view() : ""}<div class="rs-grid rs-grid-end"><div class="rs-col">${rulesPanel()}</div></div>`;  // (0.23.3, pg-launcher: the survival playground under the page, playground.js)
   }
 
   // ---- clicks ----

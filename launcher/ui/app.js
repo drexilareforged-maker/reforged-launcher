@@ -83,7 +83,10 @@
     size: store.get("size", "1920x1080"),
     // (U2, 2026-12-11: the map lists' filters, kept on this PC: size (a km, and exactly / at least / at most), official or custom
     // maps, old versions hidden; the search text is not kept)
-    filter: Object.assign({ q: "", players: 0, size: 0, sizeCmp: "eq", kind: "all", hideOld: true }, store.get("mapFilter", {}), { q: "" }),
+    // (pg-launcher, 0.23.3: `type`: Standard, Survival, Tower defence, Versus, Scripted or All types, see MAP_TYPES; Standard until the player chooses)
+    filter: Object.assign({ q: "", players: 0, size: 0, sizeCmp: "eq", kind: "all", hideOld: true, type: "standard" }, store.get("mapFilter", {}), { q: "" }),
+    // (pg-launcher, 0.23.3: what the player picked of each map's own options, by the map's name without its version: { name: { key: value } }; a value is typed as the map's file types it)
+    mapOpts: store.get("mapOpts", {}),
     showRes: store.get("showRes", true), bigMap: false,
     mpMore: false,  // (the Multiplayer page's "Direct connect and troubleshooting", kept open across redraws)
     // (launcher 0.12.0: players and ratings; the connection test; live games; the vault's search; the map vault; local
@@ -111,16 +114,19 @@
   };
 
   // (a catalog's own path under launcher/cache; the desktop app gives a whole address, its sc64cache scheme)
-  const preview = (m) => (m && m.preview ? (/^[a-z][a-z0-9+.-]*:/i.test(m.preview) ? m.preview : "../cache/" + m.preview) : "");
+  // (0.23.3: a picture that is the launcher's own, ui/media/..., as a playground map built into the game has)
+  const preview = (m) => (m && m.preview ? (/^([a-z][a-z0-9+.-]*:|media\/)/i.test(m.preview) ? m.preview : "../cache/" + m.preview) : "");
   // (0.23.1, game ui-77: the map for survival is built in) Maps that come inside the game build itself
   // (releases/play/data/maps, which the game mounts at /maps before the player's own maps folder): a game build ui-<since> or
   // later has each, so none is fetched from the vault or asked of a lobby's host, and one the player also has from the vault
   // is the same files. They are found by mapOf, not put in the lists (the catalog is of the folders on disk). An older game
   // build has none of them: nothing changes there.
-  const BUILTIN_MAPS = [{ folder: "reforged_survival_crater.v0002", name: "Reforged Survival: Crater", since: 77, players: 2, size: "20 km",
-    scenario: "/maps/reforged_survival_crater.v0002/reforged_survival_crater_scenario.lua" }];
+  // (pg-launcher, 0.23.3, game ui-82: the survival playground's maps are built in too; playground.js lists them from playground-data.js,
+  // `listed`: the Skirmish and lobby lists show them under their Type, with their own options)
+  const BUILTIN_MAPS = [{ folder: "reforged_survival_crater.v0002", name: "Reforged Survival: Crater", since: 77, players: 2, size: "20 km", km: 20, kind: "survival", listed: true,
+    preview: "media/playground/reforged_survival_crater.jpg", scenario: "/maps/reforged_survival_crater.v0002/reforged_survival_crater_scenario.lua" }];
   const builtinMaps = () => {
-    const list = BUILTIN_MAPS.filter((b) => buildNo() >= b.since).map((b) => Object.assign({ source: "builtin", builtin: true, preview: null, spots: null }, b));
+    const list = BUILTIN_MAPS.concat(window.Playground ? Playground.builtins() : []).filter((b) => buildNo() >= b.since).map((b) => Object.assign({ source: "builtin", builtin: true, preview: null, spots: null }, b));
     return window.MapScenarios ? MapScenarios.note(list) : list;  // (the battle's session names the map's own scenario file)
   };
   const mapOf = (folder) => S.maps.find((m) => m.folder === folder) || builtinMaps().find((m) => m.folder === folder);
@@ -217,8 +223,46 @@
     const offered = new Set(optList(S.options.ReforgedMode).map((x) => x.key));
     const o = Object.assign({}, S.options);
     D.options.forEach((x) => { if (x.skirmishOnly && !offered.has(x.key)) delete o[x.key]; });
-    return o;
+    return Object.assign(o, mapOptValues(mapOf(S.map)));  // (pg-launcher, 0.23.3: and the map's own, each at the player's pick or the maker's default)
   };
+  // ---- (pg-launcher, 0.23.3) A map's own options (its <name>_options.lua, read by the catalog; mapopts.js draws and types them) ----
+  // The player's picks are kept by the map's name without its version, so a newer version of the map keeps them; a pick that is no longer
+  // one of the values is the maker's default again. The game gets every option of the map (the original game's lobby does the same).
+  const mapSpec = (m) => (m && window.MapOpts ? MapOpts.fromCatalog(m) : null);
+  const mapOptKey = (m) => String(m.folder).toLowerCase().replace(/\.v\d+$/, "");
+  const mapOptNow = (m) => S.mapOpts[mapOptKey(m)] || {};
+  const mapOptValues = (m) => { const sp = mapSpec(m); return sp ? MapOpts.values(sp, mapOptNow(m)) : {}; };
+  const mapOptSet = (m, patch) => { S.mapOpts[mapOptKey(m)] = Object.assign({}, mapOptNow(m), patch); store.set("mapOpts", S.mapOpts); };
+  // (more than eight options: the first eight, as the maker lists them, and the rest under "More settings")
+  const mapOptMain = (sp) => (sp.options.length > 8 ? sp.options.slice(0, 8).map((x) => x.key) : null);
+  // The Skirmish page's box, and a lobby's (`scope` "lobby": `current` the lobby's options, the host's controls, the others read)
+  function mapOptionsHtml(m, scope, current, canChange) {
+    const sp = mapSpec(m);
+    if (!sp) return "";
+    const chg = MapOpts.changed(sp, current).length;
+    const rows = canChange ? MapOpts.controls(sp, current, scope, { main: mapOptMain(sp), more: S.mapOptMore === scope })
+      : `<div class="mo-list mo-read">${sp.options.map((o) => `<div class="mo-row${MapOpts.valueOf(o, current) !== MapOpts.defaultOf(o) ? " changed" : ""}"><span class="mo-k" data-no-i18n>${esc(MapOpts.labelOf(o))}</span><span class="lo-v" data-no-i18n>${esc(MapOpts.text(o, current))}</span></div>`).join("")}</div>`;
+    return `<section class="panel mapopts" data-mapopts="${esc(scope)}" aria-label="Map options"><div class="panel-head"><span class="panel-title">Map options</span>
+        ${canChange ? `<button type="button" class="btn tiny ghost" data-mo-reset="${esc(scope)}" ${chg ? "" : "disabled"}>Reset to the maker's settings</button>` : ""}</div>
+      <div class="panel-body"><p class="faint mo-note">Settings the map's maker made for it.${canChange ? "" : " The host chooses them."}</p>${rows}</div></section>`;
+  }
+  // A click or a change on a Skirmish box's or a lobby's control
+  function mapOptClick(el) {
+    const scope = el.dataset.mo || el.dataset.moSel || el.dataset.moPreset || el.dataset.moReset;
+    const lobby = scope === "lobby";
+    const m = lobby ? mapOf(S.online.lobby.setup.map) : mapOf(S.map);
+    const sp = mapSpec(m);
+    if (!sp) return;
+    const cur = lobby ? Object.assign({}, S.online.lobby.setup.options || {}) : mapOptNow(m);
+    let patch = null;
+    if (el.dataset.moReset !== undefined) patch = MapOpts.defaults(sp);
+    else if (el.dataset.moPreset !== undefined) { const p = (sp.presets || []).find((x) => x.id === el.dataset.id); if (p) patch = MapOpts.applyPreset(sp, p); }
+    else { const pk = MapOpts.picked(sp, el); if (pk) patch = { [pk.key]: pk.value }; }
+    if (!patch) return;
+    if (lobby) return lobbyChange({ options: patch }, false);
+    mapOptSet(m, patch);
+    render();
+  }
   const ours = (list) => (list || []).filter((r) => !r.engine || r.engine === S.engine);  // (this engine's replays, saves, logs)
   const modsOn = () => S.mods.filter((m) => !m.builtin && m.enabled && !m.ui_only);  // (the player's sim mods turned on)
   const mb = (bytes) => (bytes ? `${Math.round(bytes / 1048576)} MB` : "a download");
@@ -440,7 +484,7 @@
               <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
               ${mapFilterHtml()}
             </div>
-            <div class="map-grid">${maps.map((x) => mapCard(x)).join("") || noMapHtml()}</div>
+            <div class="map-grid">${maps.map((x) => mapCard(x)).join("") || noMapHtml()}</div>${typeNotes()}
           </div></div>
         <div style="display:grid; gap:16px">
           <div class="panel"><div class="setup-top">
@@ -452,6 +496,7 @@
               <div class="desc" data-no-i18n>${esc(m ? m.description : "")}</div>
               <div class="facts">${m ? `<span class="tag accent">${m.km} km</span><span class="tag">${m.players} start spots</span>${m.source === "yours" ? `<span class="tag mag">Your map</span>` : ""}${m.generated ? `<span class="tag gold">Generated${m.generated.visibility && m.generated.visibility !== "casual" ? " · " + esc(genWord(m.generated.visibility)) : ""}</span>` : ""}` : ""}</div>
             </div></div></div>
+          ${m ? mapOptionsHtml(m, "skirmish", mapOptNow(m), true) : ""}
           <div class="panel"><div class="panel-head"><span class="panel-title">Armies</span>
             <div class="presets"><button class="btn ghost" data-preset="duel">1v1 vs AI</button><button class="btn ghost" data-preset="ffa">Free for all</button><button class="btn ghost" data-preset="big">Big battle</button>
               <button class="btn ${S.spectate ? "primary" : "ghost"}" id="spectate" title="Watch the battle instead of playing: no slot is yours">${S.spectate ? "Spectating ✓" : "Spectate"}</button></div></div>
@@ -740,25 +785,55 @@
   // A custom map's folder "name.v0003": its name and its version. The newest version of a name is the one kept when old versions
   // are hidden; the map picked now is always listed.
   const mapVersion = (folder) => { const v = /^(.*)\.v(\d+)$/i.exec(folder); return v ? [v[1].toLowerCase(), +v[2]] : [String(folder).toLowerCase(), 0]; };
-  function filteredMaps() {
+  // (pg-launcher, 0.23.3) The types of map the lists can show (the catalog's `kind`, src-tauri/src/catalog.rs kind_of). Standard first, and
+  // the one the lists show until the player chooses: survival and the like are in the survival playground (Reforged Survival).
+  const MAP_TYPES = [["standard", "Standard"], ["survival", "Survival"], ["tower", "Tower defence"], ["versus", "Versus"], ["scripted", "Scripted"]];
+  const mapType = (m) => (m && MAP_TYPES.some(([k]) => k === m.kind) ? m.kind : "standard");
+  // The maps of the survival playground that come with the game build (playground-data.js) as the catalog would list them, for the Type
+  // filter and the map's own options; not in S.maps, which is of the folders on disk. A folder the player also has is theirs.
+  const builtinListing = () => builtinMaps().filter((b) => b.listed && !S.maps.some((m) => m.folder.toLowerCase() === b.folder.toLowerCase()));
+  const listedMaps = () => S.maps.concat(builtinListing());
+  function filteredMaps(skipType) {
     const f = S.filter;
     const q = f.q.trim().toLowerCase();
     const p = f.players;
     const newest = {};
-    if (f.hideOld) S.maps.forEach((m) => { if (m.source === "yours") { const [n, v] = mapVersion(m.folder); newest[n] = Math.max(newest[n] || 0, v); } });
+    const pool = listedMaps();
+    if (f.hideOld) pool.forEach((m) => { if (m.source === "yours" || m.playground) { const [n, v] = mapVersion(m.folder); newest[n] = Math.max(newest[n] || 0, v); } });
     const sizeOk = (m) => !f.size || (f.sizeCmp === "ge" ? m.km >= f.size : f.sizeCmp === "le" ? m.km <= f.size : m.km === f.size);
-    const kindOk = (m) => f.kind === "all" || (f.kind === "official" ? m.source !== "yours" : m.source === "yours");
+    const kindOk = (m) => f.kind === "all" || (f.kind === "official" ? m.source !== "yours" && !m.builtin : m.source === "yours");
     const current = (m) => f.hideOld && m.source === "yours" && m.folder !== S.map && mapVersion(m.folder)[1] < newest[mapVersion(m.folder)[0]];
-    return S.maps.filter((m) => (!q || m.name.toLowerCase().includes(q) || m.folder.toLowerCase().includes(q)) &&
-      (!p || (p === 8 ? m.players >= 8 : m.players === p)) && sizeOk(m) && kindOk(m) && !current(m));
+    // (the map picked now is always listed, whatever its type: an old choice of a survival map keeps working; in a lobby, the lobby's map)
+    const lobbyMap = S.view === "multiplayer" && inLobby() ? S.online.lobby.setup.map : null;
+    const typeOk = (m) => skipType || f.type === "all" || !MAP_TYPES.some(([k]) => k === f.type) ? true : mapType(m) === f.type || m.folder === S.map || m.folder === lobbyMap;
+    return pool.filter((m) => (!q || m.name.toLowerCase().includes(q) || m.folder.toLowerCase().includes(q)) &&
+      (!p || (p === 8 ? m.players >= 8 : m.players === p)) && sizeOk(m) && kindOk(m) && !current(m) && typeOk(m));
   }
-  const mapFilterSave = () => { const { players, size, sizeCmp, kind, hideOld } = S.filter; store.set("mapFilter", { players, size, sizeCmp, kind, hideOld }); };
+  // The maps that match the search and the other filters but are of a type the list is not showing, counted by type: { survival: 2, ... }
+  function otherTypeCounts() {
+    const f = S.filter;
+    if (f.type === "all" || !MAP_TYPES.some(([k]) => k === f.type)) return {};
+    const shown = new Set(filteredMaps().map((m) => m.folder));
+    const out = {};
+    filteredMaps(true).forEach((m) => { if (!shown.has(m.folder)) out[mapType(m)] = (out[mapType(m)] || 0) + 1; });
+    return out;
+  }
+  const typeName = (k) => (MAP_TYPES.find(([x]) => x === k) || [0, k])[1];
+  // (under the lists: what the type filter keeps out: a line per type while a name is searched; a hint to the playground on Standard)
+  function typeNotes() {
+    const f = S.filter, n = otherTypeCounts();
+    const lines = f.q.trim() ? Object.keys(n).map((k) => `<div class="map-more" data-maptype-more="${esc(k)}"><span>${n[k]} more in ${esc(typeName(k))}</span><button type="button" class="btn ghost tiny" data-maptype="${esc(k)}">Show them</button></div>`).join("") : "";
+    const hint = f.type === "standard" ? `<p class="faint map-type-hint" data-maptype-hint="1">Survival and tower defence maps are in Reforged Survival, in the Playground.</p>` : "";
+    return lines + hint;
+  }
+  const mapFilterSave = () => { const { players, size, sizeCmp, kind, hideOld, type } = S.filter; store.set("mapFilter", { players, size, sizeCmp, kind, hideOld, type }); };
   // The picker's other filters and its Random map button (the same in Skirmish, Maps and the lobby's list)
   function mapFilterHtml() {
     const f = S.filter;
     return `<span class="map-filters2"><select id="mapSizeCmp" aria-label="Map size: how to compare">${[["eq", "Exactly"], ["ge", "At least"], ["le", "At most"]].map(([k, t]) => `<option value="${k}" ${f.sizeCmp === k ? "selected" : ""}>${t}</option>`).join("")}</select>
       <select id="mapSize" aria-label="Map size">${[0, 5, 10, 20, 40, 81].map((k) => `<option value="${k}" ${f.size === k ? "selected" : ""}>${k ? k + " km" : "Any size"}</option>`).join("")}</select>
       <select id="mapKind" aria-label="Official or custom maps">${[["all", "All maps"], ["official", "Official maps"], ["custom", "Custom maps"]].map(([k, t]) => `<option value="${k}" ${f.kind === k ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <select id="mapType" aria-label="Type of map">${MAP_TYPES.concat([["all", "All types"]]).map(([k, t]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${t}</option>`).join("")}</select>
       <label class="check mp-filter" title="A custom map with a newer version installed is not listed"><input type="checkbox" id="mapHideOld" ${f.hideOld ? "checked" : ""}> Hide old versions</label>
       <button type="button" class="btn ghost tiny" id="mapRandom" title="Pick one of the maps listed here">Random map</button></span>`;
   }
@@ -784,7 +859,7 @@
   function mapCard(m, picked = S.map, attr = "data-map") {
     return `<button class="map-card ${m.folder === picked ? "sel" : ""}" ${attr}="${esc(m.folder)}" title="${esc(m.name)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
-      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div></div></button>`;
+      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}${mapType(m) !== "standard" ? ` · <span class="kind-tag" data-kind="${esc(mapType(m))}">${esc(typeName(mapType(m)))}</span>` : ""}</div></div></button>`;
   }
   // The start positions on the map preview (the map catalog's start markers, in the order the engine hands armies
   // to the players). Row i of the armies table is start position i + 1. A map's preview is square: a map that is not
@@ -1510,6 +1585,7 @@
     if (lw) { e.preventDefault(); e.stopPropagation(); return watchLive(lw.dataset.live); }
     const t = e.target.closest("button, [data-map]");
     if (!t) { closePop(); return; }
+    if (t.dataset.mo === "skirmish" || t.dataset.mo === "lobby" || t.dataset.moPreset === "skirmish" || t.dataset.moPreset === "lobby" || t.dataset.moReset === "skirmish" || t.dataset.moReset === "lobby") return mapOptClick(t);  // (pg-launcher, 0.23.3)
     // (the project's pages and the support reminder's buttons, 2026-12-06)
     if (t.dataset.support) supportHide(t.dataset.support === "never");
     if (t.dataset.link) return openLink(t.dataset.link);
@@ -1540,6 +1616,7 @@
       if (k === "vaultmaps") { S.vaultMapsError = ""; render(); return loadVaultMaps(); }
       return;
     }
+    if (t.dataset.maptype) { S.filter.type = t.dataset.maptype; mapFilterSave(); return render(); }  // (pg-launcher, 0.23.3: "Show them" under a search that the Type filter kept maps out of)
     if (t.dataset.mapclear) { Object.assign(S.filter, { q: "", players: 0, size: 0, sizeCmp: "eq", kind: "all" }); mapFilterSave(); return render(); }
     if (t.id === "mapRandom") return randomMap();
     // (U2, 2026-12-11) the lobby's map preview: its large window, and its resource icons shown or not
@@ -1747,6 +1824,8 @@
     if (t.id === "autoGameDir") return setGameDir("");
     if (t.id === "copySession") { navigator.clipboard?.writeText($("#launchSession").textContent); return toast("Session copied"); }
   });
+  // (pg-launcher, 0.23.3: "More settings" of a map's options kept open or shut across redraws)
+  document.addEventListener("toggle", (e) => { const d = e.target; if (d && d.dataset && d.dataset.moMore && /^(skirmish|lobby)$/.test(d.dataset.moMore)) S.mapOptMore = d.open ? d.dataset.moMore : ""; }, true);
   document.addEventListener("change", (e) => {
     const t = e.target;
     if (t.id === "kiFile") return keyImportChosen(t);  // (0.20.1, PR-15)
@@ -1801,6 +1880,8 @@
     if (t.id === "mapSize") { S.filter.size = +t.value; mapFilterSave(); return render(); }
     if (t.id === "mapSizeCmp") { S.filter.sizeCmp = t.value; mapFilterSave(); return render(); }
     if (t.id === "mapKind") { S.filter.kind = t.value; mapFilterSave(); return render(); }
+    if (t.dataset.moSel === "skirmish" || t.dataset.moSel === "lobby") return mapOptClick(t);  // (pg-launcher, 0.23.3: a map option's menu)
+    if (t.id === "mapType") { S.filter.type = t.value; mapFilterSave(); return render(); }  // (pg-launcher, 0.23.3)
     if (t.id === "mapHideOld") { S.filter.hideOld = t.checked; mapFilterSave(); return render(); }
     if (t.id === "hideModded") { S.hideModded = t.checked; store.set("hideModded", S.hideModded); return drawOnline(true); }
     // (0.17: the games list's filters and sort, kept on this PC)
@@ -2186,7 +2267,7 @@
         <div class="panel-body"><div class="filters"><input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
           <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
               ${mapFilterHtml()}</div>
-          <div class="map-grid lobby-map-grid">${maps.map((x) => mapCard(x, st.map, "data-lmap")).join("") || noMapHtml()}</div></div></div>` : "";
+          <div class="map-grid lobby-map-grid">${maps.map((x) => mapCard(x, st.map, "data-lmap")).join("") || noMapHtml()}</div>${typeNotes()}</div></div>` : "";
     // (the armies by team, each team a column; the open and closed starts under them)
     const armies = st.slots.map((x, i) => [x, i]).filter(([x]) => isArmy(x));
     const keys = [...new Set(armies.map(([x]) => x.team || 0))].sort((a, b) => (a || 9) - (b || 9));
@@ -2273,7 +2354,7 @@
       ${starting ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
         <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}`;
     return `${pageHead(l.name || "Online game", note, right, marks, !!l.name)}${notes}${window.CVault ? CVault.lobbyNotice() : ""}${bar}${chooser}
-      <div class="lobby l8">${armiesPanel}<div class="l8-mid">${mapPanel}${chatPanel}</div><div class="l8-low"><div class="l8-rules">${rulesPanel}${allOn ? optsPanel : ""}</div>${starting || l.queue ? "" : `<section class="panel lobby-games" id="lobbyGames" aria-label="Other games">${lobbyGamesHtml()}</section>`}</div></div>`;
+      <div class="lobby l8">${armiesPanel}<div class="l8-mid">${mapPanel}${chatPanel}</div><div class="l8-low"><div class="l8-rules">${mapOptionsHtml(m, "lobby", Object.assign({}, st.options || {}), host && !starting)}${rulesPanel}${allOn ? optsPanel : ""}</div>${starting || l.queue ? "" : `<section class="panel lobby-games" id="lobbyGames" aria-label="Other games">${lobbyGamesHtml()}</section>`}</div></div>`;
   }
   // (lobby6, PR-109) The games list inside the lobby's page, so a host or a guest sees the open games, and the battles to
   // watch, without leaving their lobby: a short list kept fresh while it is on the page (refreshOnline asks the server every
@@ -2893,7 +2974,7 @@
     if (!S.hostMaps) return "";
     const all = filteredMaps(), shown = all.slice(0, 60);
     return `<div class="host-maps" id="hostMapsList"><input type="search" id="hostMapSearch" placeholder="Search maps" value="${esc(S.filter.q)}" aria-label="Search maps">
-      <div class="map-grid lobby-map-grid">${shown.map((x) => mapCard(x, S.map, "data-hmap")).join("") || noMapHtml()}</div>
+      <div class="map-grid lobby-map-grid">${shown.map((x) => mapCard(x, S.map, "data-hmap")).join("") || noMapHtml()}</div>${typeNotes()}
       ${all.length > shown.length ? `<div class="faint" style="font-size:12px">${shown.length} of ${all.length} maps: search to narrow them.</div>` : ""}</div>`;
   }
   function hostFormHtml() {
@@ -3145,7 +3226,14 @@
     if (what === "signin") r = await Api.onlineSignin(val("#onName"), $("#onPass").value);
     else if (what === "signup") r = await Api.onlineSignup(val("#onInvite"), val("#onNewName"), $("#onNewPass").value);
     else if (what === "signout") r = await Api.onlineSignout();
-    else if (what === "host" || what === "hostAnyway") {
+    else if (what && what.playground) {
+      // (pg-launcher, 0.23.3: a survival playground card's Host online: a lobby with that map, its settings and its fixed armies, listed in Custom games; no
+      // Skirmish page setup is touched. The host sits in the first human start, as a lobby made from the Skirmish page does.)
+      const pg = what.playground;
+      r = await Api.onlineHost(Object.assign({ name: pg.name, map: pg.map, locked: false, spots: pg.spots,
+        setup: { options: offlineOnly(pg.options), mods: [], slots: pg.slots }, faction: myFaction() }, game));
+      if (r && r.ok) { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; go("multiplayer"); }
+    } else if (what === "host" || what === "hostAnyway") {
       // (launcher 0.12.0: the connection tested first, unless it was in the last ten minutes; a poor one is said, with
       // Host anyway)
       if (what === "host" && Api.netTest && (!S.netCheck || !S.netCheck.ok || Date.now() - S.netCheck.at > 600000)) {
@@ -3162,7 +3250,7 @@
       S.hostName = val("#onGameName"); store.set("hostName", S.hostName);
       fitSlots();
       // (flow fields, 2026-12-09: offlineOnly, the Skirmish page's options without the Skirmish-only ones)
-      const setup = { options: offlineOnly(S.options), mods: modsOn().map(lobbyModEntry),
+      const setup = { options: Object.assign(offlineOnly(S.options), mapOptValues(mapOf(S.map))), mods: modsOn().map(lobbyModEntry),
         slots: S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color })) };
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
@@ -3200,6 +3288,7 @@
     if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; }
     if (what === "signout") { queueSet(null); S.onlineLobbies = null; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.queueInfo = null; S.shareReplays = null; S.shareReplaysAsked = false; }
     refreshOnline(true);
+    return r;
   }
   // (the faction a player starts with in a lobby: theirs on the Skirmish page)
   // (lobby5, PR-105) The faction the player last chose, kept per account on this PC (the launcher's own storage): a lobby
@@ -5249,6 +5338,12 @@
   if (window.Survival) {
     Survival.init({ S, Api, toast, render, plainError, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS, builtinMaps,
       refreshLists: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); } });
+  }
+  // ---- (launcher 0.23.3, pg-launcher) the survival playground under the Reforged Survival tab: playground.js draws the cards and starts the games ----
+  if (window.Playground) {
+    Playground.init({ S, Api, toast, render, plainError, go, engineOf, launchKind, installed, gameBuild, buildNo, defaultColors: DEFAULT_COLORS, builtinMaps,
+      refreshLists: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); },
+      hostOnline: (spec) => onlineDo({ playground: spec }) });
   }
   // ---- (launcher 0.23.2, loud2) the LOUD mode tab: loud.js draws it and starts its games; these are its hooks ----
   if (window.Loud) {

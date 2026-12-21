@@ -322,6 +322,137 @@ pub(crate) fn playable_area(script: &str, save: &str, w: f64, h: f64) -> Option<
     Some([x0, z0, x1, z1])
 }
 
+// ---- (pg-launcher, 2026-12-21, launcher 0.23.3) What kind of map it is: Standard, Survival, Tower defence, Versus or Scripted ----
+// The Skirmish and lobby map lists hide everything but Standard by default (a "Type" filter brings the rest back), and the survival
+// playground lists the maps it has cards for. A map says what it is in its files; the design (work/design/game-modes.md, 1.3) found two
+// signs that told the 25 maps at hand apart with no false hit: an extra army in the save named like a wave army (SURVIVAL, ENEMY,
+// HOSTILE, BOT, BOSS: not the numbered ARMY_n, not the neutral civilians), and marker names the waves spawn from. The sub-type cannot
+// be read from the files reliably, so the maps the project knows have it in KNOWN_KINDS, by name without its version; a survival-like
+// map not listed gets the guess the signs allow and is "scripted" when they allow none.
+pub const KINDS: [&str; 5] = ["standard", "survival", "tower", "versus", "scripted"];
+const KNOWN_KINDS: &[(&str, &str)] = &[
+    ("survival_horde_ee", "survival"), ("beach_survival_ee", "survival"), ("survival_5th_dimension_center_ee", "survival"),
+    ("aeon_illuminate_survival", "survival"), ("genesis_of_the_order_survival", "survival"), ("survival_arena", "survival"),
+    ("survival_arena_river", "survival"), ("reforged_survival_crater", "survival"),
+    ("supreme_tower_defence", "tower"), ("survival_versus", "versus"), ("rainmakers_survival", "scripted"),
+    // (decoration scripts only: they play as normal maps)
+    ("pool_of_entropy", "standard"), ("battle_of_the_craters", "standard"), ("distortion", "standard"),
+];
+
+/// What a save and script tell of a map (see above)
+#[derive(Default, Debug, Clone, PartialEq)]
+pub(crate) struct Facts {
+    /// The armies of the save that are neither a numbered ARMY_n nor neutral: the script's own
+    pub extra_armies: Vec<String>,
+    /// How many markers have a wave-spawn name (SURVIVAL_SPAWN_n, RS_SPAWN_n, SURVIVAL_GATE_n, spawnland-n ...)
+    pub wave_markers: usize,
+    /// How many markers are tower defence's (LAND_SPAWN_n, AIRBOSS_SPAWN_n, DEFENSE_SPAWN)
+    pub tower_markers: usize,
+    pub script_lines: usize,
+}
+
+// The top-level keys of the Armies table in a save: ['ARMY_1'] = { ... }, ['ARMY_SURVIVAL_ENEMY'] = { ... }
+fn army_names(save: &str) -> Vec<String> {
+    let Some(m) = Regex::new(r"\bArmies\s*=\s*\{").unwrap().find(save) else { return Vec::new() };
+    let b = save.as_bytes();
+    let (mut depth, mut i, mut out) = (0i32, m.end() - 1, Vec::new());
+    let key = Regex::new(r#"^\[\s*['"]([^'"]+)['"]\s*\]\s*="#).unwrap();
+    while i < b.len() {
+        match b[i] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            b'[' if depth == 1 => {
+                if let Some(c) = key.captures(&save[i..]) {
+                    out.push(c[1].to_string());
+                }
+            }
+            b'\'' | b'"' => {
+                // (a quoted string is skipped whole: a brace inside it is no brace)
+                let q = b[i];
+                i += 1;
+                while i < b.len() && b[i] != q && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+pub(crate) fn save_facts(save: &str, script: &str) -> Facts {
+    let extra_armies: Vec<String> = army_names(save)
+        .into_iter()
+        .filter(|n| !Regex::new(r"(?i)^ARMY_\d+$").unwrap().is_match(n) && !n.to_ascii_uppercase().starts_with("NEUTRAL"))
+        .collect();
+    let marker = Regex::new(r#"\[\s*['"]([^'"]+)['"]\s*\]\s*=\s*\{"#).unwrap();
+    let wave = Regex::new(r"(?i)^(survival_(spawn|gate|path|landspawn)|rs_spawn_|spawnland-|spawnnavy-|dropspawn-)").unwrap();
+    let tower = Regex::new(r"(?i)^(land_spawn|landboss_spawn|airboss_spawn|navyboss_spawn|defense_spawn)").unwrap();
+    let (mut wave_markers, mut tower_markers) = (0, 0);
+    for c in marker.captures_iter(save) {
+        let n = &c[1];
+        if wave.is_match(n) {
+            wave_markers += 1;
+        }
+        if tower.is_match(n) {
+            tower_markers += 1;
+        }
+    }
+    Facts { extra_armies, wave_markers, tower_markers, script_lines: script.lines().count() }
+}
+
+// An extra army named like the waves' (a word of the name: SURVIVAL, ENEMY, HOSTILE, BOT, BOSS; "ARMY_BOTTOM_LEFT" holds no BOT word)
+fn wave_army(name: &str) -> bool {
+    let up = name.to_ascii_uppercase();
+    up.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
+        // (a word may be glued: HOSTILEPLATOONS, ARMY_EMENY_BASE (a misspelling in a map this project knows))
+        matches!(w, "SURVIVAL" | "ENEMY" | "EMENY" | "BOT" | "BOTS" | "BOSS") || w.starts_with("HOSTILE") || w.starts_with("SURVIVAL")
+    })
+}
+
+/// The type of a map: one of KINDS. `base` is the folder without its ".vNNNN"; `name` the scenario's name.
+pub(crate) fn kind_of(base: &str, name: &str, f: &Facts) -> &'static str {
+    let b = base.to_ascii_lowercase();
+    if let Some((_, k)) = KNOWN_KINDS.iter().find(|(n, _)| *n == b) {
+        return k;
+    }
+    let versus = f.extra_armies.iter().any(|n| { let u = n.to_ascii_uppercase(); u.starts_with("ARMY_TOP_") || u.starts_with("ARMY_BOTTOM_") });
+    let hostile = f.extra_armies.iter().any(|n| wave_army(n));
+    if !(versus || hostile || f.wave_markers >= 3 || f.tower_markers >= 3) {
+        return "standard";
+    }
+    let lower = format!("{} {}", b, name.to_ascii_lowercase());
+    if versus {
+        "versus"
+    } else if f.tower_markers >= 3 || lower.contains("tower defen") || lower.contains("tower_defen") {
+        "tower"
+    } else if f.wave_markers >= 3 || lower.contains("survival") || lower.contains("horde") {
+        "survival"
+    } else {
+        "scripted"
+    }
+}
+
+// The map's options file: <scenario's name>_options.lua beside it (any case), else the only *_options.lua of the folder
+fn options_file(dir: &Path, scenario_name: &str) -> Option<PathBuf> {
+    let want = format!("{}_options.lua", scenario_name.to_ascii_lowercase().trim_end_matches("_scenario.lua"));
+    let all: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.path())
+        .filter(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase().ends_with("_options.lua") && !n.to_string_lossy().starts_with("._")).unwrap_or(false))
+        .collect();
+    all.iter().find(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase() == want).unwrap_or(false)).cloned().or_else(|| if all.len() == 1 { all.first().cloned() } else { None })
+}
+
 // (as Python's round(x, 1): a tie goes to the even digit, 3230.25 to 3230.2)
 fn round1(x: f64) -> f64 {
     (x * 10.0).round_ties_even() / 10.0
@@ -369,6 +500,26 @@ fn scenario_info(p: &Patterns, path: &Path) -> Option<Value> {
     });
     if let Some(a) = area {
         info["area"] = json!([a[0], a[1], a[2], a[3]]);
+    }
+    // (pg-launcher, 0.23.3) The type of map (the Skirmish list's Type filter, the playground) and the map's own options
+    let latin1 = |p: &Path| -> String { fs::read(p).map(|b| b.iter().map(|&x| x as char).collect()).unwrap_or_default() };
+    let facts = save_facts(&latin1(&save_path), &latin1(&script_path));
+    let folder_name = path.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let kind = kind_of(unversioned(&folder_name), info["name"].as_str().unwrap_or(""), &facts);
+    info["kind"] = json!(kind);
+    if !facts.extra_armies.is_empty() {
+        info["extra_armies"] = json!(facts.extra_armies);
+    }
+    if kind != "standard" {
+        info["script_lines"] = json!(facts.script_lines);
+    }
+    if let Some(of) = path.parent().and_then(|d| options_file(d, &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())) {
+        // (the maker's words: UTF-8 when the file is, else latin-1)
+        let bytes = fs::read(&of).unwrap_or_default();
+        let parsed = crate::mapoptions::parse(&String::from_utf8(bytes.clone()).unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect()));
+        if parsed["options"].as_array().map_or(false, |a| !a.is_empty()) {
+            info["map_options"] = parsed;
+        }
     }
     // (U2: the preview's resource icons; a map with none has no such key)
     if !mass.is_empty() {
@@ -571,6 +722,106 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert!(got.contains_key("big_map.v0002"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn facts_of(armies: &[&str], markers: &[&str]) -> Facts {
+        let a: String = armies.iter().map(|n| format!("['{}'] = {{ personality = '', }},", n)).collect();
+        let m: String = markers.iter().map(|n| format!("['{}'] = {{ ['type'] = STRING('Blank Marker'), }},", n)).collect();
+        save_facts(&format!("Scenario = {{ Armies = {{ {} }}, MasterChain = {{ Markers = {{ {} }} }} }}", a, m), "x = 1\ny = 2\n")
+    }
+
+    // (pg-launcher, 0.23.3) The type of a map from its save: an extra army named like a wave army, or wave marker names, make it survival-like;
+    // the maps the project knows have their sub-type by name; a numbered army, a neutral one and decoration are no sign
+    #[test]
+    fn the_kind_of_a_map() {
+        let plain = facts_of(&["ARMY_1", "ARMY_2", "NEUTRAL_CIVILIAN", "Wreckages", "RECLAIM"], &["Defensive Point 01", "Naval Defensive Point 02"]);
+        assert_eq!(plain.extra_armies, vec!["Wreckages", "RECLAIM"]);
+        assert_eq!(kind_of("some_big_map", "Some Big Map", &plain), "standard");
+        // an unknown survival map: an extra enemy army and wave markers
+        let surv = facts_of(&["ARMY_1", "ARMY_2", "ARMY_SURVIVAL_ENEMY", "ARMY_SURVIVAL_ALLY"], &["SURVIVAL_SPAWN_1", "SURVIVAL_SPAWN_2", "SURVIVAL_SPAWN_3"]);
+        assert_eq!(surv.wave_markers, 3);
+        assert_eq!(kind_of("new_wave_map", "New wave map", &surv), "survival");
+        // the signs alone: markers with no extra army, an extra army with no markers
+        assert_eq!(kind_of("x", "X", &facts_of(&["ARMY_1"], &["RS_SPAWN_1", "RS_SPAWN_2", "RS_SPAWN_3"])), "survival");
+        assert_eq!(kind_of("x", "X", &facts_of(&["ARMY_1", "BOSS_ARMY"], &[])), "scripted");
+        assert_eq!(kind_of("x", "X", &facts_of(&["ARMY_1", "HOSTILEPLATOONS"], &[])), "scripted");
+        // a two-marker map is not a wave map; "BOTTOM" is no BOT
+        assert_eq!(kind_of("x", "X", &facts_of(&["ARMY_1"], &["SURVIVAL_SPAWN_1", "SURVIVAL_SPAWN_2"])), "standard");
+        let versus = facts_of(&["ARMY_BOTTOM_LEFT", "ARMY_TOP_LEFT"], &[]);
+        assert_eq!(kind_of("a_versus_map", "A versus map", &versus), "versus");
+        assert!(!wave_army("ARMY_BOTTOM_LEFT") && wave_army("ARMY_BOT_1") && wave_army("ARMY_EMENY_BASE") && !wave_army("ARMY_9") && !wave_army("Objective"));
+        // tower defence: its own markers
+        let tower = facts_of(&["ARMY_1", "ARMY_SURVIVAL_ENEMY"], &["LAND_SPAWN_1", "LAND_SPAWN_2", "AIRBOSS_SPAWN_1", "DEFENSE_SPAWN"]);
+        assert_eq!(kind_of("new_td", "New TD", &tower), "tower");
+        // the known maps: by name, with or without a version, whatever the save says
+        assert_eq!(kind_of("survival_horde_ee", "Survival Horde EE", &plain), "survival");
+        assert_eq!(kind_of("Supreme_Tower_Defence", "x", &plain), "tower");
+        assert_eq!(kind_of("rainmakers_survival", "x", &plain), "scripted");
+        assert_eq!(kind_of("Pool_of_Entropy", "x", &facts_of(&["ARMY_1", "NEUTRAL_CIVILIAN", "ARMY_ENEMY_X"], &[])), "standard", "decoration scripts play as normal maps");
+    }
+
+    #[test]
+    fn the_options_file_of_a_scenario() {
+        let dir = std::env::temp_dir().join(format!("sc64-optfile-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(options_file(&dir, "m_scenario.lua").is_none());
+        fs::write(dir.join("Rainmakers_survival_options.lua"), "options = {}").unwrap();
+        assert_eq!(options_file(&dir, "rainmakers_survival_scenario.lua").unwrap().file_name().unwrap(), "Rainmakers_survival_options.lua", "any case; the only one is taken");
+        fs::write(dir.join("other_options.lua"), "options = {}").unwrap();
+        assert_eq!(options_file(&dir, "rainmakers_survival_scenario.lua").unwrap().file_name().unwrap(), "Rainmakers_survival_options.lua", "the scenario's own name first");
+        assert!(options_file(&dir, "nothing_scenario.lua").is_none(), "two and none named for it: none");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // The 25 maps the design counted (scratch copies of the vault's zips), when this PC has them: 11 survival-like, none of the 14 others
+    #[test]
+    fn the_vault_maps_are_told_apart() {
+        let root = Path::new(r"D:\sc64-build\modes1\maps");
+        if !root.is_dir() {
+            return;
+        }
+        fn scenarios(p: &Path, out: &mut Vec<PathBuf>) {
+            for e in fs::read_dir(p).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    scenarios(&e.path(), out);
+                } else if e.file_name().to_string_lossy().to_ascii_lowercase().ends_with("_scenario.lua") {
+                    out.push(e.path());
+                }
+            }
+        }
+        let mut list = Vec::new();
+        scenarios(root, &mut list);
+        let p = Patterns::new();
+        let (mut survival_like, mut by_signs) = (0, 0);
+        for s in &list {
+            let info = scenario_info(&p, s).unwrap();
+            let folder = s.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+            let base = unversioned(&folder).to_ascii_lowercase();
+            let kind = info["kind"].as_str().unwrap();
+            let want = KNOWN_KINDS.iter().find(|(n, _)| *n == base).map(|(_, k)| *k).unwrap_or("standard");
+            assert_eq!(kind, want, "{}", folder);
+            if kind != "standard" {
+                survival_like += 1;
+            }
+            // the signs alone (no table of known names) on the survival-like ones, and on the others
+            let facts = save_facts(&p_text(&s.with_file_name(format!("{}_save.lua", s.file_name().unwrap().to_string_lossy().trim_end_matches("_scenario.lua")))), "");
+            let by_name = kind_of("unknown_map", "Unknown", &facts);
+            if kind == "standard" || base == "pool_of_entropy" || base == "battle_of_the_craters" || base == "distortion" {
+                if kind == "standard" && !matches!(base.as_str(), "pool_of_entropy" | "battle_of_the_craters" | "distortion") {
+                    assert_eq!(by_name, "standard", "no false hit on {}", folder);
+                }
+            } else if by_name != "standard" {
+                by_signs += 1;
+            }
+        }
+        assert_eq!(list.len(), 25, "25 maps");
+        assert_eq!(survival_like, 11, "11 survival-like maps");
+        assert!(by_signs >= 10, "the signs alone told {} of the 11 apart", by_signs);
+    }
+
+    fn p_text(p: &Path) -> String {
+        fs::read(p).map(|b| b.iter().map(|&x| x as char).collect()).unwrap_or_default()
     }
 
     // (vault5) The playable area a script hands to SetPlayableArea, from the save's Areas

@@ -22,6 +22,15 @@
 // (up to 8 times); a map made from a name, or with a fixed seed, that fails is not kept, and the player is told why. The
 // custom style's biome list offers only the eight the original game has.
 //
+// The unit check (launcher 0.23.4 fix-mapgen): the generator's save file (<name>_save.lua) places units, the wrecks of its
+// Navy wrecks, Neutral and Battle prop styles among them, and some are blueprints only FAF's own game data has (ZRB9503,
+// ZEB9503, ZSB9503, ZAB9503): the original game stops loading the map ("Invalid blueprint id"). Every map kept is made
+// loadable by taking those unit entries out of its save file (strip_unknown_units): an entry whose id has no
+// units/<id>/<id>_unit.bp in the game's archives. It is a pure function of the generator's file and of the game's archives,
+// so every PC with the original game ends with the same bytes, and a map with no such unit is not touched at all (a PC
+// without this fix makes the same bytes for those maps). Maps made earlier by a launcher without it are repaired once a
+// start (repair_generated), the same function, so a second run changes nothing.
+//
 // Linux (later): the same code; a manifest with "os": "linux" for neroxis-generator-linux-<v>.tar.gz (67,720,119
 // bytes, SHA-256 df6cec597ca9db8cb9b51245c3a6103f0a4fe3c8cfd7041519d76d160dce9955 for 1.23.0), its "exe" bin/neroxis-
 // generator and its "cwd" lib (its Java options name runtime/ by a path from the working folder, as on Windows, where
@@ -301,6 +310,95 @@ pub fn missing_art(dir: &Path, name: &str, have: &HashSet<String>) -> Vec<String
     missing
 }
 
+// --- the units check ---
+
+/// Whether the original game has this unit's blueprint (units/<id>/<id>_unit.bp in its archives; `have` is lower case)
+fn game_has_unit(have: &HashSet<String>, id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    have.contains(&format!("/units/{0}/{0}_unit.bp", id))
+}
+
+// (a unit entry's type line, in the save's Armies part: type = 'uel0001',)
+fn unit_type_of(line: &str) -> Option<&str> {
+    let rest = line.trim().strip_prefix("type = '")?;
+    let end = rest.find('\'')?;
+    let (id, tail) = rest.split_at(end);
+    (!id.is_empty() && matches!(tail.trim_start_matches('\'').trim(), "" | ",")).then_some(id)
+}
+
+/// A save file with every unit entry whose blueprint the game lacks taken out, and those ids (in file order). An entry is
+/// `['name'] = {` then `type = 'id',` ... down to its closing brace, in the Armies part. Nothing else is touched, not even
+/// the line endings; no unknown unit: the same bytes back.
+pub fn drop_unknown_units(save: &[u8], have: &HashSet<String>) -> (Vec<u8>, Vec<String>) {
+    let lines: Vec<&[u8]> = save.split_inclusive(|&b| b == b'\n').collect();
+    let braces = |l: &[u8]| l.iter().fold(0i32, |d, &b| d + (b == b'{') as i32 - (b == b'}') as i32);
+    let text = |l: &[u8]| String::from_utf8_lossy(l).into_owned();
+    let (mut out, mut gone) = (Vec::with_capacity(save.len()), Vec::new());
+    let (mut armies, mut i) = (false, 0);
+    while i < lines.len() {
+        let t = text(lines[i]);
+        let t = t.trim();
+        if !armies {
+            armies = t.starts_with("Armies = {");
+        } else if t.starts_with("['") && t.ends_with("] = {") && i + 1 < lines.len() {
+            let next = text(lines[i + 1]);
+            if let Some(id) = unit_type_of(&next) {
+                let (mut depth, mut j) = (braces(lines[i]), i);
+                while depth > 0 && j + 1 < lines.len() {
+                    j += 1;
+                    depth += braces(lines[j]);
+                }
+                if !game_has_unit(have, id) {
+                    gone.push(id.to_string());
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.extend_from_slice(lines[i]);
+        i += 1;
+    }
+    (out, gone)
+}
+
+/// The unit check of one map's folder: its save file written again without the units the game lacks. Returns their ids
+/// (empty: the file is as the generator wrote it). An error when the game's archives could not be read (then no unit would
+/// be found, and every one would be taken out).
+pub fn strip_unknown_units(dir: &Path, name: &str, have: &HashSet<String>) -> Result<Vec<String>, String> {
+    if !game_has_unit(have, "uel0001") {
+        return Err("The original game's files could not be read, so the map's units could not be checked.".into());
+    }
+    let file = dir.join(format!("{}_save.lua", name));
+    let Ok(bytes) = fs::read(&file) else { return Ok(Vec::new()) };
+    let (out, gone) = drop_unknown_units(&bytes, have);
+    if !gone.is_empty() {
+        fs::write(&file, out).map_err(|e| format!("Could not write {}: {}", file.display(), e))?;
+    }
+    Ok(gone)
+}
+
+/// The generated maps made before this check: each repaired (strip_unknown_units); not while a game of ours runs (it may
+/// be on one). Returns (maps repaired, units taken out).
+pub fn repair_generated(root: &Path, game_running: bool) -> (usize, usize) {
+    if game_running {
+        return (0, 0);
+    }
+    let dir = generated_dir(root);
+    let names = generated_in(&dir);
+    let Some(game) = (!names.is_empty()).then(|| find_game(Some(root))).flatten().map(|(d, _)| d) else { return (0, 0) };
+    let have = game_files(&game);
+    let (mut maps, mut units) = (0, 0);
+    for name in names {
+        if let Ok(gone) = strip_unknown_units(&dir.join(&name), &name, &have) {
+            if !gone.is_empty() {
+                maps += 1;
+                units += gone.len();
+            }
+        }
+    }
+    (maps, units)
+}
+
 // --- running it ---
 
 fn kill_tree(pid: u32) {
@@ -533,7 +631,7 @@ fn lists_for(root: &Path, version: &str) -> Result<Value, String> {
 }
 
 /// A new map or the map of a name, made, checked and kept (see the top); then the catalog made again.
-/// { maps: [names], dropped: n (made but needing art the game lacks), folder }
+/// { maps: [names], dropped: n (made but needing art the game lacks), stripped: n (kept with units the game lacks taken out), folder }
 pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
     let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
     let game = find_game(Some(root)).map(|(d, _)| d).ok_or("Forged Alliance was not found, so a map can't be made for it.")?;
@@ -560,7 +658,7 @@ pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(|e| format!("Could not make {}: {}", staging.display(), e))?;
     let have = game_files(&game);
-    let (mut kept, mut dropped, mut why) = (Vec::new(), 0u32, Vec::<String>::new());
+    let (mut kept, mut dropped, mut why, mut stripped) = (Vec::new(), 0u32, Vec::<String>::new(), 0u32);
     let mut tried = 0;
     while (kept.len() as u32) < wanted && tried < tries {
         tried += 1;
@@ -591,6 +689,14 @@ pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
                 let _ = fs::remove_dir_all(&from);
                 continue;
             }
+            // (the units the game lacks taken out of its save: see the top)
+            match strip_unknown_units(&from, &name, &have) {
+                Ok(gone) => stripped += (!gone.is_empty()) as u32,
+                Err(e) => {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err(e);
+                }
+            }
             let to = dir.join(&name);
             let _ = fs::remove_dir_all(&to);
             fs::rename(&from, &to).map_err(|e| format!("Could not put the map in {}: {}", dir.display(), e))?;
@@ -610,7 +716,7 @@ pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
     }
     note_used(root, &kept);
     make_catalog_full(root)?;
-    Ok(json!({ "maps": kept, "dropped": dropped, "folder": dir.display().to_string() }))
+    Ok(json!({ "maps": kept, "dropped": dropped, "stripped": stripped, "folder": dir.display().to_string() }))
 }
 
 // --- the page's commands ---
@@ -628,6 +734,10 @@ pub async fn mapgen_info(app: tauri::State<'_, App>) -> Result<Value, String> {
                 let p = str_of(&m, "process").to_ascii_lowercase();
                 !p.is_empty() && running.contains(&p)
             });
+            let (fixed, units) = repair_generated(&root, ours);
+            if fixed > 0 {
+                crate::diag::log(&root, &format!("map generator: {} generated maps repaired ({} units the game doesn't have taken out of their save files)", fixed, units));
+            }
             let n = clean_up(&root, ours);
             if n > 0 {
                 crate::diag::log(&root, &format!("map generator: {} generated maps unused for {} days removed", n, KEEP_DAYS));
@@ -667,7 +777,7 @@ pub async fn mapgen_make(app: tauri::State<'_, App>, config: Value) -> Result<Va
     let t0 = Instant::now();
     let r = make(&root, &config);
     match &r {
-        Ok(v) => crate::diag::log(&root, &format!("map generator: made {} in {:.1} s ({} not kept)", v["maps"], t0.elapsed().as_secs_f64(), v["dropped"])),
+        Ok(v) => crate::diag::log(&root, &format!("map generator: made {} in {:.1} s ({} not kept, {} with units the game lacks taken out)", v["maps"], t0.elapsed().as_secs_f64(), v["dropped"], v["stripped"])),
         Err(e) => crate::diag::log(&root, &format!("map generator: {}", e)),
     }
     Ok(ok(r))
@@ -728,6 +838,66 @@ mod tests {
         assert!(new_map_args(&json!({ "seed": "1; del" }), None).is_err());
         let lists = json!({ "styles": ["BASIC"] });
         assert!(new_map_args(&json!({ "style": "VALLEY" }), Some(&lists)).is_err());
+    }
+
+    // (a save file as the generator writes it: its Markers part has type lines too, in the other form)
+    const SAVE: &str = "Scenario = {\n  Props = {},\n  MasterChain = { ['_MASTERCHAIN_'] = { Markers = {\n        ['Mex 0'] = {\n          ['type'] = STRING( 'Mass' ),\n        },\n      } } },\n  Armies = {\n    ['NEUTRAL_CIVILIAN'] = {\n      ['Units'] = GROUP {\n        Units = {\n          ['INITIAL'] = GROUP {\n            Units = {\n              ['NEUTRAL_CIVILIAN INITIAL Unit 0'] = {\n\t              type = 'ueb5101',\n\t\t              orders = '',\n\t\t              Position = { 272.000000, 30.976563, 184.000000 },\n\t\t              Orientation = { 0, 0.000000, 0 },\n              },\n              ['NEUTRAL_CIVILIAN INITIAL Unit 1'] = {\n\t              type = 'ZRB9503',\n\t\t              orders = '',\n\t\t              Position = { 273.000000, 30.953125, 171.000000 },\n\t\t              Orientation = { 0, 0.000000, 0 },\n              },\n              ['NEUTRAL_CIVILIAN INITIAL Unit 2'] = {\n\t              type = 'url0107',\n\t\t              Position = { 274.000000, 30.976563, 184.000000 },\n              },\n              ['NEUTRAL_CIVILIAN INITIAL Unit 3'] = {\n\t              type = 'zsb9503',\n\t\t              Position = { 1.0, 2.0, 3.0 },\n              },\n            },\n          },\n        },\n      },\n    },\n  },\n}\n";
+
+    #[test]
+    fn units_the_game_lacks() {
+        let have: HashSet<String> = ["/units/ueb5101/ueb5101_unit.bp", "/units/url0107/url0107_unit.bp", "/units/uel0001/uel0001_unit.bp"].iter().map(|s| s.to_string()).collect();
+        let (out, gone) = drop_unknown_units(SAVE.as_bytes(), &have);
+        assert_eq!(gone, vec!["ZRB9503".to_string(), "zsb9503".to_string()]);
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("'ueb5101'") && out.contains("'url0107'") && !out.to_ascii_lowercase().contains("9503"));
+        assert!(out.contains("['type'] = STRING( 'Mass' )") && out.contains("INITIAL Unit 2") && !out.contains("INITIAL Unit 1") && !out.contains("INITIAL Unit 3"));
+        // (braces still balance, and a second run changes nothing: the repair of an old map can run again)
+        assert_eq!(out.matches('{').count(), out.matches('}').count());
+        let (again, none) = drop_unknown_units(out.as_bytes(), &have);
+        assert!(none.is_empty() && again == out.as_bytes());
+        // (a save with only known units comes back byte for byte; so does one with Windows line endings, minus the entries)
+        let all: HashSet<String> = have.iter().cloned().chain(["/units/zrb9503/zrb9503_unit.bp".to_string(), "/units/zsb9503/zsb9503_unit.bp".to_string()]).collect();
+        let (same, none) = drop_unknown_units(SAVE.as_bytes(), &all);
+        assert!(none.is_empty() && same == SAVE.as_bytes());
+        let crlf = SAVE.replace('\n', "\r\n");
+        let (out, gone) = drop_unknown_units(crlf.as_bytes(), &have);
+        assert_eq!(gone.len(), 2);
+        assert_eq!(String::from_utf8(out).unwrap().matches("\r\n").count(), crlf.matches("\r\n").count() - 10);
+        // (nothing before the Armies part is a unit: a marker's type line in the old form is left alone)
+        let before = "Markers = {\n  ['a'] = {\n  type = 'zzz9999',\n  },\n}\nArmies = {\n}\n";
+        assert!(drop_unknown_units(before.as_bytes(), &have).1.is_empty());
+    }
+
+    #[test]
+    fn the_unit_check_of_a_folder() {
+        let d = std::env::temp_dir().join(format!("sc64-mapgen-units-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let mut have: HashSet<String> = ["/units/ueb5101/ueb5101_unit.bp", "/units/url0107/url0107_unit.bp"].iter().map(|s| s.to_string()).collect();
+        fs::write(d.join("m_save.lua"), SAVE).unwrap();
+        // (the game's files not read: an error, and the file untouched, not every unit taken out)
+        assert!(strip_unknown_units(&d, "m", &have).is_err());
+        assert_eq!(fs::read(d.join("m_save.lua")).unwrap(), SAVE.as_bytes());
+        have.insert("/units/uel0001/uel0001_unit.bp".to_string());
+        assert_eq!(strip_unknown_units(&d, "m", &have).unwrap().len(), 2);
+        assert!(!fs::read_to_string(d.join("m_save.lua")).unwrap().contains("9503"));
+        assert!(strip_unknown_units(&d, "m", &have).unwrap().is_empty());
+        assert!(strip_unknown_units(&d, "no_such_map", &have).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// The real thing on a folder of generated maps (the original game's archives read from this PC, read only):
+    ///   SC64_MAPGEN_DIR=<folder> cargo test --release repair_a_folder -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn repair_a_folder() {
+        let dir = PathBuf::from(std::env::var("SC64_MAPGEN_DIR").expect("SC64_MAPGEN_DIR: a folder of generated maps"));
+        let game = crate::find_game(None).map(|(d, _)| d).expect("Forged Alliance was not found");
+        let have = game_files(&game);
+        for name in generated_in(&dir) {
+            let gone = strip_unknown_units(&dir.join(&name), &name, &have).unwrap();
+            println!("REPAIR {} {}", name, gone.join(","));
+        }
     }
 
     #[test]
