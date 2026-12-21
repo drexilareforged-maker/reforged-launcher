@@ -37,6 +37,13 @@ mount_dir(GameDir .. '\\sounds', '/sounds')
 mount_dir(GameDir .. '\\maps', '/maps')
 mount_dir(GameDir .. '\\fonts', '/fonts')
 
+-- (game ui-77) The maps that come inside this game build: <build>\data\maps (Reforged's own, made here: Reforged Survival:
+-- Crater). Mounted before the player's own maps folder on purpose: the engine takes a path from the FIRST search path
+-- that has it, so every player of this build plays the same bytes of a built-in map (a copy of it in the player's own
+-- folder, from the vault, is left behind it; an older version there stays and still plays old replays). A build with no
+-- data\maps folder (a source tree, an older build) skips the line.
+mount_dir(InitFileDir .. '\\data\\maps', '/maps')
+
 -- The player's own maps and mods, where the game looks for them: Documents\My Games\Gas Powered Games\Supreme
 -- Commander Forged Alliance\maps and \mods. After the game's own, so those win a clash. A folder that isn't there is
 -- skipped. The launcher lists the same mods folder (launcher/content/player-mods.json).

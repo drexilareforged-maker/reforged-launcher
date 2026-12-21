@@ -87,7 +87,7 @@
     // mutes; Discord; the notice before maintenance)
     me: null, players: null, playerSearch: "", profile: null, profileData: null, reportFor: null, reportText: "", adminReports: null,
     netCheck: null, hostCheck: false, status: null, live: null, liveDelay: 0,
-    vaultFilter: Object.assign({ q: "", player: "", map: "", days: 0, min_minutes: 0 }, store.get("vaultFilter", {})),
+    vaultFilter: Object.assign({ q: "", player: "", map: "", days: 0, min_minutes: 0, scope: "mine", from: "", to: "", page: 0 }, store.get("vaultFilter", {})),
     mapTab: "vault", modTab: "vault", vaultMaps: null, vaultAdmin: false, vaultMapSearch: "", vaultPreviews: {}, share: null,
     mutedNames: store.get("mutedNames", []), hideModded: store.get("hideModded", false), discord: null, notice: null,
     // (launcher 0.20.1, PR-15: Settings > Import settings from another client; keyimport.js)
@@ -109,7 +109,18 @@
 
   // (a catalog's own path under launcher/cache; the desktop app gives a whole address, its sc64cache scheme)
   const preview = (m) => (m && m.preview ? (/^[a-z][a-z0-9+.-]*:/i.test(m.preview) ? m.preview : "../cache/" + m.preview) : "");
-  const mapOf = (folder) => S.maps.find((m) => m.folder === folder);
+  // (0.23.1, game ui-77: the map for survival is built in) Maps that come inside the game build itself
+  // (releases/play/data/maps, which the game mounts at /maps before the player's own maps folder): a game build ui-<since> or
+  // later has each, so none is fetched from the vault or asked of a lobby's host, and one the player also has from the vault
+  // is the same files. They are found by mapOf, not put in the lists (the catalog is of the folders on disk). An older game
+  // build has none of them: nothing changes there.
+  const BUILTIN_MAPS = [{ folder: "reforged_survival_crater.v0002", name: "Reforged Survival: Crater", since: 77, players: 2, size: "20 km",
+    scenario: "/maps/reforged_survival_crater.v0002/reforged_survival_crater_scenario.lua" }];
+  const builtinMaps = () => {
+    const list = BUILTIN_MAPS.filter((b) => buildNo() >= b.since).map((b) => Object.assign({ source: "builtin", builtin: true, preview: null, spots: null }, b));
+    return window.MapScenarios ? MapScenarios.note(list) : list;  // (the battle's session names the map's own scenario file)
+  };
+  const mapOf = (folder) => S.maps.find((m) => m.folder === folder) || builtinMaps().find((m) => m.folder === folder);
   // (vault5, 0.22.3) A map's picture is the whole map, square (a map that is not square sits in the middle, its long side
   // filling the picture). A map that is played in a smaller playable area (the catalog's "area": x0, z0, x1, z1 in map
   // units, as the start markers are) is shown CROPPED to that area, as any normal map is, and every marker (start, mass,
@@ -506,7 +517,7 @@
             <td style="text-align:right">${saveAction(r)}</td></tr>`).join("")}
           </tbody></table>
           <p class="faint" style="font-size:12.5px; margin-top:12px">Save a game from its menu (Save Game). Continue plays it back to where you saved, as fast as it goes, then it's yours again. An online game's save resumes online: its players take their seats back, and an AI plays any seat nobody takes.</p></div></div>` : "";
-      const head = pageHead("Replays", "Every game is recorded. Your online games are also kept on the server, for the players who were in them.", "", phCount(replays.length));
+      const head = pageHead("Replays", "Every game is recorded. Online games are also kept on the server, and anyone signed in can watch them.", "", phCount(replays.length));
       if (replays.length) {
         return head + vaultHtml() + savesHtml + `<div class="panel"><div class="panel-head"><span class="panel-title">Your replays</span><span class="tag">${replays.length}</span></div>
           <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th title="The game's own profile: the folder the game files this under. Games started here are played under your account's name (online) or the name in Settings (skirmish and LAN).">Game profile</th><th>Recorded</th><th>Size</th><th></th></tr></thead><tbody>
@@ -599,6 +610,10 @@
           <label class="lbl">Change your password</label><div class="fields" style="display:grid; gap:8px; max-width:320px"><input type="password" id="pwOld" placeholder="Your password now" autocomplete="current-password">
           <input type="password" id="pwNew" placeholder="A new one (8 or more)" autocomplete="new-password"><input type="password" id="pwNew2" placeholder="The new one again" autocomplete="new-password"></div>
           <div style="margin-top:10px"><button class="btn" id="pwChange">Change it</button></div></div></div>` : ""}
+        ${Api.onlineSettings && o.user ? `<div class="panel"><div class="panel-head"><span class="panel-title">Privacy</span></div><div class="panel-body">
+          ${S.shareReplays == null ? `<p class="faint" style="font-size:12.5px; margin:0">${S.shareReplaysAsked ? "This choice isn't available from the server just now (an older server doesn't have it)." : "Asking the server…"}</p>`
+            : `<button type="button" class="btn ${S.shareReplays ? "primary" : ""}" id="shareReplaysToggle" style="white-space:normal; height:auto; min-height:36px; padding-top:8px; padding-bottom:8px; text-align:left; max-width:100%">${S.shareReplays ? "Share my online replays with everyone: on" : "Share my online replays with everyone: off"}</button>
+          <p class="faint" style="font-size:12.5px; margin:10px 0 0">On: any signed-in player can watch the online games you play, live (a few minutes behind) and as replays afterwards. Off: only the players of the game can, in both. When another player of a game has it off, that game stays private to its players. It counts for your earlier games too.</p>`}</div></div>` : ""}
         <div class="panel"><div class="panel-head"><span class="panel-title">Language</span></div><div class="panel-body">
           <div class="seg" id="langSeg" data-no-i18n>${[["en", "English"], ["ru", "Русский"]].map(([k, n]) => `<button type="button" data-setlang="${k}" lang="${k}" class="${(window.I18N ? window.I18N.lang : "en") === k ? "on" : ""}">${n}</button>`).join("")}</div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p></div></div>
@@ -1113,6 +1128,11 @@
       return { led: "ok", title: "Ready", sub: `${armies} armies · ${nAi} AI${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${skirmishOptions().CheatsEnabled === "true" ? " · cheats on" : ""}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
         button: { label: launchKind(e) === "menu" ? "Open" : "Launch", id: "launch", disabled: !launchKind(e) || (launchKind(e) === "skirmish" && armies < 2) } };
     }
+    // (0.23.1: on the Reforged Survival tab the footer's Play starts the mode, never the Skirmish page's game)
+    if (S.view === "survival" && window.Survival && Survival.dock) {
+      const d = Survival.dock();
+      return { led: d.mode ? "ok" : "warn", title: d.title, sub: esc(d.sub), button: { label: d.label, rs: "dockplay", disabled: d.disabled } };
+    }
     return { led: "ok", title: "Ready to play", sub: `${esc((mapOf(S.map) || {}).name || "")}${mapOf(S.map) ? " · " : ""}${S.fullscreen ? "Full screen" : "Window " + esc(S.size)}`, button: { label: "Play", go: "play" } };
   }
   // An error in the dock: "RF-NNN · title", what to try, its big button, and beside it Try again (`retry`: what the
@@ -1127,7 +1147,7 @@
     S.dockErr = d.err ? Object.assign({ where: d.retry === "launch" ? "launch" : "dock" }, d.err) : null;
     const acts = d.err ? `<div class="dock-acts">${d.retry && !(b.dockact || b.update || b.content) ? `<button type="button" class="btn tiny" data-dockact="${d.retry}">${esc(RF.w("tryAgain"))}</button>` : ""}<button type="button" class="btn tiny" data-dockact="report">${esc(RF.w("report"))}</button><button type="button" class="btn tiny ghost" data-dockact="help" data-code="${d.err.code}">${esc(RF.w("help"))}</button></div>` : "";
     const attrs = [b.id ? `id="${b.id}"` : "", b.update ? `data-update="${b.update}"` : "", b.content ? `data-content="${b.content}"` : "", b.go ? `data-go="${b.go}"` : "",
-      b.dockact ? `data-dockact="${b.dockact}"` : "",
+      b.dockact ? `data-dockact="${b.dockact}"` : "", b.rs ? `data-rs="${b.rs}"` : "",
       b.vault ? `data-vaultget="${esc(b.vault)}"` : "", b.disabled ? "disabled" : ""].join(" ");
     const tone = d.led === "update" ? "update" : "";
     const upd = d.err || d.bar || S.updating || !Api.updateCheck || !(S.online && S.online.configured) ? "" : updRowHtml();
@@ -1138,7 +1158,7 @@
         <div class="dock-text"><div class="dock-title" ${d.err ? `data-code="${d.err.code}"` : ""}>${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}${acts}${upd}</div></div>
       <div class="dock-links">${(D.links || []).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
       ${testing() ? `<div class="dock-meta"><span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span></div>` : ""}
-      <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}" ${attrs}>${esc(b.label)}</button></div>`;
+      <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}${b.rs ? " rs-dock" : ""}" ${attrs}>${esc(b.label)}</button></div>`;
   }
   // ---- the side bar (launcher 0.17; requested: a side bar menu): every page, grouped, with
   // counts (open games, friends online, unread chat), and at its foot the player, their rating and state, and the build
@@ -1332,6 +1352,7 @@
       S.onlineTimer = setInterval(refreshOnline, 1000);
     }
     if (view === "replays") loadVault();
+    if (view === "settings") loadShareSetting();
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
     if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); if (window.VaultUpd) VaultUpd.check(true); }
     if (view === "mods") enterMods();
@@ -1529,6 +1550,9 @@
     if (t.dataset.rehost !== undefined) return rehost(t.dataset.rehost);
     if (t.dataset.vaultrehost) return rehostVault(+t.dataset.vaultrehost);
     if (t.id === "vfGo") return searchVault();
+    if (t.dataset.vscope) return vaultScope(t.dataset.vscope, 0);
+    if (t.id === "vfPrev") return vaultScope("online", (+S.vaultFilter.page || 0) - 1);
+    if (t.id === "vfNext") return vaultScope("online", (+S.vaultFilter.page || 0) + 1);
     if (t.dataset.maptab) { S.mapTab = t.dataset.maptab; if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker") mmEnter(); if (window.VaultUpd) VaultUpd.check(true); return render(); }
     if (t.dataset.modtab) { S.modTab = t.dataset.modtab; enterMods(); return render(); }
     if (t.dataset.vmremove) return removeVaultMap(t.dataset.vmremove);
@@ -1551,6 +1575,7 @@
     if (t.dataset.vaultremove) return removeVaultMod(t.dataset.vaultremove, t.dataset.uid || "");
     if (t.id === "vaultModCancel" || t.dataset.vaultcancel) return Api.vaultModCancel ? Api.vaultModCancel() : null;
     if (t.id === "discordToggle") return toggleDiscord();
+    if (t.id === "shareReplaysToggle") return toggleShareReplays();
     // (launcher 0.20.1, PR-15)
     if (t.id === "kiDefault") return keyImportLook(null);
     if (t.id === "kiChoose") { const f = $("#kiFile"); if (f) f.click(); return; }
@@ -1724,7 +1749,7 @@
     const mpFilter = MP_FILTERS.find(([, id]) => id === t.id);
     if (mpFilter && mpFilter[0] !== "hideModded") { S.mp[mpFilter[0]] = t.checked; mpSave(); return drawOnline(true); }
     if (t.id === "mpSort") { S.mp.sort = t.value; mpSave(); return drawOnline(true); }
-    if (t.id === "vfDays" || t.id === "vfMin") return searchVault();
+    if (t.id === "vfDays" || t.id === "vfMin" || t.id === "vfFrom" || t.id === "vfTo") return searchVault();
     if (t.id === "noticeMinutes") S.noticeMinutes = +t.value;
     if (t.id === "balanceSel" && t.value) { const how = t.value; t.value = ""; return balanceTeams(how); }
   });
@@ -2473,7 +2498,7 @@
           <button class="btn mag" id="onSignup">Sign up</button></div>
         <div class="faint" style="font-size:12.5px; grid-column:1 / -1">Your password goes only to the game's server, which keeps a scrambled form of it.
           Privacy: the server keeps your account name, your games and their replays, your friends list, chat lines (each public room's newest 1,000; a private chat's for 90 days), reports, and the
-          internet address you connect from (to stop abuse). Nothing is sold or shared. Ask the server's admin to delete your account and its data.
+          internet address you connect from (to stop abuse). Nothing is sold. Your online games' replays, and watching those games live, are open to every signed-in player unless you turn that off in Settings. Ask the server's admin to delete your account and its data.
           <p id="privacyReports" data-no-i18n style="margin:8px 0 0">${esc(RF.w("privacy"))}</p></div></div>`;
   }
   // A game of this copy's that runs outside a lobby page (its steps), as before 0.17
@@ -3101,7 +3126,7 @@
     else if (what === "signup") toast("Your account is made, and you're signed in.", 3500);
     // (0.17: into a lobby, the lobby's page; signed out, nothing of the list is kept)
     if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; }
-    if (what === "signout") { queueSet(null); S.onlineLobbies = null; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.queueInfo = null; }
+    if (what === "signout") { queueSet(null); S.onlineLobbies = null; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.queueInfo = null; S.shareReplays = null; S.shareReplaysAsked = false; }
     refreshOnline(true);
   }
   // (the faction a player starts with in a lobby: theirs on the Skirmish page)
@@ -3122,24 +3147,37 @@
     if (!o || !o.configured || !o.user) return "";
     const list = S.vault;
     const f = S.vaultFilter;
-    const searched = !!(f.q || f.player || f.map || +f.days || +f.min_minutes);
+    const searched = !!(f.q || f.player || f.map || +f.days || +f.min_minutes || f.from || f.to);
+    // (replays1) "All online games": everyone's online games the server shares (0.8.1), newest first, paged; "Mine" is the old list
+    const all = f.scope === "online" && !!Api.onlineReplaySearch;
     const body = !list ? (S.vaultError ? failState(S.vaultError, "The online games' replays", "vault") : listState("loading", "Looking for replays…"))
-      : !list.length ? (searched ? listState("empty", "No replay matches", "Try fewer words, or Any time.") : listState("empty", "No online replays yet", "Games you play online show up here."))
+      : all && S.vaultOld ? listState("empty", "This server doesn't share online games yet", "The list of all online games comes with the server's update. Your own games are under Mine.")
+      : !list.length ? (searched ? listState("empty", "No replay matches", "Try fewer words, or Any time.") : all ? listState("empty", "No online games yet", "Online games played from now on show up here, for everyone signed in.") : listState("empty", "No online replays yet", "Games you play online show up here."))
       : `<table class="slots"><thead><tr><th>Game</th><th>Map</th><th>Length</th><th>Played</th><th></th></tr></thead><tbody>
         ${list.map((r) => { const gm = S.maps.find((x) => (x.folder || "").toLowerCase() === (r.map || "").toLowerCase());
-          return `<tr><td><b${r.title ? " data-no-i18n" : ""}>${esc(r.title || "Online game")}</b>${r.rated ? ` <span class="tag mag">Rated</span>` : ""}</td><td>${esc(gm ? gm.name : r.map)}</td><td>${r.minutes ? esc(r.minutes + " min") : ""}</td>
+          return `<tr><td><b${r.title ? " data-no-i18n" : ""}>${esc(r.title || "Online game")}</b>${r.rated ? ` <span class="tag mag">Rated</span>` : ""}${all && r.mine && r.public === false ? ` <span class="tag" title="Only the players of this game can see it: a player of it stopped sharing, or it is not public yet.">Private</span>` : ""}</td><td>${esc(gm ? gm.name : r.map)}</td><td>${r.minutes ? esc(r.minutes + " min") : ""}</td>
           <td style="white-space:nowrap">${esc(when(r.created))}</td>
-          <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-vaultrehost="${r.id}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}<button class="btn primary" data-vault="${r.id}">Watch</button> <button class="btn ghost tiny" data-copyreplay="${r.id}" title="Copy its number, to share">#${r.id}</button></td></tr>`; }).join("")}</tbody></table>`;
+          <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-vaultrehost="${r.id}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}<button class="btn primary" data-vault="${r.id}">Watch</button> <button class="btn ghost tiny" data-copyreplay="${r.id}" title="Copy its number, to share">#${r.id}</button></td></tr>`; }).join("")}</tbody></table>${all && !S.vaultOld ? vaultPager(list.length) : ""}`;
     const search = Api.onlineReplaySearch ? `<div class="filters vault-filters">
         <input type="search" id="vfQ" placeholder="Words in its name" value="${esc(f.q)}">
         <input type="search" id="vfPlayer" placeholder="A player" value="${esc(f.player)}">
         <input type="search" id="vfMap" placeholder="A map" value="${esc(f.map)}">
         <select id="vfDays">${[[0, "Any time"], [1, "Today"], [7, "This week"], [30, "This month"]].map(([v, t]) => `<option value="${v}" ${+f.days === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <select id="vfMin">${[[0, "Any length"], [5, "5 minutes or more"], [15, "15 minutes or more"], [30, "30 minutes or more"]].map(([v, t]) => `<option value="${v}" ${+f.min_minutes === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <input type="date" id="vfFrom" value="${esc(f.from || "")}" title="Played on or after this day"><input type="date" id="vfTo" value="${esc(f.to || "")}" title="Played on or before this day">
         <button class="btn" id="vfGo">Search</button></div>
         <div class="row" style="gap:8px; margin:-4px 0 12px"><input type="text" id="replayNo" placeholder="Replay number, as #123" style="width:200px"><button class="btn ghost" id="replayNoWatch">Watch</button><button class="btn ghost" id="replayNoRehost">Rehost</button></div>` : "";
-    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Your online replays</span><span class="faint" style="font-size:12px">${list && list.length ? `${list.length} online game${list.length === 1 ? "" : "s"}` : "Your online games, kept on the server"}</span></div>
-      <div class="panel-body">${search}${liveHtml()}${body}</div></div>`;
+    const tabs = Api.onlineReplaySearch ? `<div class="mp-head" style="margin-bottom:12px"><div class="mp-tabs" role="tablist" aria-label="Online replays">${[["mine", "Mine"], ["online", "All online games"]].map(([k, t]) => `<button type="button" role="tab" class="mp-tab ${(k === "online") === all ? "on" : ""}" data-vscope="${k}" aria-selected="${(k === "online") === all}">${t}</button>`).join("")}</div></div>
+      <p class="faint" style="font-size:12.5px; margin:0 0 12px">Online games are public. <button type="button" class="link" data-go="settings">Settings</button> → stop sharing yours.</p>` : "";
+    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">${all ? "All online games" : "Your online replays"}</span><span class="faint" style="font-size:12px">${list && list.length ? `${list.length} online game${list.length === 1 ? "" : "s"}` : all ? "Every online game that is shared" : "Your online games, kept on the server"}</span></div>
+      <div class="panel-body">${tabs}${search}${liveHtml()}${body}</div></div>`;
+  }
+  // (replays1) Newer / Older under the list of all online games: VAULT_PAGE games a page, newest first
+  const VAULT_PAGE = 50;
+  function vaultPager(n) {
+    const page = +S.vaultFilter.page || 0;
+    if (!page && !S.vaultMore) return "";
+    return `<div class="row" style="gap:8px; margin-top:12px; align-items:center"><button type="button" class="btn ghost" id="vfPrev" ${page ? "" : "disabled"}>Newer</button><span class="faint" style="font-size:12.5px">Page ${page + 1}</span><button type="button" class="btn ghost" id="vfNext" ${S.vaultMore ? "" : "disabled"}>Older</button></div>`;
   }
   async function loadVault() {
     if (!Api.onlineReplays) return;
@@ -3148,13 +3186,20 @@
     // (the search's map by its name too: a map of this PC's whose name holds the words, else the words as a folder)
     const f = S.vaultFilter;
     const mapQ = f.map ? ((S.maps.find((m) => (m.name || "").toLowerCase().includes(f.map.toLowerCase())) || {}).folder || f.map) : "";
-    const r = Api.onlineReplaySearch ? await Api.onlineReplaySearch(Object.assign({}, f, { map: mapQ })) : await Api.onlineReplays();
+    const all = f.scope === "online" && !!Api.onlineReplaySearch;
+    // (a day typed in the date boxes: from the start of that day, to the end of it, this PC's time)
+    const dayStart = (d) => (d ? Math.floor(new Date(d + "T00:00:00").getTime() / 1000) : 0) || 0;
+    const ask = Object.assign({}, f, { map: mapQ, since: dayStart(f.from), until: f.to ? dayStart(f.to) + 86400 : 0 });
+    if (all) Object.assign(ask, { limit: VAULT_PAGE, offset: (+f.page || 0) * VAULT_PAGE });
+    const r = Api.onlineReplaySearch ? await Api.onlineReplaySearch(ask) : await Api.onlineReplays();
     // (0.17.0-test.2: no answer keeps the list it had, and says so when it had none)
     const errorWas = S.vaultError;
     S.vaultError = r.ok ? "" : r.error || "No answer.";
     const list = r.ok ? r.replays : S.vault;
+    if (r.ok) { S.vaultMore = !!r.more; S.vaultOld = all && r.more === undefined; }  // (no "more": a server before 0.8.1, which has no list of all)
     if (Api.onlineLive) { const l = await Api.onlineLive(); S.live = l.ok ? l.live : null; S.liveDelay = l.ok ? l.delay : 0; }
-    const changed = JSON.stringify(list) !== JSON.stringify(S.vault) || errorWas !== S.vaultError;
+    const changed = JSON.stringify(list) !== JSON.stringify(S.vault) || errorWas !== S.vaultError || S.vaultSeen !== JSON.stringify([f.scope, f.page, S.vaultMore, S.vaultOld]);
+    S.vaultSeen = JSON.stringify([f.scope, f.page, S.vaultMore, S.vaultOld]);
     S.vault = list;
     if (changed && S.view === "replays") render();
   }
@@ -3420,9 +3465,18 @@
   }
   function searchVault() {
     const v = (id) => ($(id) ? $(id).value.trim() : "");
-    S.vaultFilter = { q: v("#vfQ"), player: v("#vfPlayer"), map: v("#vfMap"), days: +v("#vfDays") || 0, min_minutes: +v("#vfMin") || 0 };
+    S.vaultFilter = { q: v("#vfQ"), player: v("#vfPlayer"), map: v("#vfMap"), days: +v("#vfDays") || 0, min_minutes: +v("#vfMin") || 0, scope: S.vaultFilter.scope === "online" ? "online" : "mine", from: v("#vfFrom"), to: v("#vfTo"), page: 0 };
     store.set("vaultFilter", S.vaultFilter);
     S.vault = null;
+    render();
+    loadVault();
+  }
+  // (replays1) Mine / All online games, and the pages of the second
+  function vaultScope(scope, page) {
+    S.vaultFilter = Object.assign({}, S.vaultFilter, { scope: scope === "online" ? "online" : "mine", page: Math.max(0, page | 0) });
+    store.set("vaultFilter", S.vaultFilter);
+    S.vault = null;
+    S.vaultMore = false;
     render();
     loadVault();
   }
@@ -3730,6 +3784,22 @@
     const r = await Api.keyImportApply(st.text, st.keys, st.settings);
     if (!r.ok) { Object.assign(st, { phase: "preview", error: KeyImport.errorOf(r) }); return render(); }
     Object.assign(st, { phase: "done", result: r, error: null, text: null });
+    render();
+  }
+  // (replays1) The account's choice to share its online games' replays, and watching them live, with everyone signed in
+  async function loadShareSetting() {
+    if (!Api.onlineSettings || !S.online || !S.online.user) return;
+    const r = await Api.onlineSettings();
+    S.shareReplaysAsked = true;
+    const was = S.shareReplays;
+    S.shareReplays = r && r.ok && typeof r.share_replays === "boolean" ? r.share_replays : null;
+    if (was !== S.shareReplays && S.view === "settings") render();
+  }
+  async function toggleShareReplays() {
+    const r = await Api.onlineSettingsSet(!S.shareReplays);
+    if (!r.ok) return toast("That didn't change: " + plainError(r.error, "try again in a moment."), 5000);
+    S.shareReplays = !!r.share_replays;
+    toast(S.shareReplays ? "Your online games are public again, earlier ones too." : "Your online games are private to their players now, earlier ones too.", 4200);
     render();
   }
   async function toggleDiscord() {
@@ -5105,7 +5175,7 @@
   // ---- (vault5, 0.22.3) update notices for what came from the vault: vaultupd.js asks, draws and applies; these are its hooks ----
   // ---- (launcher 0.23.0, rsurv1) the Reforged Survival tab: survival.js draws it and starts its games; these are its hooks ----
   if (window.Survival) {
-    Survival.init({ S, Api, toast, render, plainError, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS,
+    Survival.init({ S, Api, toast, render, plainError, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS, builtinMaps,
       refreshLists: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); } });
   }
   if (window.VaultUpd) {

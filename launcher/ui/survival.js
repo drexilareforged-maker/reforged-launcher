@@ -16,6 +16,7 @@ window.Survival = (() => {
   const SINCE = 76;                       // the first game build that has the mode
   const MAP = "reforged_survival_crater"; // the map's name in the vault, without its version
   const KEY_FACTION = "sc64.rsurv.faction";
+  const KEY_PRACTICE = "sc64.rsurv.practice";  // (0.23.1: the Practice difficulty last started on this tab; the footer Play uses it)
 
   const st = {
     seed: null,          // the server's { week, seed, starts, ends, now, ... }
@@ -66,6 +67,7 @@ window.Survival = (() => {
     "Could not send it:", "Sign in to send this result.", "The result is kept and will go once you are signed in.",
     "Your result is kept here and will go when the server can be reached.",
     "Opening the replay…", "Fetching the replay…", "Install the map to watch it.",
+    "Play Survival", "Get the map", "Reforged Survival needs its map",
     "Your run", "Best this week", "Best of all time", "Last Ranked run", "The game server can't be reached. Try again in a moment.",
   ];
   const PATTERNS = [
@@ -85,10 +87,18 @@ window.Survival = (() => {
   };
   const verOf = (folder) => { const m = /\.v(\d+)$/i.exec(folder || ""); return m ? +m[1] : 0; };
   const baseOf = (folder) => String(folder || "").toLowerCase().replace(/\.v\d+$/, "");
-  // The installed Crater (the newest version in the player's maps)
-  const crater = () => (H.S.maps || []).filter((m) => baseOf(m.folder) === MAP).sort((a, b) => verOf(b.folder) - verOf(a.folder))[0] || null;
+  // The Crater the game has: the newest version in the player's maps, or the one inside the game build (game ui-77 and later:
+  // it comes with the game and is always there, so there is nothing to get from the vault; app.js builtinMaps lists what a
+  // build has, and none for an older game, where this stays as it was). A newer one in the player's maps still wins.
+  const crater = () => {
+    const own = (H.S.maps || []).filter((m) => baseOf(m.folder) === MAP).sort((a, b) => verOf(b.folder) - verOf(a.folder))[0] || null;
+    const built = (H.builtinMaps ? H.builtinMaps() : []).filter((m) => baseOf(m.folder) === MAP).sort((a, b) => verOf(b.folder) - verOf(a.folder))[0] || null;
+    return built && (!own || verOf(built.folder) >= verOf(own.folder)) ? built : own;
+  };
   const faction = () => { try { const v = parseInt(localStorage.getItem(KEY_FACTION), 10); return v >= 0 && v <= 4 ? v : 0; } catch { return 0; } };
   const setFaction = (n) => { try { localStorage.setItem(KEY_FACTION, String(n)); } catch { /* private mode */ } };
+  const lastPractice = () => { try { return localStorage.getItem(KEY_PRACTICE) === "hard" ? "hard" : "easy"; } catch { return "easy"; } };
+  const setPractice = (m) => { try { localStorage.setItem(KEY_PRACTICE, m === "hard" ? "hard" : "easy"); } catch { /* private mode */ } };
   const FACTIONS = [[0, "Random"], [1, "UEF"], [2, "Aeon"], [3, "Cybran"], [4, "Seraphim"]];
   // (an error as the page shows it: a server out of reach said so, in the page's own words (no problem window opens by itself); the server's own refusal kept as it came)
   const NET = /^RF-\d{3}\||can't be reached|cannot be reached|timed out|connection (refused|reset)|error sending request|os error|unreachable/i;
@@ -205,6 +215,7 @@ window.Survival = (() => {
     if (st.busy) return;
     const why = blocked(mode);
     if (why) return H.toast(say(why), 5000);
+    if (mode === "easy" || mode === "hard") setPractice(mode);
     const D = window.LAUNCHER_DATA;
     const map = crater();
     const seed = mode === "ranked" ? String(st.seed.seed) : "off";
@@ -238,6 +249,15 @@ window.Survival = (() => {
     }
     H.render();
   }
+  // (0.23.1) The footer's big button while this tab is open: it starts the mode as the tab's Practice button does (the Practice difficulty
+  // last started here, Easy before any); with the map missing it does what the tab's "Get the map from the vault" does. app.js draws it.
+  function dock() {
+    const m = crater();
+    if (!m) return { title: "Reforged Survival needs its map", sub: "The map Reforged Survival: Crater isn't in your maps yet.", label: st.installing ? "Getting the map…" : "Get the map", disabled: st.installing };
+    const mode = lastPractice();
+    return { title: "Ready to play", sub: ["Reforged Survival", m.name || m.folder, mode === "hard" ? "Hard" : "Easy"].join(" · "), label: st.busy ? "Starting…" : "Play Survival", disabled: !!st.busy, mode };
+  }
+  function dockPlay() { if (!crater()) installMap(); else play(lastPractice()); }
   // The map from the vault (the newest approved version of Reforged Survival: Crater), then the lists read again
   async function installMap() {
     if (st.installing) return;
@@ -388,6 +408,7 @@ window.Survival = (() => {
     if (!t || !H) return false;
     const a = t.dataset.rs;
     if (a === "play") play(t.dataset.mode);
+    else if (a === "dockplay") dockPlay();
     else if (a === "getmap") installMap();
     else if (a === "faction") { setFaction(+t.dataset.n); H.render(); }
     else if (a === "tab") { st.tab = t.dataset.tab === "all" ? "all" : "week"; H.render(); }
@@ -404,5 +425,5 @@ window.Survival = (() => {
     document.addEventListener("click", (e) => { if (onClick(e)) e.stopPropagation(); }, true);
     boot();
   }
-  return { init, view, enter, refresh, WORDS, PATTERNS, SINCE, state: st, crater, blocked, faction };
+  return { init, view, enter, refresh, WORDS, PATTERNS, SINCE, state: st, crater, blocked, faction, dock };
 })();

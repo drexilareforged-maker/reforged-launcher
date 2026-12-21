@@ -158,6 +158,8 @@ window.Api = (() => {
     onlinePlayer: (name) => invoke("online_player", { name }),
     onlineGames: (player) => invoke("online_games", { player }),
     onlineReplaySearch: (filter) => invoke("online_replay_search", { filter }),
+    onlineSettings: () => invoke("online_settings"),  // (replays1: the account's sharing choice, server 0.8.1)
+    onlineSettingsSet: (shareReplays) => invoke("online_settings_set", { shareReplays: !!shareReplays }),
     onlineReport: (name, reason) => invoke("online_report", { name, reason }),
     onlineAdmin: (action, body) => invoke("online_admin", { action, body: body || {} }),
     onlineNotice: () => invoke("online_notice"),

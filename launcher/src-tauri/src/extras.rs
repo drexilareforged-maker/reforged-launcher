@@ -51,12 +51,24 @@ pub async fn online_games(app: tauri::State<'_, App>, player: String) -> Result<
     Ok(ok(signed_call(&root, "GET", &format!("/api/v1/games?player={}&limit=50", q(player.trim())), None)))
 }
 
-/// The vault searched: { q, player, map, days, min_minutes } (any of them)
+/// The vault searched: { q, player, map, days, min_minutes } (any of them); (replays1) with scope "online" the online games
+/// of everyone (server 0.8.1: the player's own and the public ones), newest first, `limit` (50 by default) from `offset`,
+/// and between `since` and `until` (unix seconds); the answer's "more" says there is another page. An older server
+/// answers the player's own list without "more" (the page says so).
 #[tauri::command]
 pub async fn online_replay_search(app: tauri::State<'_, App>, filter: Value) -> Result<Value, String> {
     let root = root_of(&app)?;
-    let mut path = "/api/v1/replays?limit=200".to_string();
-    for k in ["q", "player", "map", "days", "min_minutes"] {
+    Ok(ok(signed_call(&root, "GET", &replay_search_path(&filter), None)))
+}
+
+/// (replays1) The request of a vault search: the player's own list as it always was (limit 200; the words, player, map,
+/// days and length), or with scope "online" all the online games (a page of `limit`, 50 by default, 100 at most, from `offset`).
+/// `since` and `until` (unix seconds) narrow either; what is empty or 0 is left out.
+pub(crate) fn replay_search_path(filter: &Value) -> String {
+    let all = filter["scope"] == "online";
+    let mut path = if all { format!("/api/v1/replays?scope=online&limit={}", filter["limit"].as_i64().unwrap_or(50).clamp(1, 100)) } else { "/api/v1/replays?limit=200".to_string() };
+    let keys: &[&str] = if all { &["q", "player", "map", "days", "min_minutes", "offset", "since", "until"] } else { &["q", "player", "map", "days", "min_minutes", "since", "until"] };
+    for k in keys.iter().copied() {
         let v = match &filter[k] {
             Value::String(s) => s.trim().to_string(),
             Value::Number(n) => n.to_string(),
@@ -66,7 +78,21 @@ pub async fn online_replay_search(app: tauri::State<'_, App>, filter: Value) -> 
             path.push_str(&format!("&{}={}", k, q(&v)));
         }
     }
-    Ok(ok(signed_call(&root, "GET", &path, None)))
+    path
+}
+
+/// (replays1) The account's own settings (server 0.8.1): { share_replays }. An older server has none: the page says so.
+#[tauri::command]
+pub async fn online_settings(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    crate::online::off(move || ok(signed_call(&root, "GET", "/api/v1/me/settings", None))).await
+}
+
+/// (replays1) Share this account's online games' replays, and watching them live, with every signed-in player, or not
+#[tauri::command]
+pub async fn online_settings_set(app: tauri::State<'_, App>, share_replays: bool) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    crate::online::off(move || ok(signed_call(&root, "PUT", "/api/v1/me/settings", Some(&json!({ "share_replays": share_replays}))))).await
 }
 
 #[tauri::command]
@@ -581,5 +607,23 @@ mod tests {
         assert!(safe_entry("Map/Map.scmap") && safe_entry("Map/sub/x.lua"));
         assert!(!safe_entry("../evil") && !safe_entry("Map/../../x") && !safe_entry("/abs") && !safe_entry("C:/x"));
         assert_eq!(q("a b/c"), "a%20b%2Fc");
+    }
+
+    #[test]
+    fn the_vault_search_asks_as_before_and_for_all_online_games() {
+        // (the player's own list: the request an older launcher made, whatever the page keeps besides)
+        assert_eq!(replay_search_path(&json!({})), "/api/v1/replays?limit=200");
+        assert_eq!(
+            replay_search_path(&json!({ "q": " two words ", "player": "Bob", "map": "SCMP_009", "days": 7, "min_minutes": 0, "scope": "mine", "page": 3, "offset": 150 })),
+            "/api/v1/replays?limit=200&q=two%20words&player=Bob&map=SCMP_009&days=7"
+        );
+        // (all online games: a page, the dates, no 0s)
+        assert_eq!(replay_search_path(&json!({ "scope": "online" })), "/api/v1/replays?scope=online&limit=50");
+        assert_eq!(
+            replay_search_path(&json!({ "scope": "online", "limit": 50, "offset": 100, "map": "Seton", "since": 1766000000, "until": 1766086400, "days": 0 })),
+            "/api/v1/replays?scope=online&limit=50&map=Seton&offset=100&since=1766000000&until=1766086400"
+        );
+        assert_eq!(replay_search_path(&json!({ "scope": "online", "limit": 5000 })), "/api/v1/replays?scope=online&limit=100", "a page is 100 at most");
+        assert_eq!(replay_search_path(&json!({ "scope": "online", "player": "a&b=c" })), "/api/v1/replays?scope=online&limit=50&player=a%26b%3Dc", "words are encoded");
     }
 }

@@ -189,6 +189,8 @@ a { color: var(--cyan); }
   transition: background-position 0.4s, transform 0.08s;
 }
 .play-btn:hover { background-position: 100% 0; }
+/* (0.23.1) the Reforged Survival tab's footer button: a longer label */
+.play-btn.rs-dock { font-size: 17px; letter-spacing: 0.2em; text-indent: 0.2em; padding: 0 26px; }
 .play-btn:active { transform: translateY(1px); }
 .play-btn.update { color: #04070d; background: linear-gradient(100deg, var(--mag) 0%, #ffe08a 55%, var(--mag) 100%); background-size: 200% 100%; }
 .play-btn[disabled] { cursor: not-allowed; color: var(--text-3); background: var(--bg-3); }
