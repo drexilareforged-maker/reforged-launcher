@@ -1,0 +1,17 @@
+{
+  "manifest_version": 1,
+  "id": "loud",
+  "name": "LOUD (your own install, from LOUD's own site)",
+  "kind": "game-scripts",
+  "version": "",
+  "path": "{game_dir}/LOUD",
+  "path_setting": "loudDir",
+  "files": ["bin/CommonDataPath.lua"],
+  "folders": ["gamedata"],
+  "one_of": ["bin/LoudDataPath.lua", "bin/SupComDataPath.lua"],
+  "one_of_has": "LOUD",
+  "repair": "Install LOUD from LOUD's own site, with LOUD's own installer; it makes a LOUD folder inside your Forged Alliance folder. Reforged never downloads LOUD for you.",
+  "credit": "LOUD by the LOUD Project, with units and work by their original authors (see LOUD's credits)",
+  "link": "loud",
+  "license_note": "LOUD is the player's own install, read in place at run time. Reforged does not host, copy or change any of it."
+}

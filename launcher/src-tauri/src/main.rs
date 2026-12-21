@@ -26,6 +26,7 @@ mod discord;
 mod extras;
 mod extras2;
 mod keyimport;
+mod loudmode;
 mod settingsbackup;
 mod factions;
 mod lan;
@@ -894,6 +895,38 @@ fn file_there(dir: &Path, f: &str) -> bool {
     })).unwrap_or(false)
 }
 
+// [loudmode] (0.22.1) Where a content is: the folder the player chose for it (the manifest's "path_setting" names the key of
+// launcher/settings.json that holds it), else the manifest's "path".
+fn content_path(base: &Base, content: &Value, v: &Vars) -> Result<String, String> {
+    if let Some(key) = content.get("path_setting").and_then(Value::as_str) {
+        if let Some(p) = read_settings(&base.root).get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            return Ok(p.to_string());
+        }
+    }
+    fill(str_of(content, "path"), v)
+}
+
+// [loudmode] (0.22.1) What a content's folder lacks, in words: its "files" and "folders" (all there), and its "one_of": at least
+// one of those files there, and, when "one_of_has" gives a word, one that holds that word (the original game's own
+// bin/SupComDataPath.lua is not LOUD's, and does not name it). Only read.
+fn content_missing(dir: &Path, content: &Value) -> Vec<String> {
+    let list = |k: &str| content.get(k).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+    let mut missing: Vec<String> = list("files").into_iter().filter(|f| !file_there(dir, f)).collect();
+    missing.extend(list("folders").into_iter().filter(|f| !dir.join(f).is_dir()).map(|f| f + "/"));
+    let one_of = list("one_of");
+    if !one_of.is_empty() {
+        let has = str_of(content, "one_of_has");
+        let ok = one_of.iter().any(|f| {
+            let p = dir.join(f);
+            p.is_file() && (has.is_empty() || fs::read(&p).map(|b| String::from_utf8_lossy(&b).contains(has)).unwrap_or(false))
+        });
+        if !ok {
+            missing.push(format!("one of {}{}", one_of.join(" or "), if has.is_empty() { String::new() } else { format!(" that belongs to {}", has) }));
+        }
+    }
+    missing
+}
+
 fn engine_vars(base: &Base, m: &Value) -> Result<Vars, String> {
     let mut v = base.vars();
     let name = str_of(m, "name");
@@ -904,14 +937,12 @@ fn engine_vars(base: &Base, m: &Value) -> Result<Vars, String> {
                 .filter_map(|(_, r)| r.ok())
                 .find(|x| str_of(x, "id") == c)
                 .ok_or_else(|| format!("{} needs the content \"{}\", which has no manifest in launcher/content.", name, c))?;
-            let dir = fill(str_of(&content, "path"), &v)?;
+            let dir = content_path(base, &content, &v)?;
             if !Path::new(&dir).exists() {
                 return Err(format!("{} needs {}, which is not there: {}", name, str_of(&content, "name"), dir));
             }
             // the content's own files and folders, all there (G1: the install checked before a launch, only read)
-            let list = |k: &str| content.get(k).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
-            let mut missing: Vec<String> = list("files").into_iter().filter(|f| !file_there(Path::new(&dir), f)).collect();
-            missing.extend(list("folders").into_iter().filter(|f| !Path::new(&dir).join(f).is_dir()).map(|f| f + "/"));
+            let missing = content_missing(Path::new(&dir), &content);
             if !missing.is_empty() {
                 return Err(format!("RF-102|{} needs {}, and {} {} missing from {}: {}. {}", name, str_of(&content, "name"), missing.len(),
                                    if missing.len() == 1 { "is" } else { "are" }, dir, missing.join(", "), str_of(&content, "repair")).trim().to_string());
@@ -1044,6 +1075,7 @@ struct Plan {
     env: Vec<(String, String)>, // (the manifest's "env", filled: e.g. RTS Core's WGPU_BACKEND)
     cwd: PathBuf,
     writes: Vec<(PathBuf, String)>,
+    dirs: Vec<PathBuf>, // ([loudmode] the manifest's "make_dirs": folders the engine writes in, made before it starts)
     session_file: Option<PathBuf>,
     log: Option<PathBuf>,
     notes: Vec<String>,
@@ -1150,6 +1182,17 @@ fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan,
             writes.push((path, fill(str_of(w, "text"), &v)?));
         }
     }
+    // ([loudmode] 0.22.1: "make_dirs", in the project or in the player's own LocalAppData, never elsewhere)
+    let mut dirs = Vec::new();
+    for list in [m.get("make_dirs"), kind.get("make_dirs")].into_iter().flatten() {
+        for d in list.as_array().ok_or("\"make_dirs\" must be a list")? {
+            let path = PathBuf::from(fill(d.as_str().ok_or("a \"make_dirs\" item must be text")?, &v)?);
+            if !inside(&base.root, &path) && !inside(Path::new(&base.localappdata), &path) {
+                return Err(format!("{}'s manifest makes a folder outside the project and LocalAppData: {}", name, path.display()));
+            }
+            dirs.push(path);
+        }
+    }
     let mut args = Vec::new();
     expand(kind.get("args").unwrap_or(&json!([])), &v, &mut args)?;
     let mut env = Vec::new();
@@ -1173,7 +1216,7 @@ fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan,
         notes.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
     }
     let tail = if m.get("game_args").and_then(Value::as_bool).unwrap_or(false) { game_args(base) } else { Vec::new() };
-    Ok(Plan { program, args, env, cwd, writes, session_file, log, notes, tail })
+    Ok(Plan { program, args, env, cwd, writes, dirs, session_file, log, notes, tail })
 }
 
 // (0.13.0) What the game's scripts are given after "--": the player's UI mods turned on in the launcher, and the players
@@ -1564,7 +1607,7 @@ fn launch_preview(app: tauri::State<'_, App>, config: Value) -> Value {
 }
 
 fn shown_command_of(program: &Path, args: &[String]) -> String {
-    shown_command(&Plan { program: program.to_path_buf(), args: args.to_vec(), env: vec![], cwd: PathBuf::new(), writes: vec![],
+    shown_command(&Plan { program: program.to_path_buf(), args: args.to_vec(), env: vec![], cwd: PathBuf::new(), writes: vec![], dirs: vec![],
                           session_file: None, log: None, notes: vec![], tail: vec![] })
 }
 
@@ -1600,7 +1643,9 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     if !p.cwd.is_dir() && inside(&root, &p.cwd) {
         dirs.push(&p.cwd); // (an engine's own working folder in the project: launcher/data/<engine>)
     }
-    for dir in dirs {
+    // ([loudmode] the folders of the manifest's files to write and its "make_dirs" too)
+    let write_dirs: Vec<&Path> = p.writes.iter().filter_map(|(f, _)| f.parent()).chain(p.dirs.iter().map(PathBuf::as_path)).collect();
+    for dir in dirs.into_iter().chain(write_dirs) {
         if let Err(e) = fs::create_dir_all(dir) {
             return fail(format!("Could not make {}: {}", dir.display(), e));
         }
@@ -2649,7 +2694,7 @@ fn main() {
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
                                                  online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
                                                  online::online_change, online::online_chat, online::online_launch, online::online_kick, online::online_draw,
-                                                 online::online_resume,
+                                                 online::online_resume, loudmode::loud_status, loudmode::loud_set_dir, loudmode::loud_browse, loudmode::loud_fingerprint,
                                                  online::update_check, online::update_install,
                                                  extras::online_me, extras::online_players, extras::online_player, extras::online_games,
                                                  extras::online_replay_search, extras::online_settings, extras::online_settings_set, extras::online_report, extras::online_admin, extras::online_notice,
@@ -2859,7 +2904,7 @@ mod tests {
     }
 
     // The real manifests in launcher/engines, filled from a set-up as the launcher's page sends it
-    fn project() -> PathBuf {
+    pub(crate) fn project() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().map(|p| {
             PathBuf::from(p.to_string_lossy().strip_prefix(r"\\?\").unwrap_or(&p.to_string_lossy()).to_string())
         }).unwrap()

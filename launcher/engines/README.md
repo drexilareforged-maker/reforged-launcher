@@ -20,6 +20,7 @@ Written 2026-11-28, step 2. The design it follows is `design/launcher-architectu
 | `replays` | `{ "dir": ..., "ext": ... }`: where its replays are, one folder per profile. A `launch.replay` gets `{replay}`, the chosen file, only from that folder. |
 | `logs` | `{ "ended_well": ..., "crash": [...] }`: the line a clean exit ends with, and the lines a crash writes. The Logs list on Settings reads its launches' `log` files, with `{stamp}` as the wildcard, and marks each as closed, crashed, running, or ended without closing. |
 | `write` | Files written before every launch: `[{ "path", "text" }]`. The path must be inside the project folder. |
+| `make_dirs` | Folders made before every launch (top level or in a `launch.<kind>`): a list of paths, each inside the project folder or the player's local app-data folder. LOUD mode uses it for its own profile folder. |
 | `launch.<kind>` | How to start it. `skirmish` starts straight into a battle set up in the launcher; `menu` opens the engine's own menus. |
 
 A `launch.<kind>` has these fields:
@@ -63,3 +64,14 @@ A `launch.<kind>` has these fields:
 | `{player}`, `{player_spot}` | The player's army, counting only filled slots, and the player's start spot |
 | `{teams_layout}` | `ffa`, `odd-even` (odd start spots against even), or `custom` |
 | `{victory}`, `{fog}`, `{unit_cap}` | The game options `Victory`, `FogOfWar` and `UnitCap` |
+
+## Content manifests (launcher/content/)
+
+Besides `files` and `folders` (checked inside `path`), a content manifest may have these fields:
+
+| Field | Meaning |
+|---|---|
+| `path_setting` | The launcher setting (in `settings.json`) that holds a folder the player picked. When it is set it replaces `path`; when it is not, `path` is used. |
+| `one_of` | A list of files of which at least one must exist. |
+| `one_of_has` | A word the `one_of` file that exists must contain. LOUD mode uses it to tell LOUD's init file from the original game's, which has the same names. |
+| `credit`, `link` | The credit line the page shows, and the key of the link (in `launcher/online.json` `links`) it points to. |

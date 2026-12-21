@@ -31,6 +31,9 @@
   function supportReminder() {
     if (store.get("supportNever", false) || Date.now() - store.get("supportShownAt", 0) < REMIND_EVERY) return;
     if (document.getElementById("supportDrop") || !(D.links || []).length) return;
+    // (launcher 0.23.2, loud2: nothing about money on the LOUD mode tab, so no tip ask while it is open; a suppressed
+    //  reminder is not counted as shown, so its every-three-days timing is unchanged)
+    if (S.view === "loud") return;
     store.set("supportShownAt", Date.now());
     const el = document.createElement("div");
     el.id = "supportDrop";
@@ -57,7 +60,7 @@
   // (new armies' colours, the original game's ten first, LAUNCHER_DATA.colors: blue, red, green, gold, violet, sea green,
   // ...; then the free ones, ours among them)
   const DEFAULT_COLORS = [3, 1, 2, 4, 10, 9, 5, 8, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
-  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", survival: "Reforged Survival", settings: "Settings", about: "About", patch: "Patch notes", credits: "Credits" };
+  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", survival: "Reforged Survival", loud: "LOUD mode", settings: "Settings", about: "About", patch: "Patch notes", credits: "Credits" };
   // The one engine games start on (requested: the engine fixed, with no choice offered): our own build.
   // There is no picker; other manifests (a developer's PC has some) are never offered.
   const ENGINE = "fa-remaster-fork";
@@ -413,6 +416,8 @@
 
     // (launcher 0.23.0, rsurv1: Reforged Survival, drawn by survival.js)
     survival() { return window.Survival ? Survival.view() : ""; },
+    // (launcher 0.23.2, loud2: LOUD mode, drawn by loud.js)
+    loud() { return window.Loud ? Loud.view() : ""; },
 
     play() {
       fitSlots();
@@ -1133,6 +1138,11 @@
       const d = Survival.dock();
       return { led: d.mode ? "ok" : "warn", title: d.title, sub: esc(d.sub), button: { label: d.label, rs: "dockplay", disabled: d.disabled } };
     }
+    // (0.23.2: on the LOUD mode tab the footer's Play starts a skirmish against LOUD's AI, as the tab's Start skirmish does)
+    if (S.view === "loud" && window.Loud && Loud.dock) {
+      const d = Loud.dock();
+      return { led: d.ok ? "ok" : "warn", title: d.title, sub: esc(d.sub), button: { label: d.label, loud: "dockplay", disabled: d.disabled } };
+    }
     return { led: "ok", title: "Ready to play", sub: `${esc((mapOf(S.map) || {}).name || "")}${mapOf(S.map) ? " · " : ""}${S.fullscreen ? "Full screen" : "Window " + esc(S.size)}`, button: { label: "Play", go: "play" } };
   }
   // An error in the dock: "RF-NNN · title", what to try, its big button, and beside it Try again (`retry`: what the
@@ -1147,18 +1157,18 @@
     S.dockErr = d.err ? Object.assign({ where: d.retry === "launch" ? "launch" : "dock" }, d.err) : null;
     const acts = d.err ? `<div class="dock-acts">${d.retry && !(b.dockact || b.update || b.content) ? `<button type="button" class="btn tiny" data-dockact="${d.retry}">${esc(RF.w("tryAgain"))}</button>` : ""}<button type="button" class="btn tiny" data-dockact="report">${esc(RF.w("report"))}</button><button type="button" class="btn tiny ghost" data-dockact="help" data-code="${d.err.code}">${esc(RF.w("help"))}</button></div>` : "";
     const attrs = [b.id ? `id="${b.id}"` : "", b.update ? `data-update="${b.update}"` : "", b.content ? `data-content="${b.content}"` : "", b.go ? `data-go="${b.go}"` : "",
-      b.dockact ? `data-dockact="${b.dockact}"` : "", b.rs ? `data-rs="${b.rs}"` : "",
+      b.dockact ? `data-dockact="${b.dockact}"` : "", b.rs ? `data-rs="${b.rs}"` : "", b.loud ? `data-loud="${b.loud}"` : "",
       b.vault ? `data-vaultget="${esc(b.vault)}"` : "", b.disabled ? "disabled" : ""].join(" ");
     const tone = d.led === "update" ? "update" : "";
     const upd = d.err || d.bar || S.updating || !Api.updateCheck || !(S.online && S.online.configured) ? "" : updRowHtml();
     const o = S.online || {};
     const e = engineOf();
-    // (0.17: the build numbers are at the side bar's foot now, drawBuild)
+    // (0.17: the build numbers are at the side bar's foot now, drawBuild) (0.23.2: on the LOUD mode tab the footer shows no tip or supporter link: nothing about money is near LOUD, ever)
     $("#dock").innerHTML = `<div class="dock-status ${d.banner ? "update-banner" : ""}"><i class="led ${d.led}"></i>
         <div class="dock-text"><div class="dock-title" ${d.err ? `data-code="${d.err.code}"` : ""}>${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}${acts}${upd}</div></div>
-      <div class="dock-links">${(D.links || []).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
+      <div class="dock-links">${(D.links || []).filter((l) => !(S.view === "loud" && (l.key === "kofi" || l.key === "patreon"))).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
       ${testing() ? `<div class="dock-meta"><span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span></div>` : ""}
-      <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}${b.rs ? " rs-dock" : ""}" ${attrs}>${esc(b.label)}</button></div>`;
+      <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}${b.rs || b.loud ? " rs-dock" : ""}" ${attrs}>${esc(b.label)}</button></div>`;
   }
   // ---- the side bar (launcher 0.17; requested: a side bar menu): every page, grouped, with
   // counts (open games, friends online, unread chat), and at its foot the player, their rating and state, and the build
@@ -1178,9 +1188,10 @@
     about: SVG(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.5"/>`),
     credits: SVG(`<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>`),
     survival: SVG(`<path d="M4 18a8 8 0 0 1 16 0z"/><path d="M8.5 18a3.5 3.5 0 0 1 7 0"/><path d="M12 6.5V4M5.6 9.4 4 8M18.4 9.4 20 8"/>`),
+    loud: SVG(`<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>`),
     settings: SVG(`<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>`),
   };
-  const SB_GROUPS = [["Play", ["home", "play", "survival", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods"]], ["Reforged", ["patch", "about", "credits"]]];
+  const SB_GROUPS = [["Play", ["home", "play", "survival", "loud", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods"]], ["Reforged", ["patch", "about", "credits"]]];
   function drawSidebar() {
     // (vault5, 0.22.3: Maps and Mods are the Map Vault and the Mod Vault; the mods window is only in a game's setup)
     const item = (k) => `<button type="button" class="nav sb-item" data-view="${k}" title="${TITLES[k]}">${SB_ICONS[k]}<span class="sb-label">${TITLES[k]}</span>${k === "chat" ? `<span class="nav-badge" id="chatBadge" hidden></span>` : `<span class="sb-count" id="sbCount-${k}" hidden></span>`}</button>`;
@@ -1328,11 +1339,13 @@
     if (S.view !== view && view === "maps") S.mapTab = "vault";
     if (S.view !== view && view === "mods") S.modTab = "vault";
     S.view = view;
+    if (view === "loud") supportHide(false);  // (loud2: the tip ask goes when the LOUD mode tab opens)
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
     render();
     if (view === "chat") chatEnter();
     if (view === "maps" || view === "play" || view === "survival") checkMaps(true);  // ([B1] 0.18.5: maps added to the folder meanwhile)
     if (view === "survival" && window.Survival) Survival.enter();
+    if (view === "loud" && window.Loud) Loud.enter();
     if (view === "play") {  // (mods added to the folder meanwhile)
       Api.mods().then((mods) => {
         const changed = JSON.stringify(mods) !== JSON.stringify(S.mods);
@@ -5177,6 +5190,10 @@
   if (window.Survival) {
     Survival.init({ S, Api, toast, render, plainError, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS, builtinMaps,
       refreshLists: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); } });
+  }
+  // ---- (launcher 0.23.2, loud2) the LOUD mode tab: loud.js draws it and starts its games; these are its hooks ----
+  if (window.Loud) {
+    Loud.init({ S, Api, toast, render, plainError, go, pageHead, mapOf, engineOf, launchKind, installed, defaultColors: DEFAULT_COLORS });
   }
   if (window.VaultUpd) {
     VaultUpd.init({ S, Api, toast, render, plainError, setCount,

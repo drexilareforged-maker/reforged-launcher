@@ -1,0 +1,114 @@
+{
+  "manifest_version": 1,
+  "id": "fa-remaster-fork-loud",
+  "name": "Reforged (LOUD mode)",
+  "version": "",
+  "bits": 64,
+  "license": "MIT",
+  "note": "Our 64-bit engine playing LOUD, the player's own install of it: LOUD's own mount list, our script fixes off, the original simulation order. Its own profile file (LOUD\\Game.prefs), so nothing of the Reforged profile is touched; the first time it takes over the player's own Forged Alliance profile (name, options, keys) from the original game's file, read only, as Reforged's own does (the engine's --import-prefs). A skirmish against LOUD's AI is started from the launcher's LOUD mode tab (a session written with the options LOUD's scripts expect); LOUD's own menus and lobby open with the menu kind.",
+  "exe": "{project}/releases/play/build-ui/moho64ui.exe",
+  "build_from_hash": true,
+  "process": "moho64ui.exe",
+  "needs": {
+    "content": [
+      "fa-game-data",
+      "loud"
+    ]
+  },
+  "env": {
+    "MOHO64_FIXES": "0",
+    "MOHO64_SIM_ORDER": "original",
+    "MOHO64_GC": "incremental"
+  },
+  "logs": {
+    "ended_well": "moho64ui: closed in order",
+    "crash": [
+      "error: crash: "
+    ]
+  },
+  "make_dirs": [
+    "{localappdata}/FA Remastered/LOUD"
+  ],
+  "write": [
+    {
+      "path": "{project}/play/init_loud.lua",
+      "text": "-- Written by the Reforged launcher for LOUD mode. Do not edit by hand.\n-- LOUD's own mount list (the init file LOUD's own installer put in its bin folder), run as LOUD wrote it. What it takes from the\n-- Forged Alliance folder (fonts, movies, sounds and the textures, effects, env, projectiles, props and meshes archives) is read\n-- from the player's own folder, wherever LOUD stands. Nothing of LOUD is copied or changed.\nGameDir = [[{game_dir}]]\nLoudDir = [[{content:loud}]]\nInitFileDir = LoudDir .. '\\\\bin'\nlocal packed = false\nfor _, f in io.dir(LoudDir .. '\\\\gamedata\\\\*.scd') do\n    if f ~= '.' and f ~= '..' then packed = true break end\nend\nlocal loud = (packed and loadfile(InitFileDir .. '\\\\LoudDataPath.lua')) or loadfile(InitFileDir .. '\\\\SupComDataPath.lua') or loadfile(InitFileDir .. '\\\\LoudDataPath.lua')\nif not loud then error('LOUD mode: no LoudDataPath.lua in ' .. InitFileDir) end\nloud()\ndo\n    local prefix = string.lower(InitFileDir .. '\\\\..\\\\..\\\\')\n    local plen = string.len(prefix)\n    local own = string.lower(string.gsub(LoudDir, '^.*[\\\\/]', '')) .. '\\\\'\n    for i = 1, table.getn(path) do\n        local d = path[i].dir\n        if string.lower(string.sub(d, 1, plen)) == prefix then\n            local rest = string.sub(d, plen + 1)\n            if string.lower(string.sub(rest, 1, string.len(own))) == own then\n                path[i].dir = LoudDir .. '\\\\' .. string.sub(rest, string.len(own) + 1)\n            else\n                path[i].dir = GameDir .. '\\\\' .. rest\n            end\n        end\n    end\nend\n"
+    },
+    {
+      "path": "{project}/play/loud-no-own/README.txt",
+      "text": "LOUD mode starts the game with this empty folder as its own files, so that Reforged's own script layer is not laid over LOUD's scripts.\n"
+    }
+  ],
+  "launch": {
+    "skirmish": {
+      "takes": "gameconfig",
+      "players": {
+        "factions": true,
+        "colors": true,
+        "teams": true,
+        "open_slots": true,
+        "ai": "any",
+        "mods": false,
+        "spectate": false
+      },
+      "log": "{localappdata}/FA Remastered/logs/supcom-loud_{stamp}.log",
+      "args": [
+        "--init",
+        "{project}/play/init_loud.lua",
+        "--prefs",
+        "{localappdata}/FA Remastered/LOUD/Game.prefs",
+        "--import-prefs",
+        "{localappdata}/Gas Powered Games/Supreme Commander Forged Alliance/Game.prefs",
+        "--own",
+        "{project}/play/loud-no-own",
+        "--session",
+        "{session}",
+        "--log",
+        "{log}",
+        {
+          "if": "fullscreen",
+          "then": [
+            "--fullscreen"
+          ],
+          "else": [
+            "--window",
+            "--size",
+            "{width}x{height}"
+          ]
+        }
+      ],
+      "notes": [
+        "A battle against LOUD's AI, set up on the launcher's LOUD mode tab."
+      ]
+    },
+    "menu": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-loud_{stamp}.log",
+      "args": [
+        "--init",
+        "{project}/play/init_loud.lua",
+        "--prefs",
+        "{localappdata}/FA Remastered/LOUD/Game.prefs",
+        "--import-prefs",
+        "{localappdata}/Gas Powered Games/Supreme Commander Forged Alliance/Game.prefs",
+        "--own",
+        "{project}/play/loud-no-own",
+        "--log",
+        "{log}",
+        {
+          "if": "fullscreen",
+          "then": [
+            "--fullscreen"
+          ],
+          "else": [
+            "--window",
+            "--size",
+            "{width}x{height}"
+          ]
+        }
+      ],
+      "notes": [
+        "LOUD's own menus and lobby open. Skirmish against LOUD's AI is in LOUD's own Skirmish screen."
+      ]
+    }
+  }
+}

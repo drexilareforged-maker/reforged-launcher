@@ -115,6 +115,11 @@ window.Api = (() => {
     launch: (config) => invoke("launch", { config: withNames(config), session: Session.forLaunch(config) }),
     launchPreview: (config) => invoke("launch_preview", { config: withNames(config) }),
     setGameDir: (dir) => invoke("set_game_dir", { dir }),
+    // (0.22.1, LOUD mode: whether the player's own LOUD install is found, and the folder the player chose for it; src/loudmode.rs)
+    loudStatus: () => invoke("loud_status"),
+    loudSetDir: (dir) => invoke("loud_set_dir", { dir }),
+    loudBrowse: () => invoke("loud_browse"),
+    loudFingerprint: () => invoke("loud_fingerprint"),
     // (a log's start: the launch's stamp in its name, YYYYMMDD-HHMMSS; its file's time is when it was last written)
     logs: () => invoke("logs").then((list) => dated(list).map((l) => {
       const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/.exec(l.stamp || "");
@@ -287,6 +292,7 @@ window.Session = (() => {
     : v && typeof v === "object" ? "{" + Object.keys(v).map((k) => ` ${luaKey(k)} = ${val(v[k])},`).join("") + " }"
     : luaStr(v);
 
+  const LOUD_WHEEL = [[255, 60, 60], [60, 120, 255], [60, 200, 60], [255, 200, 40], [200, 80, 255], [60, 220, 220], [255, 140, 40], [230, 230, 230]];
   function build(config) {
     const D = window.LAUNCHER_DATA;
     const factionIds = [1, 2, 3, 4];
@@ -307,7 +313,9 @@ window.Session = (() => {
         // (an online lobby's: each player by their account's id and name, the AIs the host's, as a game lobby owns
         // them; a skirmish's one player is owner 1)
         return {
-          AIPersonality: ai ? ai.key : "",
+          // (0.23.2, LOUD mode: config.loud is the set LOUD's own lobby gives each army: its AI is the one named "loud" and its nickname has
+          // "AI: LOUD" in it, or the AI does not start; Mult, ACT and WheelColor are per-army fields LOUD's scripts read)
+          AIPersonality: config.loud && s.kind === "ai" ? "loud" : ai ? ai.key : "",
           // (the colours are twenty since launcher 0.10.0, the original game's ten and ours: a number past them, as a
           // lobby made by an older launcher may hold, is brought within them)
           ArmyColor: ((Math.max(1, s.color || 1) - 1) % D.colors.length) + 1,
@@ -316,7 +324,8 @@ window.Session = (() => {
           Faction: faction,
           Human: s.kind === "human",
           OwnerID: s.kind === "human" ? (s.owner || "1") : (config.aiOwner || ""),
-          PlayerName: s.kind === "human" ? (s.name || config.playerName) : (ai ? ai.name : "AI"),
+          PlayerName: s.kind === "human" ? (s.name || config.playerName) : (config.loud ? "AI: LOUD " + (s.spot || i + 1) : ai ? ai.name : "AI"),
+          ...(config.loud ? { Mult: "1.0", ACT: 1, WheelColor: LOUD_WHEEL[i % LOUD_WHEEL.length] } : {}),
           StartSpot: s.spot,
           Team: s.team === 0 ? i + (numbered ? 6 : 2) : s.team + 1,
           Ready: true,
@@ -336,9 +345,10 @@ window.Session = (() => {
     });
     // As the game's lobby launches: every option at its default (lobby-defaults.js: the original game's own lobby
     // options), then what this launcher fixes, then the player's choices.
+    // (0.23.2, LOUD mode: LOUD's own lobby's defaults, not the original game's: config.loudDefaults, from loud.js)
     const options = Object.assign(
       {},
-      window.LOBBY_DEFAULTS || {},
+      config.loud ? config.loudDefaults || {} : window.LOBBY_DEFAULTS || {},
       {
         ScenarioFile: MapScenarios.of(config.map),  // ([B1] 0.18.5: the map list's, as the map's own files name it)
         // (observing allowed, as a game lobby sets it in every single-player game: a player who spectates may switch
