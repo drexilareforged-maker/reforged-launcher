@@ -30,3 +30,7 @@ sc64-replay = { path = "../../shared/sc64-replay" }
 
 [profile.release]
 strip = true
+
+[dev-dependencies]
+# (0.23.3) a stand-in secure server on this PC for the tests of a cut secure start (a certificate made on the spot)
+rcgen = "0.13"

@@ -142,6 +142,20 @@ pub(crate) fn maps_path(path: &str) -> Option<(String, String)> {
     Some((folder.to_string(), file.to_string()))
 }
 
+// (fixlaunch, 0.23.3) The scenario is read byte by byte as latin-1 (as the script did), so a map whose folder or file is
+// named with Cyrillic or other letters, written as UTF-8, came out as two or three odd characters each: its files were
+// "not found" and its name garbled. The bytes back together: if they are valid UTF-8 the text is that; else it is left as read.
+pub(crate) fn utf8_of_latin1(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_string();
+    }
+    let bytes: Option<Vec<u8>> = s.chars().map(|c| u8::try_from(c as u32).ok()).collect();
+    match bytes.and_then(|b| String::from_utf8(b).ok()) {
+        Some(t) => t,
+        None => s.to_string(),
+    }
+}
+
 // [B1] The map, save and script files a scenario names (its `map`, `save`, `script`), as written
 pub(crate) fn scenario_files(text: &str) -> Vec<(&'static str, String)> {
     let p = Patterns::new();
@@ -169,6 +183,7 @@ struct Patterns {
     marker: Regex,
     position: Regex,
     resource: Regex,
+    node: Regex,
     size: Regex,
 }
 
@@ -183,6 +198,7 @@ impl Patterns {
             marker: Regex::new(r#"(?s)\[\s*['"](ARMY_\d+)['"]\s*\]\s*=\s*\{(.*?)\}"#).unwrap(),
             position: Regex::new(&format!(r#"\[\s*['"]position['"]\s*\]\s*=\s*VECTOR3\s*\(\s*{n}\s*,\s*{n}\s*,\s*{n}\s*\)"#, n = num)).unwrap(),
             resource: Regex::new(r#"\[\s*['"]type['"]\s*\]\s*=\s*STRING\(\s*['"](Mass|Hydrocarbon)['"]\s*\)"#).unwrap(),
+            node: Regex::new(r#"\[\s*['"]type['"]\s*\]\s*=\s*STRING\(\s*['"](?:Land|Amphibious) Path Node['"]\s*\)"#).unwrap(),
             size: Regex::new(r"\bsize\s*=\s*\{\s*(\d+)\s*,\s*(\d+)\s*\}").unwrap(),
         }
     }
@@ -192,7 +208,7 @@ impl Patterns {
         match re.captures(text) {
             Some(c) => {
                 let s = &c[1];
-                self.loc.replace_all(&s[1..s.len() - 1], "").replace("\\n", " ").trim().to_string()
+                utf8_of_latin1(self.loc.replace_all(&s[1..s.len() - 1], "").replace("\\n", " ").trim())
             }
             None => String::new(),
         }
@@ -223,6 +239,14 @@ impl Patterns {
             }
         }
         spots
+    }
+
+    /// (fix-loudsetup, 2026-12-21) How many land and amphibious path nodes the save has: the markers the LOUD AI paths by (the game's
+    /// ui/data/loud/audit.lua MapSupported: none, and the Reforged AI plays instead). 0 when the save is not there.
+    fn path_nodes(&self, save: &Path) -> usize {
+        let Ok(bytes) = fs::read(save) else { return 0 };
+        let text: String = bytes.iter().map(|&b| b as char).collect();
+        self.node.find_iter(&text).count()
     }
 
     /// (U2, 2026-12-11) The map's mass points and hydrocarbon vents, for the lobby's preview: each marker of the save whose
@@ -317,6 +341,7 @@ fn scenario_info(p: &Patterns, path: &Path) -> Option<Value> {
     let save_path = path.parent()?.join(save_name);
     let positions = p.start_positions(&save_path);
     let (mass, hydro) = p.resources(&save_path);
+    let nodes = p.path_nodes(&save_path);
     // (vault5) The playable area, when the map plays in less than its whole square: the picture is shown cropped to it
     let script_name = p.lua_string(&text, "script").replace('\\', "/").rsplit('/').next().unwrap_or("").to_string();
     let script_path = path.parent()?.join(if script_name.is_empty() { path.file_name()?.to_string_lossy().replace("_scenario.lua", "_script.lua") } else { script_name });
@@ -339,6 +364,8 @@ fn scenario_info(p: &Patterns, path: &Path) -> Option<Value> {
         "size": size.map(|(w, h)| json!([w, h])).unwrap_or(Value::Null),
         "players": armies.len(),
         "spots": spots,
+        // (fix-loudsetup: the path nodes the LOUD AI needs; the Skirmish page says when a map has none)
+        "nodes": nodes,
     });
     if let Some(a) = area {
         info["area"] = json!([a[0], a[1], a[2], a[3]]);
@@ -585,7 +612,39 @@ mod tests {
         assert_eq!(mass, "10,31 -6,100");
         assert_eq!(hydro, "200,300");
         assert_eq!(p.resources(&dir.join("none_save.lua")), (String::new(), String::new()));
+        assert_eq!(p.path_nodes(&save), 1, "the land path node is counted, the mass points and the army marker are not");
+        assert_eq!(p.path_nodes(&dir.join("none_save.lua")), 0);
         assert_eq!(p.start_positions(&save).len(), 1, "the armies' markers are read as before");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // (fixlaunch, 0.23.3) A map with Cyrillic letters in its folder and file names (the scenario written as UTF-8, read byte by
+    // byte): its files are found, not "missing", and its name is read whole; a latin-1 scenario is left as it was
+    #[test]
+    fn cyrillic_map_names_are_whole() {
+        let dir = std::env::temp_dir().join(format!("sc64-cyrmap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let name = "\u{41A}\u{430}\u{440}\u{442}\u{430}_\u{442}\u{435}\u{441}\u{442}";
+        let folder = dir.join(format!("{}.v0001", name));
+        fs::create_dir_all(&folder).unwrap();
+        for f in [format!("{}.scmap", name), format!("{}_save.lua", name), format!("{}_script.lua", name)] {
+            fs::write(folder.join(f), "x").unwrap();
+        }
+        let scenario = format!(
+            "ScenarioInfo = {{ name = '{n}', map = '/maps/{n}.v0001/{n}.scmap', save = '/maps/{n}.v0001/{n}_save.lua', script = '/maps/{n}.v0001/{n}_script.lua' }}",
+            n = name
+        );
+        let as_read: String = scenario.as_bytes().iter().map(|&b| b as char).collect();
+        assert_ne!(as_read, scenario, "read byte by byte it is not the same text");
+        assert!(missing_files(&as_read, &[&dir]).is_empty(), "its three files are found");
+        let p = Patterns::new();
+        assert_eq!(p.lua_string(&as_read, "name"), name, "its name is whole");
+        // a file really missing is still said, with its name whole
+        fs::remove_file(folder.join(format!("{}_script.lua", name))).unwrap();
+        assert_eq!(missing_files(&as_read, &[&dir]), vec![format!("/maps/{n}.v0001/{n}_script.lua", n = name)]);
+        // text that is not UTF-8 (a latin-1 map) stays as it was read
+        let old = "caf\u{e9} \u{ff}";
+        assert_eq!(utf8_of_latin1(old), old);
         let _ = fs::remove_dir_all(&dir);
     }
 }

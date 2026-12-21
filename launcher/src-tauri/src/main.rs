@@ -224,8 +224,28 @@ fn program_inside(procs: &[(String, u32)], dir: &Path) -> Option<PathBuf> {
 
 // --- where the game is, and Steam ---
 
+// The program of Forged Alliance in bin\: Steam and GOG name it SupremeCommander.exe, a retail disc copy ForgedAlliance.exe
+// ([fixlaunch] 0.23.3, the first-start report of a disc copy whose launcher looked for the other name). The game this launcher
+// starts (our engine) never runs it: only gamedata\*.scd and the folders are read, so the name only tells that a copy is there.
+const GAME_EXES: [&str; 2] = ["SupremeCommander.exe", "ForgedAlliance.exe"];
+
+fn game_exe(dir: &Path) -> Option<&'static str> {
+    GAME_EXES.iter().copied().find(|n| dir.join("bin").join(n).is_file())
+}
+
+// Any archive in gamedata\ (a real copy has a dozen; a folder with only bin\ is a program without its data)
+fn has_game_data(dir: &Path) -> bool {
+    fs::read_dir(dir.join("gamedata")).map(|rd| rd.flatten().any(|e| e.path().extension().map_or(false, |x| x.eq_ignore_ascii_case("scd")))).unwrap_or(false)
+}
+
+// What the program and the data say: Some(true) a Forged Alliance copy's gamedata\lua.scd, Some(false) the first game's, None
+// without one (it can't be told). The program name alone does not decide it: the first game has SupremeCommander.exe too.
 fn is_game(dir: &Path) -> bool {
-    dir.join("bin").join("SupremeCommander.exe").is_file() && !is_first_game(dir)
+    match fa_lua_scd(dir) {
+        Some(false) => false,
+        Some(true) => has_game_data(dir) && (game_exe(dir).is_some() || dir.join("gamedata").join("units.scd").is_file()),
+        None => game_exe(dir).is_some() && has_game_data(dir),
+    }
 }
 
 // [launch2] (0.20.3, PR-59/PR-72) The first Supreme Commander has the same bin\SupremeCommander.exe, and GOG lists it (and
@@ -234,13 +254,17 @@ fn is_game(dir: &Path) -> bool {
 // gamedata\lua.scd (a zip) names that file; the first game's doesn't. Without a lua.scd it can't be told, and isn't
 // refused. The answer is kept per file (its size and time), so a folder is read once.
 fn is_first_game(dir: &Path) -> bool {
+    fa_lua_scd(dir) == Some(false)
+}
+
+fn fa_lua_scd(dir: &Path) -> Option<bool> {
     use std::io::{Read, Seek, SeekFrom};
     static SEEN: std::sync::Mutex<Option<HashMap<(PathBuf, u64, Option<std::time::SystemTime>), bool>>> = std::sync::Mutex::new(None);
     let scd = dir.join("gamedata").join("lua.scd");
-    let Ok(meta) = fs::metadata(&scd) else { return false };
+    let meta = fs::metadata(&scd).ok()?;
     let key = (scd.clone(), meta.len(), meta.modified().ok());
     if let Some(&known) = SEEN.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
-        return known;
+        return Some(known);
     }
     // (the zip's directory is at its end: its last 4 MB hold every name of a game's lua.scd)
     let tail = meta.len().min(4 << 20);
@@ -250,36 +274,60 @@ fn is_first_game(dir: &Path) -> bool {
         f.take(tail).read_to_end(&mut bytes)
     });
     if read.is_err() {
-        return false;
+        return None;
     }
     bytes.make_ascii_lowercase();
-    let first = !bytes.windows(24).any(|w| w == b"lua/keymap/keymapper.lua");
-    SEEN.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, first);
-    first
+    let fa = bytes.windows(24).any(|w| w == b"lua/keymap/keymapper.lua");
+    SEEN.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, fa);
+    Some(fa)
+}
+
+// [fixlaunch] (0.23.3) Why a folder is not a usable copy, when it holds something that looks like one: an RF-104 error
+// ("RF-104|[tag] words"; errors.js turns the tag into the player's own language) or None (nothing of the game in it).
+fn why_not_game(dir: &Path, shown: &str) -> Option<String> {
+    if let Some(exe) = game_exe(dir) {
+        if fa_lua_scd(dir) == Some(false) {
+            return Some(format!("RF-104|[first] {} is the first Supreme Commander (its bin\\{} is there, but gamedata\\lua.scd is not Forged Alliance's): choose the Forged Alliance folder.", shown, exe));
+        }
+        if !has_game_data(dir) {
+            return Some(format!("RF-104|[nodata] {} has bin\\{} but no gamedata\\*.scd files: only the game's program is there, not its data.", shown, exe));
+        }
+    }
+    None
 }
 
 // [launch2] (0.20.3, PR-72) The game folder from what a player chose by hand: the game's folder, its bin folder, the
-// exe itself (SupremeCommander.exe), or a folder holding the game (a GOG bundle's), quotes and spaces around it left out.
-// Err: what is wrong, said to the player.
+// exe itself (SupremeCommander.exe, or a disc copy's ForgedAlliance.exe), or a folder holding the game (a GOG bundle's),
+// quotes and spaces around it left out. Err: what is wrong, said to the player ("RF-nnn|...", errors.js has the words).
 fn game_from_choice(choice: &str) -> Result<PathBuf, String> {
     let text = choice.trim().trim_matches('"').trim();
     let mut dir = PathBuf::from(text);
     if dir.extension().map_or(false, |e| e.eq_ignore_ascii_case("exe")) || dir.is_file() {
         dir = dir.parent().map(Path::to_path_buf).unwrap_or_default();
     }
-    if dir.file_name().map_or(false, |n| n.eq_ignore_ascii_case("bin")) && dir.join("SupremeCommander.exe").is_file() {
+    if dir.file_name().map_or(false, |n| n.eq_ignore_ascii_case("bin")) && game_exe_in_bin(&dir) {
         dir = dir.parent().map(Path::to_path_buf).unwrap_or_default();
     }
     if let Some(found) = game_in(&dir) {
         return Ok(found);
     }
-    if dir.join("bin").join("SupremeCommander.exe").is_file() && is_first_game(&dir) {
-        return Err(format!("{} is the first Supreme Commander, not Forged Alliance: choose the Forged Alliance folder.", text));
-    }
     if !dir.is_dir() {
-        return Err(format!("{} isn't there, or can't be read.", text));
+        return Err(format!("RF-101|[nofolder] {} isn't there, or can't be read.", text));
     }
-    Err(format!("No Forged Alliance there: {} has no bin\\SupremeCommander.exe.", text))
+    if let Some(e) = why_not_game(&dir, text) {
+        return Err(e);
+    }
+    // (one folder down too: a bundle holding only the first game, or a copy with its program but no data)
+    let mut subs: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    subs.sort();
+    if let Some(e) = subs.iter().find_map(|p| why_not_game(p, &p.display().to_string())) {
+        return Err(e);
+    }
+    Err(format!("RF-101|[nogame] No Forged Alliance there: {} has no bin\\SupremeCommander.exe or bin\\ForgedAlliance.exe, and no game data.", text))
+}
+
+fn game_exe_in_bin(bin: &Path) -> bool {
+    GAME_EXES.iter().any(|n| bin.join(n).is_file())
 }
 
 // The quoted strings of a Valve key-value file, in order, unescaped (\\ and \").
@@ -330,7 +378,13 @@ fn steam_exe() -> Option<PathBuf> {
 }
 
 fn steam_game() -> Option<PathBuf> {
+    steam_dirs().into_iter().find(|d| is_game(d))
+}
+
+// The folders Steam's libraries would hold the game in (whether it is there or not)
+fn steam_dirs() -> Vec<PathBuf> {
     let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
     for root in steam_roots() {
         let mut libs = vec![root.clone()];
         if let Ok(text) = fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) {
@@ -356,13 +410,10 @@ fn steam_game() -> Option<PathBuf> {
                     folder = w[1].clone();
                 }
             }
-            let dir = apps.join("common").join(&folder);
-            if is_game(&dir) {
-                return Some(dir);
-            }
+            out.push(apps.join("common").join(&folder));
         }
     }
-    None
+    out
 }
 
 // The game in a folder an install names: the folder itself, its "Supreme Commander Forged Alliance", or one folder
@@ -436,12 +487,65 @@ fn install_paths_from(gog: &str, uninstall: &str) -> Vec<(PathBuf, &'static str)
             if let Some(v) = b.get("installlocation").filter(|v| !v.is_empty()) {
                 out.push((PathBuf::from(v.trim_matches('"')), "the installed programs list"));
             }
+            // ([fixlaunch] 0.23.3) an Inno Setup disc copy (its uninstall key "<name>_is1") says it in "Inno Setup: App Path", and
+            // names its own program in DisplayIcon and UninstallString, which sit in the game's folder
+            if let Some(v) = b.get("inno setup: app path").filter(|v| !v.is_empty()) {
+                out.push((PathBuf::from(v.trim_matches('"')), "the installed programs list"));
+            }
+            for k in ["displayicon", "uninstallstring"] {
+                if let Some(d) = b.get(k).and_then(|v| folder_of_program(v)) {
+                    out.push((d, "the installed programs list"));
+                }
+            }
+        }
+    }
+    out
+}
+
+// The folder a registry value's program sits in: `"C:\x\unins000.exe" /SILENT`, `C:\x\bin\game.exe,0`; the folder above a bin\
+fn folder_of_program(v: &str) -> Option<PathBuf> {
+    let v = v.trim();
+    let path = if let Some(rest) = v.strip_prefix('"') {
+        rest.split('"').next()?.to_string()
+    } else {
+        let low = v.to_ascii_lowercase();
+        v[..low.find(".exe")? + 4].to_string()
+    };
+    let dir = Path::new(&path).parent()?;
+    if dir.as_os_str().is_empty() {
+        return None;
+    }
+    let dir = if dir.file_name().map_or(false, |n| n.eq_ignore_ascii_case("bin")) { dir.parent()? } else { dir };
+    Some(dir.to_path_buf())
+}
+
+// The folders the disc version's registry key names (`reg query /s`'s text): every value that is a path, or a program's path
+fn disc_paths_from(text: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for b in reg_blocks(text) {
+        let mut vals: Vec<(&String, &String)> = b.iter().collect();
+        vals.sort();
+        for (_, v) in vals {
+            let v = v.trim().trim_matches('"');
+            let drive = v.len() > 3 && v.as_bytes()[1] == b':' && (v.as_bytes()[2] == b'\\' || v.as_bytes()[2] == b'/');
+            if !drive {
+                continue;
+            }
+            let p = if v.to_ascii_lowercase().ends_with(".exe") { folder_of_program(v) } else { Some(PathBuf::from(v)) };
+            if let Some(p) = p.filter(|p| !out.contains(p)) {
+                out.push(p);
+            }
         }
     }
     out
 }
 
 fn gog_game() -> Option<(PathBuf, &'static str)> {
+    install_candidates().iter().find_map(|(c, from)| game_in(c).map(|d| (d, *from)))
+}
+
+// Every folder the registry or a usual place names for a GOG or disc copy, in the order they are tried
+fn install_candidates() -> Vec<(PathBuf, &'static str)> {
     let gog: String = ["HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games", "HKLM\\SOFTWARE\\GOG.com\\Games"]
         .iter()
         .filter_map(|k| reg_query(&[k, "/s"]))
@@ -457,35 +561,48 @@ fn gog_game() -> Option<(PathBuf, &'static str)> {
     .collect::<Vec<_>>()
     .join("\n");
     let mut candidates = install_paths_from(&gog, &uninstall);
-    // the disc version's own key
-    for key in ["HKLM\\SOFTWARE\\WOW6432Node\\THQ\\Gas Powered Games\\Supreme Commander - Forged Alliance",
-                "HKLM\\SOFTWARE\\THQ\\Gas Powered Games\\Supreme Commander - Forged Alliance"] {
-        if let Some(text) = reg_query(&[key, "/v", "InstallationDirectory"]) {
-            candidates.extend(text.lines().filter_map(reg_line).filter(|(n, _)| n.eq_ignore_ascii_case("InstallationDirectory"))
-                .map(|(_, v)| (PathBuf::from(v), "the disc version")));
-        }
-    }
-    // GOG's usual folders, when nothing names it ([launch2] 0.20.3: on every fixed drive, not C, D and E only, and its
-    // Games folder too: a player's GOG copies were in J:\Games)
-    let mut roots: Vec<PathBuf> = Vec::new();
+    // the disc version's own key: any value of it that names a folder (or the game's program, whose folder is the one above bin\)
+    // ([fixlaunch] 0.23.3: until 0.23.2 only a value called InstallationDirectory, which no real disc copy was seen to have)
+    let thq: String = ["HKLM\\SOFTWARE\\WOW6432Node\\THQ\\Gas Powered Games\\Supreme Commander - Forged Alliance",
+                       "HKLM\\SOFTWARE\\THQ\\Gas Powered Games\\Supreme Commander - Forged Alliance"]
+        .iter()
+        .filter_map(|k| reg_query(&[k, "/s"]))
+        .collect::<Vec<_>>()
+        .join("\n");
+    candidates.extend(disc_paths_from(&thq).into_iter().map(|p| (p, "the disc version")));
+    // The usual folders, when nothing names it ([launch2] 0.20.3: on every fixed drive, not C, D and E only, and its
+    // Games folder too: a player's GOG copies were in J:\Games; [fixlaunch] 0.23.3: the drive's top, Program Files and the
+    // disc installers' own names too: "Supreme Commander\Forged Alliance" (an Inno Setup disc copy), "THQ\Gas Powered Games")
+    let mut roots: Vec<(PathBuf, &'static str)> = Vec::new();
     for d in fixed_drives() {
-        for f in ["GOG Games", "GOG Galaxy\\Games", "Games"] {
-            roots.push(PathBuf::from(format!("{}:\\{}", d, f)));
+        for f in ["GOG Games", "GOG Galaxy\\Games"] {
+            roots.push((PathBuf::from(format!("{}:\\{}", d, f)), "a GOG games folder"));
+        }
+        for f in ["", "Games", "Игры", "Program Files (x86)", "Program Files", "Program Files (x86)\\Supreme Commander", "Program Files\\Supreme Commander",
+                  "Program Files (x86)\\THQ\\Gas Powered Games", "Program Files\\THQ\\Gas Powered Games", "THQ\\Gas Powered Games"] {
+            roots.push((PathBuf::from(format!("{}:\\{}", d, f)), "a usual games folder"));
         }
     }
     for var in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Ok(p) = std::env::var(var) {
-            roots.push(Path::new(&p).join("GOG Galaxy").join("Games"));
-        }
-    }
-    for r in roots {
-        for e in fs::read_dir(&r).into_iter().flatten().flatten() {
-            if names_the_game(&e.file_name().to_string_lossy()) {
-                candidates.push((e.path(), "a GOG games folder"));
+            roots.push((Path::new(&p).join("GOG Galaxy").join("Games"), "a GOG games folder"));
+            for f in ["Supreme Commander", "THQ\\Gas Powered Games"] {
+                roots.push((Path::new(&p).join(f), "a usual games folder"));
             }
         }
     }
-    candidates.iter().find_map(|(c, from)| game_in(c).map(|d| (d, *from)))
+    for (r, label) in roots {
+        // (the folder itself, when it is the game's: "...\Supreme Commander - Forged Alliance")
+        if r.file_name().map_or(false, |n| names_the_game(&n.to_string_lossy())) {
+            candidates.push((r.clone(), label));
+        }
+        for e in fs::read_dir(&r).into_iter().flatten().flatten() {
+            if names_the_game(&e.file_name().to_string_lossy()) {
+                candidates.push((e.path(), label));
+            }
+        }
+    }
+    candidates
 }
 
 // The letters of this PC's fixed drives (GetLogicalDrives, GetDriveTypeW: DRIVE_FIXED), not network or removable ones
@@ -546,6 +663,57 @@ fn as_on_disk(dir: PathBuf) -> PathBuf {
         }
         Err(_) => dir,
     }
+}
+
+// [fixlaunch] (0.23.3) The first folder that holds something of the game that cannot be used (RF-104 for it), among the ones
+// Steam, GOG, the disc installer's registry keys and the usual places name; None when none does.
+fn unusable_copy() -> Option<String> {
+    let mut dirs = steam_dirs();
+    dirs.extend(install_candidates().into_iter().map(|(d, _)| d));
+    let mut seen: Vec<String> = Vec::new();
+    for d in dirs {
+        let key = d.to_string_lossy().to_ascii_lowercase().trim_end_matches('\\').to_string();
+        if seen.contains(&key) || !d.is_dir() {
+            continue;
+        }
+        seen.push(key);
+        if let Some(e) = why_not_game(&d, &d.display().to_string()) {
+            return Some(e);
+        }
+        let mut subs: Vec<PathBuf> = fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        subs.sort();
+        if let Some(e) = subs.iter().find_map(|p| why_not_game(p, &p.display().to_string())) {
+            return Some(e);
+        }
+    }
+    None
+}
+
+// The kind of copy, in words for Settings
+fn store_of(dir: &Path, source: &str, exe: Option<&str>) -> &'static str {
+    let low = dir.to_string_lossy().to_ascii_lowercase();
+    if source.starts_with("Steam") || low.contains("steamapps") {
+        "Steam"
+    } else if source.contains("GOG") || low.contains("gog") {
+        "GOG"
+    } else if source.contains("disc") || exe == Some("ForgedAlliance.exe") {
+        "a disc copy"
+    } else {
+        "another copy"
+    }
+}
+
+// The languages the copy has text for: the loc_XX.scd files of gamedata\ ("RU" for loc_RU.scd), sorted
+fn game_languages(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(dir.join("gamedata")).into_iter().flatten().flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            let low = n.to_ascii_lowercase();
+            (low.starts_with("loc_") && low.ends_with(".scd")).then(|| n[4..n.len() - 4].to_ascii_uppercase())
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 fn find_game(root: Option<&Path>) -> Option<(PathBuf, &'static str)> {
@@ -893,6 +1061,28 @@ fn file_there(dir: &Path, f: &str) -> bool {
         let n = e.file_name().to_string_lossy().to_ascii_lowercase();
         n.len() >= prefix.len() + suffix.len() && n.starts_with(&prefix) && n.ends_with(&suffix) && e.path().is_file()
     })).unwrap_or(false)
+}
+
+// [gamecode4] The archives the Forged Alliance install ships in its gamedata folder (the Steam copy's 16; a language adds its
+// loc_<LANG>.scd). The game mounts every .scd in that folder, in name order, so an extra one (a mod copied there: a unit cap
+// mod, a texture pack) makes this PC's game code differ from everyone else's and an online start is refused ("the game code
+// differs", PR-81, PR-152). Names only, lower case.
+const STOCK_ARCHIVES: [&str; 16] = ["ambience", "editor", "effects", "env", "lua", "meshes", "mods", "mohodata", "moholua", "objects",
+    "projectiles", "props", "schook", "skins", "textures", "units"];
+
+// [gamecode4] The .scd files in the game's gamedata folder that are not the stock ones nor a language's (loc_*.scd), sorted,
+// as the disk spells them; at most 24. Only reads the folder (never changes it); not a recursive look: the game mounts the
+// folder's own .scd files only. Empty when the folder can't be read.
+fn extra_archives(game: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(game.join("gamedata")).map(|rd| rd.flatten().filter(|e| e.path().is_file()).filter_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let low = name.to_ascii_lowercase();
+        let stem = low.strip_suffix(".scd")?;
+        (!STOCK_ARCHIVES.contains(&stem) && !stem.starts_with("loc_")).then_some(name)
+    }).collect()).unwrap_or_default();
+    out.sort_by_key(|n| n.to_ascii_lowercase());
+    out.truncate(24);
+    out
 }
 
 // [loudmode] (0.22.1) Where a content is: the folder the player chose for it (the manifest's "path_setting" names the key of
@@ -1290,27 +1480,62 @@ fn install(app: tauri::State<'_, App>) -> Value {
     let dir = found.as_ref().map(|(d, _)| d.clone());
     let set = root.map(read_settings).and_then(|s| s.get("gameDir").and_then(Value::as_str).map(str::to_string));
     // (launcher 0.18.3) why it wasn't found: RF-103 a folder set in Settings that is there but can't be read, else RF-101
+    // ([fixlaunch] 0.23.3) a folder that holds the first game only, or a program without its data, is said so (RF-104), and the
+    // same when it is the one Steam, GOG or the disc installer named and nothing else was found
     let code = match (&dir, set.as_deref().filter(|s| !s.is_empty())) {
         (Some(_), _) => String::new(),
         (None, Some(s)) if Path::new(s).exists() => match fs::read_dir(s) {
             Err(e) => format!("RF-103|{}: {}", s, e),
-            Ok(_) => format!("RF-101|{}", game_from_choice(s).err().unwrap_or_default()),
+            Ok(_) => game_from_choice(s).err().unwrap_or_else(|| "RF-101|[nogame] the folder set in Settings holds no usable Forged Alliance".to_string()),
         },
-        (None, _) => "RF-101|no setting, and no Steam or GOG install of Forged Alliance was found".to_string(),
+        (None, Some(s)) => game_from_choice(s).err().unwrap_or_default(),
+        (None, _) => unusable_copy().unwrap_or_else(|| "RF-101|[nogame] no setting, and no Steam, GOG or disc copy of Forged Alliance was found".to_string()),
     };
+    let exe = dir.as_ref().and_then(|d| game_exe(d));
     json!({
         "error": code,
         "gameDir": dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
         "source": found.as_ref().map(|(_, s)| *s).unwrap_or("not found"),
-        "gameVersion": dir.as_ref().and_then(|d| file_version(&d.join("bin").join("SupremeCommander.exe"))).unwrap_or_default(),
+        "gameVersion": dir.as_ref().zip(exe).and_then(|(d, e)| file_version(&d.join("bin").join(e))).unwrap_or_default(),
+        // ([fixlaunch] 0.23.3) what kind of copy it is, said in Settings: the program's name, and the languages whose loc_*.scd it has
+        "gameExe": exe.unwrap_or_default(),
+        "gameStore": dir.as_ref().zip(found.as_ref()).map(|(d, (_, src))| store_of(d, src, exe)).unwrap_or(""),
+        "gameLanguages": dir.as_ref().map(|d| game_languages(d)).unwrap_or_default(),
         "gameCode": "the game's own, from your install",
         "ok": dir.is_some(),
+        // ([fixlaunch] 0.23.3) a folder set in Settings that is no usable copy: why (RF-101/RF-104), even when Steam's or GOG's copy is used instead
+        "setError": set.as_deref().filter(|s| !s.is_empty()).and_then(|s| game_from_choice(s).err()).unwrap_or_default(),
         "setDir": set.unwrap_or_default(),
         "project": root.map(|r| r.display().to_string()).unwrap_or_default(),
         // (Launcher-Test.bat, the developer's: the page plays the test game build, releases/test, when its manifest is
         // there; players have neither)
         "testBuild": std::env::var_os("SC64_TEST_BUILD").is_some(),
+        // ([gamecode4] .scd files in the game's gamedata that the game doesn't ship: the page warns, read only)
+        "extraScd": dir.as_ref().map(|d| extra_archives(d)).unwrap_or_default(),
     })
+}
+
+// [fixlaunch] (0.23.3) The Windows "Open" window, to point at the game's own program (bin\SupremeCommander.exe, or a disc copy's
+// bin\ForgedAlliance.exe): the path chosen, or "" for Cancel. The choice is only a path; set_game_dir checks it. Tests: SC64_PICK_GAME
+// holds the path ("-" for Cancel).
+#[tauri::command(async)]
+fn game_browse() -> Value {
+    if let Some(v) = std::env::var_os("SC64_PICK_GAME") {
+        let s = v.to_string_lossy().into_owned();
+        return json!({ "ok": true, "path": if s == "-" { String::new() } else { s } });
+    }
+    #[cfg(windows)]
+    {
+        let p = loudmode::open_dialog(
+            "Forged Alliance's program (SupremeCommander.exe, ForgedAlliance.exe)\0SupremeCommander.exe;ForgedAlliance.exe\0All files (*.*)\0*.*\0\0",
+            "Find Forged Alliance: choose its program in the game's bin folder",
+        );
+        return json!({ "ok": true, "path": p.map(|p| p.display().to_string()).unwrap_or_default() });
+    }
+    #[cfg(not(windows))]
+    {
+        json!({ "ok": true, "path": "" })
+    }
 }
 
 #[tauri::command]
@@ -1742,7 +1967,8 @@ fn maps_seen(maps: &Path) -> String {
         .collect();
     lines.sort();
     // (U2: "catalog 2": the catalog holds the maps' mass and hydrocarbon markers; a cache made before is made again once)
-    format!("catalog 2\n{}\n{}", maps.display(), lines.join("\n"))
+    // (fix-loudsetup: "catalog 3": and the number of path nodes of each map, "nodes")
+    format!("catalog 3\n{}\n{}", maps.display(), lines.join("\n"))
 }
 
 // [B1] (0.18.5) The page asks when it comes back to the front, opens Maps or Skirmish, and once at its start: has the
@@ -2374,7 +2600,7 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                 }
                 let inside = str_of(&c, "inside").trim_matches('/').to_string();
                 let mut list = Command::new(diag::tar_exe());
-                list.arg("-tf").arg(&archive);
+                list.arg("-tf").arg(diag::tar_path(Path::new(&archive)));
                 let Ok(o) = hidden(&mut list).output() else { continue };
                 let mut entries: Vec<String> = String::from_utf8_lossy(&o.stdout)
                     .lines()
@@ -2388,7 +2614,7 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                 entries.sort();
                 for e in entries {
                     let mut read = Command::new(diag::tar_exe());
-                    read.arg("-xOf").arg(&archive).arg(&e);
+                    read.arg("-xOf").arg(diag::tar_path(Path::new(&archive))).arg(&e);
                     if let Ok(r) = hidden(&mut read).output() {
                         let folder = e.split('/').nth(1).unwrap_or("").to_string();
                         found.push((folder, format!("{} ({})", archive, e), String::from_utf8_lossy(&r.stdout).into_owned()));
@@ -2686,7 +2912,7 @@ fn main() {
         .manage(App { root })
         .manage(online::Online::default())
         .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
-        .invoke_handler(tauri::generate_handler![install, set_game_dir, engines, maps, replays, launch, launch_preview, logs, read_log,
+        .invoke_handler(tauri::generate_handler![install, set_game_dir, game_browse, engines, maps, replays, launch, launch_preview, logs, read_log,
                                                  mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, maps_check, faction_logos, unit_catalog,
                                                  mapgen::mapgen_info, mapgen::mapgen_lists, mapgen::mapgen_make, mapgen::mapgen_used, mapmaker::mapmaker_open, mapmaker::mapmaker_save, mapmaker::mapmaker_info, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
@@ -2737,8 +2963,9 @@ mod tests {
             let d = root.join(name);
             fs::create_dir_all(d.join("bin")).unwrap();
             fs::write(d.join("bin").join("SupremeCommander.exe"), b"x").unwrap();
+            fs::create_dir_all(d.join("gamedata")).unwrap();
+            fs::write(d.join("gamedata").join("units.scd"), b"").unwrap();
             if let Some(b) = scd {
-                fs::create_dir_all(d.join("gamedata")).unwrap();
                 fs::write(d.join("gamedata").join("lua.scd"), b).unwrap();
             }
             d
@@ -2758,13 +2985,80 @@ mod tests {
         // a bundle: the first game and Forged Alliance side by side; the first is passed over
         assert_eq!(game_from_choice(&root.display().to_string()).unwrap(), want, "a folder holding both");
         let e = game_from_choice(&first.display().to_string()).unwrap_err();
-        assert!(e.contains("first Supreme Commander"), "{}", e);
+        assert!(e.starts_with("RF-104|[first]") && e.contains("first Supreme Commander"), "{}", e);
         let e = game_from_choice(&first.join("bin").join("SupremeCommander.exe").display().to_string()).unwrap_err();
         assert!(e.contains("first Supreme Commander"), "{}", e);
-        assert!(game_from_choice(&root.join("nothing").display().to_string()).unwrap_err().contains("isn't there"));
+        let e = game_from_choice(&root.join("nothing").display().to_string()).unwrap_err();
+        assert!(e.starts_with("RF-101|[nofolder]") && e.contains("isn't there"), "{}", e);
         fs::create_dir_all(root.join("empty")).unwrap();
-        assert!(game_from_choice(&root.join("empty").display().to_string()).unwrap_err().contains("No Forged Alliance there"));
+        let e = game_from_choice(&root.join("empty").display().to_string()).unwrap_err();
+        assert!(e.starts_with("RF-101|[nogame]") && e.contains("No Forged Alliance there") && e.contains("ForgedAlliance.exe"), "{}", e);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // [fixlaunch] (0.23.3) A retail disc copy has bin\ForgedAlliance.exe, not SupremeCommander.exe; a localised one has its own
+    // loc_XX.scd; a program without its data (or the first game alone) is refused with the reason (RF-104), in the folder
+    // chosen or one level down.
+    #[test]
+    fn disc_copy_choice() {
+        let root = std::env::temp_dir().join(format!("sc64-disc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let make = |name: &str, exe: Option<&str>, files: &[(&str, &[u8])]| -> PathBuf {
+            let d = root.join(name);
+            fs::create_dir_all(d.join("bin")).unwrap();
+            fs::create_dir_all(d.join("gamedata")).unwrap();
+            if let Some(e) = exe {
+                fs::write(d.join("bin").join(e), b"x").unwrap();
+            }
+            for (f, b) in files {
+                fs::write(d.join("gamedata").join(f), b).unwrap();
+            }
+            d
+        };
+        let fa_lua: &[u8] = b"PK..lua/keymap/Keymapper.lua..PK";
+        let disc = make("Supreme Commander\\Forged Alliance", Some("ForgedAlliance.exe"), &[("lua.scd", fa_lua), ("units.scd", b""), ("loc_RU.scd", b"")]);
+        assert!(is_game(&disc));
+        assert_eq!(game_exe(&disc), Some("ForgedAlliance.exe"));
+        assert_eq!(game_languages(&disc), vec!["RU".to_string()]);
+        assert_eq!(store_of(&disc, "the disc version", game_exe(&disc)), "a disc copy");
+        for choice in [disc.clone(), disc.join("bin"), disc.join("bin").join("ForgedAlliance.exe"), root.join("Supreme Commander")] {
+            assert_eq!(game_from_choice(&choice.display().to_string()).unwrap(), disc, "{}", choice.display());
+        }
+        // no program at all, the data says it is Forged Alliance (a copy the player moved or trimmed): usable
+        let noexe = make("No program", None, &[("lua.scd", fa_lua), ("units.scd", b"")]);
+        assert!(is_game(&noexe) && game_exe(&noexe).is_none());
+        assert_eq!(game_from_choice(&noexe.display().to_string()).unwrap(), noexe);
+        // the program alone: refused, and said so
+        let bare = make("Program only", Some("ForgedAlliance.exe"), &[]);
+        assert!(!is_game(&bare));
+        let e = game_from_choice(&bare.display().to_string()).unwrap_err();
+        assert!(e.starts_with("RF-104|[nodata]") && e.contains("ForgedAlliance.exe") && e.contains("gamedata"), "{}", e);
+        let e = game_from_choice(&bare.join("bin").join("ForgedAlliance.exe").display().to_string()).unwrap_err();
+        assert!(e.starts_with("RF-104|[nodata]"), "{}", e);
+        // the first game (it has SupremeCommander.exe too), and one level down
+        let first = make("Gold\\Supreme Commander", Some("SupremeCommander.exe"), &[("lua.scd", b"PK..lua/ui/game/orders.lua..PK"), ("units.scd", b"")]);
+        assert!(!is_game(&first));
+        assert!(game_from_choice(&root.join("Gold").display().to_string()).unwrap_err().starts_with("RF-104|[first]"));
+        assert_eq!(why_not_game(&first, "x").unwrap().split(' ').next(), Some("RF-104|[first]"));
+        assert!(why_not_game(&disc, "x").is_none() && why_not_game(&root.join("missing"), "x").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // [fixlaunch] (0.23.3) The disc version's registry key (any value that is a path or a program), an Inno Setup entry in the
+    // installed-programs list (App Path, DisplayIcon, UninstallString), and the folder of a program's path
+    #[test]
+    fn disc_registry() {
+        let thq = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\THQ\\Gas Powered Games\\Supreme Commander - Forged Alliance\r\n    InstallationDirectory    REG_SZ    E:\\Games\\FA\r\n    Exe    REG_SZ    \"E:\\Games\\FA\\bin\\ForgedAlliance.exe\"\r\n    Language    REG_SZ    Russian\r\n    Version    REG_SZ    1.0\r\n";
+        let got: Vec<String> = disc_paths_from(thq).iter().map(|p| p.display().to_string()).collect();
+        assert_eq!(got, vec![r"E:\Games\FA".to_string()], "the folder and its program's folder above bin\\, once; words that are no path left out");
+        assert!(disc_paths_from("").is_empty());
+        let uninstall = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Supreme Commander Forged Alliance_is1\r\n    DisplayName    REG_SZ    Supreme Commander: Forged Alliance\r\n    Inno Setup: App Path    REG_SZ    C:\\Program Files (x86)\\Supreme Commander\\Forged Alliance\r\n    DisplayIcon    REG_SZ    C:\\Program Files (x86)\\Supreme Commander\\Forged Alliance\\bin\\ForgedAlliance.exe,0\r\n    UninstallString    REG_SZ    \"C:\\Program Files (x86)\\Supreme Commander\\Forged Alliance\\unins000.exe\" /SILENT\r\n";
+        let want = r"C:\Program Files (x86)\Supreme Commander\Forged Alliance".to_string();
+        let got: Vec<String> = install_paths_from("", uninstall).iter().map(|(p, _)| p.display().to_string()).collect();
+        assert_eq!(got, vec![want.clone(), want.clone(), want.clone()], "{:?}", got);
+        assert_eq!(folder_of_program(r"C:\x\unins000.exe /SILENT"), Some(PathBuf::from(r"C:\x")));
+        assert_eq!(folder_of_program(r#""C:\x\bin\a.exe""#), Some(PathBuf::from(r"C:\x")));
+        assert_eq!(folder_of_program("no program"), None);
     }
 
     #[test]
@@ -2936,6 +3230,47 @@ mod tests {
     // RTS Core's manifest, from the archive (see temp_project)
     fn rts_manifest() -> Value {
         serde_json::from_str(&fs::read_to_string(project().join("archive").join("rts-core").join("rts-core-engine.json")).unwrap()).unwrap()
+    }
+
+    // [gamecode4] A stand-in game folder (never the player's, never the Steam copy): the stock archives and a language's are no
+    // warning; a mod's .scd files are, named as the disk spells them, in name order; the folder is read only
+    #[test]
+    fn extra_archives_are_named_and_the_folder_is_not_touched() {
+        let d = std::env::temp_dir().join(format!("sc64-extra-scd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let gd = d.join("gamedata");
+        fs::create_dir_all(&gd).unwrap();
+        for stock in STOCK_ARCHIVES {
+            fs::write(gd.join(format!("{}.scd", stock)), b"x").unwrap();
+        }
+        fs::write(gd.join("loc_RU.scd"), b"x").unwrap();
+        fs::write(gd.join("LOC_US.SCD"), b"x").unwrap();
+        // (no warning: a stock archive in capitals, a file that is not an archive, a folder named like one, a backup copy that no .scd glob mounts)
+        fs::write(gd.join("LUA.SCD"), b"x").unwrap();
+        fs::write(gd.join("readme.txt"), b"x").unwrap();
+        fs::write(gd.join("lua.scd.bak"), b"x").unwrap();
+        fs::create_dir_all(gd.join("folder.scd")).unwrap();
+        assert!(extra_archives(&d).is_empty(), "a clean folder");
+        // (the report that started it: a unit cap mod's three archives)
+        for extra in ["01_UnitCap_Increase.scd", "UnitCap_2.SCD", "zz_texturepack.scd"] {
+            fs::write(gd.join(extra), b"mod").unwrap();
+        }
+        let snapshot = |dir: &Path| -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+            let mut v: Vec<_> = fs::read_dir(dir).unwrap().flatten().map(|e| { let m = e.metadata().unwrap(); (e.file_name().to_string_lossy().into_owned(), m.len(), m.modified().ok()) }).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let before = snapshot(&gd);
+        assert_eq!(extra_archives(&d), vec!["01_UnitCap_Increase.scd", "UnitCap_2.SCD", "zz_texturepack.scd"]);
+        assert_eq!(snapshot(&gd), before, "the scan changes nothing");
+        // (no gamedata folder, or a path that is not there: nothing, no panic)
+        assert!(extra_archives(&d.join("nowhere")).is_empty());
+        // (the answer is capped)
+        for i in 0..40 {
+            fs::write(gd.join(format!("m{:02}.scd", i)), b"x").unwrap();
+        }
+        assert_eq!(extra_archives(&d).len(), 24);
+        let _ = fs::remove_dir_all(&d);
     }
 
     fn base() -> Base {
@@ -3135,6 +3470,8 @@ mod tests {
             let bin = bundle.join(sub).join("bin");
             fs::create_dir_all(&bin).unwrap();
             fs::write(bin.join("SupremeCommander.exe"), b"").unwrap();
+            fs::create_dir_all(bundle.join(sub).join("gamedata")).unwrap();
+            fs::write(bundle.join(sub).join("gamedata").join("units.scd"), b"").unwrap();
         }
         assert_eq!(game_in(&bundle), Some(bundle.join("Supreme Commander - Forged Alliance")));
         assert_eq!(game_in(&bundle.join("Supreme Commander - Forged Alliance")), Some(bundle.join("Supreme Commander - Forged Alliance")));

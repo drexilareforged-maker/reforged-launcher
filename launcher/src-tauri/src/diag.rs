@@ -542,9 +542,50 @@ pub fn untar(zip: &Path, into: &Path) -> Result<(), String> {
     untar_by(&tar_exe(), zip, into)
 }
 
+/// [fixlaunch] (0.23.3) A path as Windows' tar.exe can be given it. tar.exe reads its command line in the PC's ANSI code page, so
+/// a folder with letters that page lacks (a Cyrillic user name on an English Windows, Documents under it) came to it as
+/// question marks and "Failed to open ...\?????.zip" (found by test here: ANSI 1252, a Cyrillic folder). The same path by its
+/// short (8.3) name is plain ASCII: used when the path has other letters, it exists (or, for a file to be made, its folder does
+/// and its own name is plain) and the volume keeps short names (the system drive does). Else the path as it is, and tar's own
+/// words follow.
+pub fn tar_path(p: &Path) -> PathBuf {
+    let plain = |q: &Path| q.to_string_lossy().is_ascii();
+    if plain(p) {
+        return p.to_path_buf();
+    }
+    if let Some(s) = short_path(p).filter(|s| plain(s)) {
+        return s;
+    }
+    if let (Some(dir), Some(name)) = (p.parent(), p.file_name()) {
+        if name.to_string_lossy().is_ascii() {
+            if let Some(s) = short_path(dir).filter(|s| plain(s)) {
+                return s.join(name);
+            }
+        }
+    }
+    p.to_path_buf()
+}
+
+#[cfg(windows)]
+fn short_path(p: &Path) -> Option<PathBuf> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, len: u32) -> u32;
+    }
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    (n > 0 && n < buf.len()).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n])))
+}
+#[cfg(not(windows))]
+fn short_path(_p: &Path) -> Option<PathBuf> {
+    None
+}
+
 fn untar_by(tar: &Path, zip: &Path, into: &Path) -> Result<(), String> {
     let mut c = Command::new(tar);
-    c.arg("-xf").arg(zip).arg("-C").arg(into);
+    c.arg("-xf").arg(tar_path(zip)).arg("-C").arg(tar_path(into));
     match run(&mut c) {
         Err(e) => Err(coded("RF-401", format!("Windows' tar.exe ({}) could not be run: {}", tar.display(), e))),
         Ok((Some(0), _, _)) => Ok(()),
@@ -992,7 +1033,11 @@ fn game_section(root: &Path, out: &mut Vec<String>) {
     out.push("[Game copy]".into());
     let found = find_game(Some(root));
     let Some((dir, source)) = found else {
-        out.push("  Not found (no setting, no Steam or GOG install of Forged Alliance)".into());
+        out.push("  Not found (no setting, no Steam, GOG or disc install of Forged Alliance)".into());
+        if let Some(why) = crate::unusable_copy() {
+            // (RF-104|[tag] words: a folder that holds only the first game, or a program without its data)
+            out.push(format!("  Found but not usable: {}", mask(why.split_once('|').map_or(why.as_str(), |(_, w)| w))));
+        }
         let set = crate::read_settings(root).get("gameDir").and_then(Value::as_str).map(str::to_string).unwrap_or_default();
         if !set.is_empty() {
             out.push(format!("  The folder set in Settings: {} (there: {})", mask(&set), yes(Path::new(&set).exists())));
@@ -1002,6 +1047,7 @@ fn game_section(root: &Path, out: &mut Vec<String>) {
     let d = dir.display().to_string();
     out.push(format!("  Path: {}", mask(&d)));
     out.push(format!("  Found by: {}; store: {}", source, store_guess(&d, source)));
+    out.push(format!("  Program: {}", crate::game_exe(&dir).map_or("none (bin\\SupremeCommander.exe and bin\\ForgedAlliance.exe are both missing)".to_string(), |e| format!("bin\\{}", e))));
     if let Some(c) = load_dir(&root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()).find(|c| str_of(c, "id") == "fa-game-data") {
         let list = |k: &str| c.get(k).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
         let files: Vec<String> = list("files").into_iter().map(|f| format!("{} {}", f, if crate::file_there(&dir, &f) { "ok" } else { "MISSING" })).collect();
@@ -1354,6 +1400,31 @@ pub async fn content_file_path(app: tauri::State<'_, App>, id: String, path: Str
 
 #[cfg(test)]
 mod tests {
+
+    // [fixlaunch] (0.23.3) A zip made, listed and unpacked through a folder with Cyrillic letters (a Cyrillic user name's Documents
+    // on an ANSI 1252 Windows): tar.exe can't open the long path (question marks), and can by its short name. Needs the system
+    // drive's short names, as a player's Users folder has; the scratch folder is under the temp folder.
+    #[cfg(windows)]
+    #[test]
+    fn tar_through_a_cyrillic_folder() {
+        let root = std::env::temp_dir().join(format!("sc64-tar-\u{41f}\u{43e}\u{43b}\u{44c}\u{437}\u{43e}\u{432}\u{430}\u{442}\u{435}\u{43b}\u{44c}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let docs = root.join("OneDrive").join("\u{414}\u{43e}\u{43a}\u{443}\u{43c}\u{435}\u{43d}\u{442}\u{44b}").join("maps");
+        fs::create_dir_all(&docs).unwrap();
+        let stage = root.join("stage");
+        fs::create_dir_all(stage.join("mymap.v0001")).unwrap();
+        fs::write(stage.join("mymap.v0001").join("mymap_scenario.lua"), b"version = 3").unwrap();
+        let zip = root.join("OneDrive").join("\u{414}\u{43e}\u{43a}\u{443}\u{43c}\u{435}\u{43d}\u{442}\u{44b}").join("map.zip");
+        let mut c = Command::new(tar_exe());
+        c.arg("-a").arg("-c").arg("-f").arg(tar_path(&zip)).arg("-C").arg(tar_path(&stage)).arg("mymap.v0001");
+        let o = c.output().unwrap();
+        assert!(o.status.success() && zip.is_file(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(crate::extras::zip_names(&zip).unwrap().first().map(String::as_str), Some("mymap.v0001/"));
+        crate::extras::unzip(&zip, &docs).unwrap();
+        assert!(docs.join("mymap.v0001").join("mymap_scenario.lua").is_file());
+        assert!(tar_path(Path::new(r"C:\plain\path")) == Path::new(r"C:\plain\path"));
+        let _ = fs::remove_dir_all(&root);
+    }
     use super::*;
 
     #[test]

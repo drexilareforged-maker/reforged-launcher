@@ -225,7 +225,7 @@ pub fn loud_browse() -> Value {
     }
     #[cfg(windows)]
     {
-        return json!({ "ok": true, "path": open_dialog().map(|p| p.display().to_string()).unwrap_or_default() });
+        return json!({ "ok": true, "path": open_dialog("LOUD's init file (LoudDataPath.lua, SupComDataPath.lua)\0LoudDataPath.lua;SupComDataPath.lua\0All files (*.*)\0*.*\0\0", "Find LOUD: choose the init file in LOUD's bin folder").map(|p| p.display().to_string()).unwrap_or_default() });
     }
     #[cfg(not(windows))]
     {
@@ -275,11 +275,11 @@ extern "system" {
 }
 
 #[cfg(windows)]
-fn open_dialog() -> Option<PathBuf> {
+pub(crate) fn open_dialog(filter: &str, title: &str) -> Option<PathBuf> {
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
     let mut file = vec![0u16; 1024];
-    let filter: Vec<u16> = "LOUD's init file (LoudDataPath.lua, SupComDataPath.lua)\0LoudDataPath.lua;SupComDataPath.lua\0All files (*.*)\0*.*\0\0".encode_utf16().collect();
-    let title = wide("Find LOUD: choose the init file in LOUD's bin folder");
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let title = wide(title);
     let mut o: OpenFileNameW = unsafe { std::mem::zeroed() };
     o.lStructSize = std::mem::size_of::<OpenFileNameW>() as u32;
     o.hwndOwner = unsafe { GetForegroundWindow() };

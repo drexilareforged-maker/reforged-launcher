@@ -101,7 +101,7 @@ window.Problems = (() => {
     d.innerHTML = `<form method="dialog" class="dlg problem-dlg" data-code="${esc(it.code)}">
       <h2><span class="pb-code">${esc(it.code)}</span> · ${esc(RF.title(it.code))}</h2>
       <p class="pb-mean">${esc(RF.mean(it.code, f))}</p>
-      ${it.detail ? `<pre class="code pb-detail" data-no-i18n title="${esc(RF.w("detail"))}">${esc(it.detail)}</pre>` : ""}
+      ${it.detail ? `<pre class="code pb-detail" data-no-i18n title="${esc(RF.w("detail"))}">${esc(it.detail.replace(/^\[[a-z]+\] /, ""))}</pre>` : ""}
       <h3 class="pb-h">${esc(RF.w("thingsToCheck"))}</h3>
       <ol class="pb-steps">${RF.steps(it.code, f).map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
       ${it.code === "RF-405" && window.Api && Api.contentFile ? fileButton("dxc") : ""}

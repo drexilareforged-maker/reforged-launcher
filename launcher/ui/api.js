@@ -24,7 +24,7 @@ window.Api = (() => {
 
   const mock = {
     async install() {
-      return { gameDir: "C:\\Games\\Supreme Commander Forged Alliance", source: "preview", gameVersion: "1.6.6", ok: true };
+      return { gameDir: "C:\\Games\\Supreme Commander Forged Alliance", source: "preview", gameVersion: "1.6.6", ok: true, extraScd: [] };
     },
     async engines() { return D.engines; },
     async maps() { return MapScenarios.note((window.MAP_CATALOG || []).filter((m) => m.players >= 2)); },
@@ -115,6 +115,8 @@ window.Api = (() => {
     launch: (config) => invoke("launch", { config: withNames(config), session: Session.forLaunch(config) }),
     launchPreview: (config) => invoke("launch_preview", { config: withNames(config) }),
     setGameDir: (dir) => invoke("set_game_dir", { dir }),
+    // (0.23.3: the Windows Open window for the game's own program, SupremeCommander.exe or a disc copy's ForgedAlliance.exe; only a path comes back)
+    gameBrowse: () => invoke("game_browse"),
     // (0.22.1, LOUD mode: whether the player's own LOUD install is found, and the folder the player chose for it; src/loudmode.rs)
     loudStatus: () => invoke("loud_status"),
     loudSetDir: (dir) => invoke("loud_set_dir", { dir }),
@@ -362,6 +364,9 @@ window.Session = (() => {
     );
     // (U1, 2026-12-11: an option marked `lobbyOnly` (Observers) is the lobby's own: never in a game's options)
     D.options.forEach((o) => { if (o.lobbyOnly) delete options[o.key]; });
+    // (fix-loudsetup, 2026-12-21: an option marked `needsAI` (the LOUD AI's strength and adaptive settings) goes to the game only while an
+    // army has that AI; LOUD mode has its own set)
+    if (!config.loud) D.options.forEach((o) => { if (o.needsAI && !players.some((p) => p.AIPersonality === o.needsAI)) delete options[o.key]; });
     // (U3, 2026-12-11: the start positions are the launcher's, drawn before the launch when TeamSpawn says so (app.js
     // drawBattle): the game always gets "fixed", which the original's AIs read, and a revealed value as ReforgedReveal,
     // with which game ui-59 labels every army's start when the battle begins)
@@ -400,7 +405,8 @@ window.Session = (() => {
       options,
       mods: s.mods || [],
       slots: (s.slots || []).map((x) => ({
-        spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: x.ai, faction: x.faction, team: x.team, color: x.color,
+        // (fix-loudsetup: an AI that is Skirmish-only (AI: LOUD) in an online lobby: the Reforged AI Advanced)
+        spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: (D.ais.find((a) => a.key === x.ai) || {}).skirmishOnly ? "reforged_advanced" : x.ai, faction: x.faction, team: x.team, color: x.color,
         owner: x.kind === "player" ? String(x.user) : "", name: x.kind === "player" ? names[x.user] || "Player" : "",
       })),
       // (the AIs belong to nobody: with the host's command source they were defeated when the host left, the game's

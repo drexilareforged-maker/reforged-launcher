@@ -596,10 +596,16 @@ pub(crate) fn relay_addr(root: &Path) -> Result<std::net::SocketAddr, String> {
     (api.host().as_str(), port).to_socket_addrs().map_err(|e| e.to_string())?.find(|a| a.is_ipv4()).ok_or_else(|| "The relay has no IPv4 address.".to_string())
 }
 
+// (server 0.8.2) What goes to the lobby with the ping: the PC's speed and this launcher's version (a number, nothing of the
+// player's), for the server's count of how online starts end. A server before 0.8.2 ignores the version.
+fn stats_base(cpu: u32) -> Value {
+    json!({ "cpu": cpu, "launcher": env!("CARGO_PKG_VERSION") })
+}
+
 // The ping (the middle of eight trips to the relay) and the PC's speed, sent to the lobby once
 fn send_stats(root: PathBuf, id: u64) {
     let _ = std::thread::Builder::new().name("sc64-lobby-stats".into()).spawn(move || {
-        let mut stats = json!({ "cpu": cpu_score() });
+        let mut stats = stats_base(cpu_score());
         if let Ok(addr) = relay_addr(&root) {
             if let Ok(mut rtts) = sc64_online::extra::relay_ping(addr, 8, Duration::from_millis(40)) {
                 rtts.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -665,7 +671,7 @@ fn share_file(root: &Path, online: &Online, id: u64, want: Value) {
             let _ = fs::create_dir_all(tmp.parent().unwrap());
             let _ = fs::remove_file(&tmp);
             let mut c = Command::new(crate::diag::tar_exe());
-            c.arg("-a").arg("-c").arg("-f").arg(&tmp).arg("-C").arg(dir.parent().unwrap()).arg(&name);
+            c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(dir.parent().unwrap())).arg(&name);
             if !hidden(&mut c).output().map(|o| o.status.success()).unwrap_or(false) {
                 return Err("it couldn't be zipped".into());
             }
@@ -1214,6 +1220,16 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // (server 0.8.2) the stats a launcher sends a lobby carry its version, a plain word
+    #[test]
+    fn lobby_stats_carry_the_launchers_version() {
+        let v = stats_base(1234);
+        assert_eq!(v["cpu"], 1234);
+        let l = v["launcher"].as_str().unwrap();
+        assert_eq!(l, env!("CARGO_PKG_VERSION"));
+        assert!(!l.is_empty() && l.len() <= 24 && l.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)), "{}", l);
+    }
 
     // (U1, 2026-12-11) the line a member sent away reads: the host's reason with it, none for any other answer
     #[test]

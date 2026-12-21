@@ -6,12 +6,11 @@
   "version": "",
   "path": "{game_dir}",
   "files": [
-    "bin/SupremeCommander.exe",
     "gamedata/units.scd", "gamedata/textures.scd", "gamedata/skins.scd", "gamedata/props.scd",
     "gamedata/projectiles.scd", "gamedata/objects.scd", "gamedata/mods.scd", "gamedata/meshes.scd",
     "gamedata/loc_*.scd", "gamedata/env.scd", "gamedata/effects.scd"
   ],
   "folders": ["movies", "sounds", "maps", "fonts"],
-  "repair": "In Steam: right-click Supreme Commander: Forged Alliance, then Properties, Installed Files, Verify integrity of game files.",
+  "repair": "In Steam: right-click Supreme Commander: Forged Alliance, then Properties, Installed Files, Verify integrity of game files. GOG Galaxy: Manage installation, Verify / Repair. A disc copy: run its installer again or repair it, and install the game's official patches.",
   "license_note": "The player's own copy, read in place at run time. Never copied or shipped (goals/constraints.md)."
 }

@@ -190,11 +190,14 @@ pub fn fetch(url: &str, bytes: u64, to: &Path, progress: &mut dyn FnMut(u64, u64
         if !allowed(&at) {
             return Err(format!("the download went to an address the launcher doesn't take ({})", https_host(&at).unwrap_or_else(|| "not https".into())));
         }
-        let mut req = agent.get(&at);
-        if have > 0 {
-            req = req.set("Range", &format!("bytes={}-", have));
-        }
-        let r = match req.call() {
+        // (0.23.3: a secure start cut at once is tried again, as every call to our server is)
+        let r = match crate::api::retry_tls_start(&crate::api::START_WAITS, || {
+            let mut req = agent.get(&at);
+            if have > 0 {
+                req = req.set("Range", &format!("bytes={}-", have));
+            }
+            req.call()
+        }) {
             Ok(r) => r,
             Err(ureq::Error::Status(416, _)) if have > 0 => {
                 // (what was kept can't be taken up: from the start)

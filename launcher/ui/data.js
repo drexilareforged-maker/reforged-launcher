@@ -40,6 +40,12 @@ window.LAUNCHER_DATA = {
     { key: "reforged_apprentice", name: "Reforged AI: Apprentice", group: "Reforged", since: 51 },
     { key: "reforged", name: "Reforged AI: Intermediate", group: "Reforged", since: 51 },
     { key: "reforged_advanced", name: "Reforged AI: Advanced", group: "Reforged", since: 51 },
+    // (fix-loudsetup, 2026-12-21; game ui-79 has it) The LOUD AI, as the game's own lobby lists it: its code is in the game (/moho64ui/loud/),
+    // started by the key "loud" in Reforged games only (Vanilla: the game's Adaptive AI; a map without AI path markers, or a start less
+    // than 50 units from the map's edge: the Reforged AI Advanced). `skirmishOnly`: Skirmish only, the online lobbies never offer it
+    // (LOUD online is untested; app.js aiList, onlineAI, api.js fromLobby). Its two options are below (needsAI).
+    { key: "loud", name: "AI: LOUD", group: "Reforged", since: 79, skirmishOnly: true,
+      help: "The LOUD project's AI, for Reforged: it builds several bases, keeps a strong economy and attacks in waves. Its strength and how it adapts are the game options \"LOUD AI Strength\" and \"LOUD AI Adaptive\". Reforged games only, and only on maps with path markers; on other maps the Reforged AI plays instead. LOUD AI by Sprouto and the LOUD team, used with permission." },
     { key: "easy", name: "Classic AI: Easy", group: "Classic" },
     { key: "medium", name: "Classic AI: Normal", group: "Classic" },
     { key: "adaptive", name: "Classic AI: Adaptive", group: "Classic" },
@@ -92,6 +98,15 @@ window.LAUNCHER_DATA = {
     { key: "ReforgedCapShare", label: "Unit cap on defeat", group: "Game", def: "allies", since: 59, reforged: true,
       help: "What becomes of a defeated army's unit cap: shared out among its teammates still in the game, among every army still in the game, or nobody's (the original game's).",
       values: [["allies", "Shared among teammates"], ["all", "Shared among everyone"], ["none", "Nobody's (original)"]] },
+    // (fix-loudsetup, 2026-12-21; game ui-79) The LOUD AI's two game options, as the game's lobby has them (keys and values the same:
+    // ui/data/stock/hook/lua/ui/lobby/lobbyOptions.lua). Shown, and sent, only while a slot has the AI "AI: LOUD" (`needsAI`), Skirmish
+    // only (`skirmishOnly`), Reforged only (`reforged`).
+    { key: "LOUDMult", label: "LOUD AI Strength", group: "Game", def: "1.0", since: 79, reforged: true, skirmishOnly: true, needsAI: "loud",
+      help: "How much faster the LOUD AI builds and gathers than a player. 1.0 is equal terms; above that the AI cheats. LOUD AI by Sprouto and the LOUD team, used with permission.",
+      values: [["0.8", "0.8"], ["0.9", "0.9"], ["1.0", "1.0 (equal)"], ["1.1", "1.1"], ["1.2", "1.2"], ["1.4", "1.4"], ["1.6", "1.6"], ["2.0", "2.0"]] },
+    { key: "LOUDAdaptive", label: "LOUD AI Adaptive", group: "Game", def: "off", since: 79, reforged: true, skirmishOnly: true, needsAI: "loud",
+      help: "How the LOUD AI's bonus changes as the game goes on: by how its army compares to its enemies', by time, or both. LOUD AI by Sprouto and the LOUD team, used with permission.",
+      values: [["off", "Fixed bonus"], ["feedback", "By Ratio"], ["time", "By Time"], ["both", "Both"]] },
     // (U3) Random map at launch: the lobby's own, never the game's (`lobbyOnly`). An online lobby's draws among the official
     // maps alone (every player has them); "All maps" (a 5th item "offline") is the Skirmish page's alone.
     { key: "LobbyRandomMap", label: "Random map", group: "Game", def: "off", lobbyOnly: true,
@@ -313,7 +328,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-78", build: "6ea82ae2", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-81", build: "b5f53862", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
@@ -484,6 +499,9 @@ window.LAUNCHER_DATA = {
     link: { key: "faremastered", label: "FA Remastered on GitHub" },
   },
 
+  // (vaultpolish1) The picture of a mod the update manifest lists (Total Mayhem): shipped in the launcher, by the mod's folder name
+  vaultModPics: { "total-mayhem-reforged": "media/vault/total-mayhem-reforged.jpg" },
+
   credits: [
     { title: "Reforged", lines: [
       ["Created by", "Drexila"],
@@ -503,6 +521,38 @@ window.LAUNCHER_DATA = {
     // (2026-12-09 night: the mod vault's first mod, MIT; its readme's credits)
     { title: "Mods in the vault", lines: [
       ["Total Mayhem (Reforged edition)", "Burnie22 (author); OrangeKnight and Brandon (models, textures); adamstrange (custom sounds); Domino (scripts); with thanks to DDDX; and the community maintainers of its MIT copy. MIT licence. Our edition only makes it play on the original game's scripts: no balance changes."],
+      ["Commander Survival Kit", "CDRMV, MIT licence. Credited in it: Illumination (the Second Construction Panel the windows grew from), FBP Orbital and SupremeWarfare4k (the Space window), Uveso (thanks for help), Sean “Balthazar” Wheeldon (BrewLAN, the idea of the beacons). Their work has no licence stated and is used with credit. Ported to Reforged by the Reforged project."],
+      ["Cinematics - Live Camera Control", "Jip · MIT licence"],
+      ["Gesture to delete engineering commands", "Jip · MIT licence"],
+      ["Keybind Trainer", "Lightningbulb · Apache-2.0 licence"],
+      ["BlackOps Unleashed Units", "Lt_hawkeye. No licence stated: used with credit, and removed if its maker asks. Taken from LOUD’s public repository; the CREDITS.md inside names everyone its files credit. Ported to Reforged by the Reforged project."],
+      ["BlackOps Advanced Command Units", "Exavier Macbeth. No licence stated: used with credit, and removed if its maker asks. Taken from LOUD’s public repository; the CREDITS.md inside names everyone its files credit. Ported to Reforged by the Reforged project."],
+    ] },
+    // (vaultpolish1: the maps in the community vault, each with its maker(s) and licence as the vault records them; versions of one map are one line)
+    { title: "Maps in the vault", lines: [
+      ["Reforged generated maps", "Basalt Crown, Broken Anchorage, Cinder Shelf, Copper Basin, Glasswater, Juniper Cut, Long Divide, Night Ferry, Salt Meridian, Split Current, Twin Escarpments, Whitecap Reach: made by the Reforged project with the Neroxis Map Generator (MIT licence), several sizes."],
+      ["Survival Arena, Survival Arena: River, Reforged Survival: Crater", "Made by the Reforged project · CC BY-NC-SA 4.0"],
+      ["Survival Horde EE", "Mikzau (original Survival Horde map); EntropyWins (Entropy Edition changes) · GPL-2.0"],
+      ["Survival 5th Dimension Center EE", "Gurzil, Duck_41, Phelom, Spoon and EntropyWins (named in the map’s own description and README) · BSD-3-Clause"],
+      ["Beach Survival EE", "Satan_ (modification of Desert Swarm v1c Beta) and EntropyWins (named in the map’s own description) · BSD-3-Clause"],
+      ["Survival Versus", "Commander-Chronicles, TV-Nobby and Diegobah (original Final Rush Pro 4); ozonex (fixes); EntropyWins (Survival Versus, version 5 and later); JuiceBoy (version 5 preview image); other contributors are named in its README.md · GPL-2.0"],
+      ["Supreme Tower Defence", "brgmnn (map and scripts; the copyright holder is named in its LICENSE); the scripting is based on Packer’s Survival Genesis script · MIT"],
+      ["Genesis of the Order Survival", "Jammer (the map’s own script header and README); special thanks to Jip · CC BY-NC-SA 4.0"],
+      ["Project Tabula", "IndexLibrorum (also named Prohibitorum) · CC BY-NC-SA 4.0"],
+      ["Project Luminary", "IndexLibrorum (also named Prohibitorum) · CC BY-NC-SA 4.0"],
+      ["Project Albus", "IndexLibrorum (also named Prohibitorum) · CC BY-NC-SA 4.0"],
+      ["Project Luminary Maxima", "IndexLibrorum (also named Prohibitorum) · CC BY-NC-SA 4.0"],
+      ["Archsimkats Valley (1v1)", "Jip (map), designed in collaboration with Archsimkat (named in the repository README) · CC BY-NC-SA 4.0"],
+      ["Distortion", "Not named in the map’s files · CC BY-NC-SA 4.0"],
+      ["Lily Pads", "Jip (map); made on the request of a community member named in the map description · CC BY-NC-SA 4.0"],
+      ["Battle of the Craters", "Jip (map, made from scratch); inspired by the map Astro Crater by BRS_Astro, as the map description says · CC BY-NC-SA 4.0"],
+      ["Islet", "Jip · CC BY-NC-SA 4.0"],
+      ["Pool of Entropy", "Jip · CC BY-NC-SA 4.0"],
+      ["Rainmakers Survival", "Jip · CC BY-NC-SA 4.0"],
+      ["Caldera", "Tanksy · CC0-1.0"],
+      ["Hills of Havoc", "Unknown author (the source names none); tailored for the source project by Axle · CC0-1.0"],
+      ["Shards (80 km)", "Not named in the source (an upscale of the map “Shards”) · CC0-1.0"],
+      ["Aeon Illuminate Survival", "Jammer (map); EntropyWins (script enhancements); script based on Extreme V3FA · no licence stated"],
     ] },
     // ([mapgen] launcher 0.19.0: the map generator, used as it is; each player's launcher downloads it)
     { title: "Generated maps", lines: [
@@ -511,6 +561,9 @@ window.LAUNCHER_DATA = {
     { title: "AI", lines: [
       ["Reforged AI", "Ours, in four levels."],
       ["The original game's AIs", "Gas Powered Games, from your own install."],
+      // (2026-12-21: LOUD AI and its makers)
+      ["LOUD AI", "Sprouto and the LOUD team: LOUD’s skirmish AI, in the game as “AI: LOUD”, used and changed for Reforged with the LOUD developer’s permission (not under the MIT licence; see ui/data/loud/NOTICE.md and CREDITS in the game build). Its full contributor list ships with it."],
+      ["LOUD mode", "The launcher’s LOUD tab plays your own LOUD install. LOUD by Sprouto and the LOUD team."],
     ] },
     { title: "Ratings", lines: [
       ["The method", "Ruby C. Weng and Chih-Jen Lin, “A Bayesian Approximation Method for Online Ranking” (Journal of Machine Learning Research, 2011). Our own code, written from the paper."],

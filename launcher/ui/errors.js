@@ -57,42 +57,59 @@ window.RF_ERRORS = (() => {
   };
   return {
     "RF-101": { area: "game",
-      en: { title: "Forged Alliance not found", mean: "The launcher found no copy of Supreme Commander: Forged Alliance on this PC.",
-        tryit: "Set the game folder in Settings: Steam, GOG and disc copies all work.",
+      en: { title: "Forged Alliance not found", mean: "The launcher found no copy of Supreme Commander: Forged Alliance on this PC. It looked for Steam, GOG and disc copies (bin\\SupremeCommander.exe or bin\\ForgedAlliance.exe).{why}",
+        tryit: "Settings, Your game: Browse, and pick the game's program (or paste its folder).",
         steps: ["Forged Alliance must be installed (the original Supreme Commander alone isn't enough).",
           "Steam: Library, Supreme Commander: Forged Alliance, Install.",
-          "GOG or a disc copy: Settings, Your game: paste the game's folder, its bin folder or the path of SupremeCommander.exe itself (Shift + right click, Copy as path).",
+          "GOG, or a disc copy (retail or localised, any language): Settings, Your game, Browse, then pick bin\\SupremeCommander.exe or bin\\ForgedAlliance.exe in the game's folder. You can also paste the game's folder or its bin folder (Shift + right click, Copy as path).",
+          "The folder must hold the game's data: gamedata with units.scd, textures.scd and the other .scd files. A copy with only the program, or a trimmed \"repack\", is not enough.",
           "Try again."] },
-      ru: { title: "Forged Alliance не найдена", mean: "Лаунчер не нашёл на этом ПК Supreme Commander: Forged Alliance.",
-        tryit: "Укажите папку игры в настройках: подходят копии из Steam, GOG и с диска.",
+      ru: { title: "Forged Alliance не найдена", mean: "Лаунчер не нашёл на этом ПК Supreme Commander: Forged Alliance. Он искал копии Steam, GOG и с диска (bin\\SupremeCommander.exe или bin\\ForgedAlliance.exe).{why}",
+        tryit: "Настройки, «Ваша игра»: нажмите «Обзор…» и выберите программу игры (или вставьте её папку).",
         steps: ["Нужна установленная Forged Alliance (одной оригинальной Supreme Commander недостаточно).",
           "Steam: Библиотека, Supreme Commander: Forged Alliance, Установить.",
-          "GOG или диск: Настройки, «Ваша игра»: вставьте папку игры, её папку bin или путь к самому SupremeCommander.exe (Shift + правый щелчок, «Копировать как путь»).",
+          "GOG или копия с диска (коробочная или локализованная, на любом языке): Настройки, «Ваша игра», «Обзор…», затем выберите bin\\SupremeCommander.exe или bin\\ForgedAlliance.exe в папке игры. Можно вставить и папку игры или её папку bin (Shift + правый щелчок, «Копировать как путь»).",
+          "В папке должны быть данные игры: gamedata с файлами units.scd, textures.scd и другими .scd. Копии с одной только программой и урезанных «репаков» недостаточно.",
           "Нажмите «Повторить»."] } },
     "RF-102": { area: "game",
-      en: { title: "Game files missing", mean: "Forged Alliance was found, but files the game needs are missing from its folder (listed below).",
-        tryit: "Steam: Verify integrity of game files, then Try again.",
+      en: { title: "Game files missing", mean: "Forged Alliance was found, but files the game needs are missing from its folder (listed below).{why}",
+        tryit: "Repair the game (Steam: Verify integrity of game files; a disc copy: run its installer again), then Try again.",
         steps: ["Steam: right-click Forged Alliance, Properties, Installed Files, Verify integrity of game files.",
           "GOG Galaxy: Manage installation, Verify / Repair.",
-          "Other copies: reinstall; trimmed \"repack\" copies miss files the game needs.",
+          "Disc copy: run its installer again (Repair) and install the game's official patches. Other copies: reinstall; trimmed \"repack\" copies miss files the game needs.",
           "Try again. The missing files are listed above."] },
-      ru: { title: "Не хватает файлов игры", mean: "Forged Alliance найдена, но в её папке нет файлов, нужных игре (список ниже).",
-        tryit: "Steam: проверьте целостность файлов игры и нажмите «Повторить».",
+      ru: { title: "Не хватает файлов игры", mean: "Forged Alliance найдена, но в её папке нет файлов, нужных игре (список ниже).{why}",
+        tryit: "Восстановите игру (Steam: проверка файлов; диск: установщик ещё раз) и нажмите «Повторить».",
         steps: ["Steam: правой кнопкой по Forged Alliance, Свойства, Установленные файлы, Проверить целостность файлов игры.",
           "GOG Galaxy: Управление установкой, Проверить / Восстановить.",
-          "Другие копии: переустановите игру; в урезанных «репаках» нет файлов, нужных игре.",
+          "Копия с диска: запустите её установщик ещё раз (Восстановить) и установите официальные патчи игры. Другие копии: переустановите игру; в урезанных «репаках» нет файлов, нужных игре.",
           "Нажмите «Повторить». Недостающие файлы перечислены выше."] } },
+    "RF-104": { area: "game",
+      en: { title: "This copy of the game can't be used", mean: "The launcher found a copy{foundAt}, but it can't be used: {why}",
+        tryit: "Settings, Your game: Browse, and pick the program of the full Forged Alliance copy.",
+        steps: ["Choose the folder of the full game: it holds bin, gamedata, maps, movies and sounds.",
+          "Steam: Library, Supreme Commander: Forged Alliance, Install. GOG Galaxy: install Forged Alliance.",
+          "Disc copy (retail or localised): install it from the disc, add the official patches, then Settings, Your game, Browse, and pick bin\\ForgedAlliance.exe.",
+          "The launcher never copies or changes the game: it only reads the folder you choose.",
+          "Try again."] },
+      ru: { title: "Эту копию игры нельзя использовать", mean: "Лаунчер нашёл копию{foundAt}, но использовать её нельзя: {why}",
+        tryit: "Настройки, «Ваша игра»: нажмите «Обзор…» и выберите программу полной копии Forged Alliance.",
+        steps: ["Выберите папку полной игры: в ней есть bin, gamedata, maps, movies и sounds.",
+          "Steam: Библиотека, Supreme Commander: Forged Alliance, Установить. GOG Galaxy: установите Forged Alliance.",
+          "Копия с диска (коробочная или локализованная): установите её с диска, добавьте официальные патчи, затем Настройки, «Ваша игра», «Обзор…» и выберите bin\\ForgedAlliance.exe.",
+          "Лаунчер никогда не копирует и не меняет игру: он только читает выбранную вами папку.",
+          "Нажмите «Повторить»."] } },
     "RF-103": { area: "game",
       en: { title: "Game folder can't be read", mean: "A game folder is set, but the launcher can't read it (permissions, or its drive isn't there).",
         tryit: "Choose the folder again in Settings; run the game once from Steam.",
         steps: ["Check that the drive with the game is connected{gameAt}.",
-          "Settings, Your game: choose the folder again (the one that holds bin\\SupremeCommander.exe).",
+          "Settings, Your game: choose the folder again (the one that holds bin\\SupremeCommander.exe or bin\\ForgedAlliance.exe).",
           "Steam: start Forged Alliance once from Steam, then close it.",
           "Try again."] },
       ru: { title: "Нет доступа к папке игры", mean: "Папка игры указана, но лаунчер не может её прочитать (нет прав, или диск отключён).",
         tryit: "Выберите папку заново в настройках; запустите игру один раз из Steam.",
         steps: ["Проверьте, что диск с игрой подключён{gameAt}.",
-          "Настройки, «Ваша игра»: выберите папку заново (ту, где есть bin\\SupremeCommander.exe).",
+          "Настройки, «Ваша игра»: выберите папку заново (ту, где есть bin\\SupremeCommander.exe или bin\\ForgedAlliance.exe).",
           "Steam: запустите Forged Alliance один раз из Steam и закройте.",
           "Нажмите «Повторить»."] } },
     "RF-201": { area: "connection",
@@ -436,9 +453,9 @@ window.RF = (() => {
   // (a fact this PC hasn't given: words that read well in its place)
   const FALLBACK = {
     en: { issuer: "an unknown issuer", launcherDir: "the launcher's folder", exeDir: "the game's build-ui folder", drive: "the launcher's drive", free: "too little",
-      dxcUrl: "the compiler's address (Settings, Downloads)", launcherAt: "", av: "", gameAt: "", needs: "" },
+      dxcUrl: "the compiler's address (Settings, Downloads)", launcherAt: "", av: "", gameAt: "", needs: "", why: "", foundAt: "" },
     ru: { issuer: "неизвестного издателя", launcherDir: "папку лаунчера", exeDir: "папку build-ui игры", drive: "лаунчера", free: "слишком мало",
-      dxcUrl: "адрес компилятора (Настройки, «Загрузки»)", launcherAt: "", av: "", gameAt: "", needs: "" },
+      dxcUrl: "адрес компилятора (Настройки, «Загрузки»)", launcherAt: "", av: "", gameAt: "", needs: "", why: "", foundAt: "" },
   };
   const fill = (s, vars, l) => String(s).replace(/\{(\w+)\}/g, (m, k) => {
     const v = vars && vars[k];
@@ -485,6 +502,26 @@ window.RF = (() => {
       f.drive = space[2].replace(/:$/, "") + ":";
       f.free = sizeWords(space[3]);
       f.needs = l === "ru" ? `, а нужно ${sizeWords(space[1])}` : ` and needs ${space[1]}`;
+    }
+    // (0.23.3: RF-101 / RF-104 details start with a tag, "[first] <folder> is the first ...": what is wrong, in the page's language)
+    const tag = /^\[(\w+)\]\s*([\s\S]*)$/.exec(d);
+    if (tag) {
+      const at = /^(.+?) (?:is the first Supreme Commander|has bin\\)/.exec(tag[2]);
+      const exe = /has bin\\(\S+)/.exec(tag[2]);
+      if (at) f.foundAt = `: ${at[1]}`;
+      const why = {
+        first: { en: "it holds the first Supreme Commander, not Forged Alliance (the two look alike and have the same program name).",
+                 ru: "в ней первая Supreme Commander, а не Forged Alliance (игры похожи и называют программу одинаково)." },
+        nodata: { en: `it has the game's program (bin\\${exe ? exe[1] : "ForgedAlliance.exe"}) but not the game's data (gamedata\\*.scd). It may be a patch, a copy of the program alone, or a trimmed copy.`,
+                  ru: `в ней есть программа игры (bin\\${exe ? exe[1] : "ForgedAlliance.exe"}), но нет данных игры (gamedata\\*.scd). Возможно, это патч, одна программа без данных или урезанная копия.` },
+        nofolder: { en: " The folder you chose isn't there or can't be read.", ru: " Выбранной папки нет, или её нельзя прочитать." },
+      }[tag[1]];
+      if (why) f.why = why[l] || why.en;
+    }
+    // (0.23.3: no language file at all, gamedata\\loc_XX.scd: the game's menus do not come up without one; any language's will do)
+    if (/loc_\*\.scd/.test(d)) {
+      f.why = l === "ru" ? " Нет файла языка (gamedata\\loc_XX.scd, например loc_RU.scd для русской копии или loc_US.scd для английской): без него меню игры не запускаются. Подойдёт файл любого языка."
+        : " The language file is missing (gamedata\\loc_XX.scd, such as loc_US.scd for English or loc_RU.scd for a Russian copy): the game's menus do not start without one. Any language's will do.";
     }
     const cert = /issued by "([^"]+)"/.exec(d);
     if (cert) f.issuer = `"${cert[1]}"`;

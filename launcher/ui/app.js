@@ -188,17 +188,22 @@
   // (2026-12-06, Reforged or Vanilla: the option ReforgedMode of the page or the lobby, `mode`. In Vanilla no Reforged AI, no
   // option marked `reforged`, no value marked "reforged"; vanillaAI is the game's own AI of about a Reforged one's strength)
   const isVanilla = (mode) => mode === "vanilla";
-  const vanillaAI = { reforged_novice: "easy", reforged_apprentice: "medium", reforged: "medium", reforged_advanced: "adaptive", reforged_extreme: "adaptive" };
+  const vanillaAI = { reforged_novice: "easy", reforged_apprentice: "medium", reforged: "medium", reforged_advanced: "adaptive", reforged_extreme: "adaptive", loud: "adaptive" };
   // (0.16.5: the Reforged AI is out for now, data.js `out`: the game's Normal AI is the default, and a seat that names an
   // AI that is out shows and plays the game's own one in its place, `now`)
   const defaultAI = (mode) => "medium";
-  const aiList = (mode) => D.ais.filter((x) => !x.out && (!x.since || buildNo() >= x.since) && !(isVanilla(mode) && x.group === "Reforged"));
+  // (fix-loudsetup, 2026-12-21: `online`: an online lobby's list, without the AIs marked `skirmishOnly` (AI: LOUD: not tested online))
+  const aiList = (mode, online = false) => D.ais.filter((x) => !x.out && (!x.since || buildNo() >= x.since) && !(isVanilla(mode) && x.group === "Reforged") && !(online && x.skirmishOnly));
+  // (the AI a seat of an online lobby gets for a Skirmish-only one: the strongest Reforged level)
+  const onlineAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.skirmishOnly ? "reforged_advanced" : key; };
   const nowAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.out && a.now ? a.now : key; };
   // (0.13.0: the game options this game build has, and of each the values it has: `since: n` / a value's third item)
   const optList = (mode) => D.options.filter((o) => !o.out && (!o.since || buildNo() >= o.since) && !(isVanilla(mode) && o.reforged));
   // (Survival, 2026-12-19: an option marked `needs: [key, value]` is shown only while that other option has that value: the
   // wave settings while Survival is on. `opts` is the page's or the lobby's options.)
-  const optShown = (o, opts) => !o.needs || String((opts || {})[o.needs[0]] ?? (D.options.find((x) => x.key === o.needs[0]) || {}).def) === o.needs[1];
+  // (fix-loudsetup: an option marked `needsAI: key` is shown only while a slot of `slots` has that AI: the LOUD AI's two settings)
+  const optShown = (o, opts, slots) => (!o.needs || String((opts || {})[o.needs[0]] ?? (D.options.find((x) => x.key === o.needs[0]) || {}).def) === o.needs[1])
+    && (!o.needsAI || (slots || []).some((s) => s.kind === "ai" && s.ai === o.needsAI));
   // (the line under the Survival options while it is on: the game turns the enemy AI slots into the wave army)
   const survivalOn = (opts) => String((opts || {}).ReforgedSurvival) === "on" && !isVanilla((opts || {}).ReforgedMode) && optList((opts || {}).ReforgedMode).some((o) => o.key === "ReforgedSurvival");
   const survivalNote = (opts) => survivalOn(opts) ? `<div class="survival-note" data-survnote="1">Survival is on: the enemy AI slots become the wave army. Players, and AIs on a player's team, defend; add at least one AI slot on another team.</div>` : "";
@@ -381,7 +386,7 @@
           : friendsOn.slice(0, 6).map((f) => `<div class="mod-row"><div>${pdot(true)} ${nameLink(f.name)}<div class="faint" style="font-size:12px">${f.lobby ? (f.lobby.in_game ? "In a battle" : `In ${esc(f.lobby.name || "a lobby")}`) : "Online"}</div></div>
               ${f.lobby && !f.lobby.in_game && !f.lobby.locked && !f.lobby.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${f.lobby.id}">Join</button>` : ""}</div>`).join("") + friendActs}</div></div>`;
       const news = (D.updates || []).slice(0, 3).map((n) => `<div class="news-item"><div class="news-date">${esc(n.date)}</div><div><h3>${esc(n.title)}</h3><ul class="news-list">${n.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`).join("");
-      return `${crashed}${crashHtml()}
+      return `${crashed}${extraScdHtml()}${crashHtml()}
       <section class="hero home-hero">
         <div class="hero-copy">
           <div class="kicker">Supreme Commander: Forged Alliance</div>
@@ -453,9 +458,10 @@
             <div class="panel-body" style="padding-bottom:0">${presetsHtml()}</div>
             <div class="panel-body"><table class="slots"><thead><tr><th>Start</th><th>Player</th><th>Faction</th><th>Team</th><th>Colour</th></tr></thead>
               <tbody>${S.slots.map(slotRow).join("")}</tbody></table>
+              ${loudNote()}
               ${S.spectate ? `<div class="spectate-note"><b>You're spectating.</b> You'll see the whole map. In the game, click a player's name in the score list (top right) to see only what they see; click <i>Observer</i> to see everything again. To play, pick yourself in a slot, or press Spectating ✓.</div>` : ""}</div></div>
           <div class="panel"><div class="panel-head"><span class="panel-title">Game options</span></div>
-            <div class="panel-body"><div class="opts">${groups.map((g) => { const rows = optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online && optShown(o, S.options)).map(optField).join(""); return rows || g !== "Survival" ? `<div class="opt-group">${esc(g)}</div>` + rows + (g === "Survival" ? survivalNote(S.options) : "") : ""; }).join("")}</div>
+            <div class="panel-body"><div class="opts">${groups.map((g) => { const rows = optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online && optShown(o, S.options, S.slots)).map(optField).join(""); return rows || g !== "Survival" ? `<div class="opt-group">${esc(g)}</div>` + rows + (g === "Survival" ? survivalNote(S.options) : "") : ""; }).join("")}</div>
               ${restrictHtml(S.options.RestrictedCategories, true, S.options.ReforgedMode)}</div></div>
         </div>
       </div>`;
@@ -602,7 +608,7 @@
       const tabList = (vaultOk ? [["vault", "Mod vault", null]] : []).concat([["yours", "Installed", own.length]]);
       const tabs = `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Mod Vault">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-modtab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>`;
       const bar = window.VaultUpd ? VaultUpd.barHtml() : "";
-      if (here === "vault") return CVault.modsView(tabs + bar + (Api.vaultMods && modVaultHtml(false).trim() ? `<div class="panel" style="margin-bottom:14px"><div class="panel-body">${modVaultHtml(false)}</div></div>` : ""));
+      if (here === "vault") { const sg = signedModCards(); return CVault.modsView(tabs + bar + sg.note, sg.cards); }
       return `${tabs}${bar}${installedModsHtml(own, vaultOk)}`;
     },
 
@@ -633,10 +639,11 @@
           <select id="sizeSel" ${S.fullscreen ? "disabled" : ""}>${["1600x900", "1920x1080", "2304x1253", "2560x1440", "3440x1440", "3840x2160"].map((s) => `<option ${s === S.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">Graphics options (upscaling, frame rate, the remastered looks) are in the game's own Options menu. The units' icons: Options, Interface tab, Strategic Icon Size.</p></div></div>
         <div class="panel wide"><div class="panel-head"><span class="panel-title">Your game</span><span class="tag ${i.ok ? "accent" : "soon"}">${i.ok ? "Found" : "Not found"}</span></div><div class="panel-body">
-          <dl class="kv"><dt>Game folder</dt><dd>${esc(i.gameDir || "Not found")}</dd>${i.gameVersion ? `<dt>Game version</dt><dd>${esc(i.gameVersion)}</dd>` : ""}
+          <dl class="kv"><dt>Game folder</dt><dd>${esc(i.gameDir || "Not found")}</dd>${i.gameVersion ? `<dt>Game version</dt><dd>${esc(i.gameVersion)}</dd>` : ""}${i.ok && i.gameStore ? `<dt>Copy</dt><dd id="gameCopy">${esc(i.gameStore)}</dd>` : ""}${i.ok && i.gameExe ? `<dt>Game program</dt><dd data-no-i18n>bin\\${esc(i.gameExe)}</dd>` : ""}${i.ok && (i.gameLanguages || []).length ? `<dt>Languages</dt><dd data-no-i18n>${esc(i.gameLanguages.join(", "))}</dd>` : ""}
           ${Api.setGameDir ? `<dt>Your own folder</dt><dd><div class="row" style="gap:8px; flex-wrap:wrap">
             <input type="text" id="gameDir" value="${esc(i.setDir || "")}" placeholder="Leave empty: found by itself" style="flex:1; min-width:min(220px, 100%)">
-            <button class="btn" id="useGameDir">Use</button>${i.setDir ? `<button class="btn ghost" id="autoGameDir">Find it again</button>` : ""}</div></dd>` : ""}</dl>
+            <button class="btn" id="useGameDir">Use</button>${Api.gameBrowse ? `<button class="btn" id="browseGameDir">Browse…</button>` : ""}${i.setDir ? `<button class="btn ghost" id="autoGameDir">Find it again</button>` : ""}</div></dd>` : ""}</dl>
+          ${gameWhyErr(i) ? `<p class="faint" id="gameWhy" data-no-i18n style="font-size:12.5px; margin:10px 0 0">${esc(gameWhy(gameWhyErr(i)))}</p>` : ""}
           <p class="faint" style="font-size:12.5px; margin-top:12px">You need your own copy of Supreme Commander: Forged Alliance. The launcher only reads its folder: it never changes or copies the game's files.</p></div></div>
         ${Api.keyImportPreview ? KeyImport.panel(S.keyImport) : ""}
         ${Api.settingsBackup ? SettingsBackup.panel(S.sbk) : ""}
@@ -857,17 +864,53 @@
       img.src = url;
     }
   }
+  // (fix-loudsetup, 2026-12-21) What the Skirmish page says while a slot has "AI: LOUD": the credit, where it plays, and, when this
+  // page can tell from the map's catalog entry (path nodes counted in its save, the starts and the map's size), which slots will
+  // play the Reforged AI Advanced instead (the game's rule, ui/data/loud/audit.lua: no land or amphibious path nodes on the map, or
+  // an army's start less than 50 units from the map's edge). Not shown in Vanilla (the slots there are the game's own AI).
+  // (why the page expects the Reforged AI Advanced in the LOUD slot s, number i: "markers", "edge", or "" when LOUD can play it or the
+  // page can't tell: a catalog made before "nodes" was in it, or a map with no starts known)
+  function loudWhy(s, i) {
+    if (s.kind !== "ai" || s.ai !== "loud" || isVanilla(S.options.ReforgedMode)) return "";
+    const m = mapOf(S.map);
+    if (!m) return "";
+    if (m.nodes === 0) return "markers";
+    if (Array.isArray(m.size) && m.size[0] > 0) {
+      const [w, h] = m.size, p = (m.spots || [])[(s.spot || i + 1) - 1];
+      if (p && p.x !== undefined && p.z !== undefined && Math.min(p.x, p.z, w - p.x, h - p.z) < 50) return "edge";
+    }
+    return "";
+  }
+  // (the same, in the slot's own cell: one short line under the choice)
+  function loudSlotNote(s, i) {
+    const why = loudWhy(s, i);
+    return why === "markers" ? `<div class="faint" data-loud-slot-note="markers" style="font-size:12px; margin-top:4px">No AI path markers on this map: the Reforged AI (Advanced) plays this slot.</div>`
+      : why === "edge" ? `<div class="faint" data-loud-slot-note="edge" style="font-size:12px; margin-top:4px">Start too near the map's edge: the Reforged AI (Advanced) plays this slot.</div>` : "";
+  }
+  function loudNote() {
+    const mine = S.slots.map((s, i) => [s, i]).filter(([s]) => s.kind === "ai" && s.ai === "loud");
+    if (!mine.length || isVanilla(S.options.ReforgedMode)) return "";
+    const lines = [];
+    const starts = (why) => mine.filter(([s, i]) => loudWhy(s, i) === why).map(([s, i]) => s.spot || i + 1).join(", ");
+    if (starts("markers")) lines.push(`Start ${starts("markers")}: this map has no AI path markers, so the Reforged AI (Advanced) will play it instead of LOUD.`);
+    if (starts("edge")) lines.push(`Start ${starts("edge")}: within 50 units of the map's edge, so the Reforged AI (Advanced) will play it instead of LOUD.`);
+    return `<div class="spectate-note" data-loud-ai-note="1"><div><b>AI: LOUD</b></div>
+      <div data-loud-credit="1">LOUD AI by Sprouto and the LOUD team, used with permission.</div>
+      <div>Reforged games only. It plays only on maps with AI path markers and from starts at least 50 units from the map's edge; on any other map the Reforged AI (Advanced) plays that slot instead. Its two settings, LOUD AI Strength and LOUD AI Adaptive, are in Game options.</div>
+      ${lines.map((l) => `<div class="loud-ai-fallback" data-loud-fallback="1">${esc(l)}</div>`).join("")}</div>`;
+  }
   function slotRow(s, i) {
     const aiGroups = [...new Set(aiList(S.options.ReforgedMode).map((a) => a.group))];
-    const who = `<select data-slot="${i}" data-field="who">
+    const loudHere = s.kind === "ai" && s.ai === "loud";
+    const who = `<select data-slot="${i}" data-field="who"${loudHere ? ` title="${esc((D.ais.find((a) => a.key === "loud") || {}).help || "")}"` : ""}>
       <option value="human" ${s.kind === "human" ? "selected" : ""}>${esc(S.playerName)} (you)</option>
-      ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(S.options.ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${s.kind === "ai" && s.ai === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
+      ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(S.options.ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${s.kind === "ai" && s.ai === a.key ? "selected" : ""}${a.help ? ` title="${esc(a.help)}"` : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
       <option value="open" ${s.kind === "open" ? "selected" : ""}>Open</option></select>`;
     const off = s.kind === "open" ? "style=\"opacity:.35; pointer-events:none\"" : "";
     const facs = `<div class="factions" ${off}>${facButtons(s.faction, (f) => `data-slot="${i}" data-faction="${f.id}"`)}</div>`;
     const team = `<select data-slot="${i}" data-field="team" ${off}>${["FFA", "1", "2", "3", "4"].map((t, k) => `<option value="${k}" ${s.team === k ? "selected" : ""}>${k ? "Team " + t : t}</option>`).join("")}</select>`;
     const sw = `<button class="swatch" data-slot="${i}" data-swatch="1" style="background:${D.colors[s.color - 1]}" ${off} title="Colour"></button>`;
-    return `<tr data-row="${i}" class="${i === selected() ? "sel" : ""}"><td class="spot">${s.spot}</td><td>${who}</td><td>${facs}</td><td style="width:110px">${team}</td><td style="width:50px; position:relative">${sw}</td></tr>`;
+    return `<tr data-row="${i}" class="${i === selected() ? "sel" : ""}"><td class="spot">${s.spot}</td><td>${who}${loudSlotNote(s, i)}</td><td>${facs}</td><td style="width:110px">${team}</td><td style="width:50px; position:relative">${sw}</td></tr>`;
   }
   // Units that can't be built (the option RestrictedCategories, ui/unit-manager.js). A Reforged game: what is restricted,
   // and the Unit Manager (U4: 93 presets and a grid of every unit); a Vanilla game: its 16 presets as chips, lit when that
@@ -1696,9 +1739,11 @@
     if (t.id === "openMods") return openMods(t.dataset.for === "lobby" ? "lobby" : "skirmish");
     if (t.id === "modsRescan") return rescanMods(t);
     if (t.dataset.gomods) { const d = $("#modsDialog"); if (d && d.open) d.close(); return go("mods"); }
+    if (t.id === "extraScdRecheck") { t.disabled = true; S.install = await Api.install(); return render(); }
     if (t.id === "refreshMaps") return refreshMaps(t);
     if (t.dataset.log) return showLog(t.dataset.log);
     if (t.id === "useGameDir") return setGameDir($("#gameDir").value);
+    if (t.id === "browseGameDir") return browseGameDir();
     if (t.id === "autoGameDir") return setGameDir("");
     if (t.id === "copySession") { navigator.clipboard?.writeText($("#launchSession").textContent); return toast("Session copied"); }
   });
@@ -2300,14 +2345,14 @@
       ? (x.seat_name || "Player") + (x.user ? (x.user !== x.seat_of ? ` · played by ${sitter || "?"}` : "") + (own ? " (you)" : "") : " · empty seat")
       : x.kind === "player" ? (sitter || "Player") + (own ? " (you)" : "") : x.kind === "ai" ? aiName(nowAI(x.ai)) : x.kind === "closed" ? "Closed" : "Open";
     const mode = (l.setup.options || {}).ReforgedMode;
-    const aiGroups = [...new Set(aiList(mode).map((a) => a.group))];
+    const aiGroups = [...new Set(aiList(mode, true).map((a) => a.group))];
     const free = resume ? x.kind === "player" && !x.user : x.kind === "open";
     const sit = free && !starting ? `<button class="btn ghost tiny" data-ltake="${x.spot}">Sit here</button>` : "";
     if (resume) host = false;  // (nothing of a resumed game's armies is the host's to change)
     const ncol = army ? D.colors[(x.color || 1) - 1] || "" : "";  // (PR-106: the name in the colour chosen)
     const name = host && !starting ? `<select class="${cnCls(ncol)}"${cnSty(ncol)} data-lslot="${i}" data-lfield="who" aria-label="Start ${x.spot}: who plays">
         ${x.kind === "player" ? `<option value="keep" selected>${esc(who)}</option>` : ""}
-        ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(mode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${x.kind === "ai" && nowAI(x.ai) === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
+        ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(mode, true).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${x.kind === "ai" && nowAI(x.ai) === a.key ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
         <option value="open" ${x.kind === "open" ? "selected" : ""}>${x.kind === "player" ? "Open (they watch)" : "Open"}</option>
         <option value="closed" ${x.kind === "closed" ? "selected" : ""}>Closed</option>
         ${army ? `<optgroup label="Move to start">${l.setup.slots.map((y, j) => (j === i ? "" : `<option value="move:${y.spot}">Move to start ${y.spot}${isArmy(y) ? " (swap)" : ""}</option>`)).join("")}</optgroup>` : ""}</select>`
@@ -2594,10 +2639,24 @@
         <div class="mp-head-right"><span class="faint mp-who" id="onlineWho"></span>${host}</div></div>
       <div id="mpBanner">${mpBannerHtml()}</div>${body}`;
   }
+  // ([gamecode4] .scd files in the game's gamedata folder that the game doesn't ship (the launcher's install call lists them, read
+  // only): a mod copied there makes this PC's game code differ, and online starts are refused. Said on Home and Multiplayer, with
+  // what to do; a button reads the folder again. Nothing is changed in the game's folder.)
+  function extraScdHtml() {
+    const x = (S.install && S.install.extraScd) || [];
+    if (!x.length) return "";
+    const cap = x.some((n) => /cap/i.test(n));
+    return `<div class="mp-banner warn" id="extraScd" role="alert"><b>Extra files in your game's gamedata folder</b>
+      <span>These .scd files are not part of Forged Alliance:</span><span class="extra-scd" data-no-i18n>${x.map(esc).join(", ")}</span>
+      <span class="faint">A mod copied into the game's own folder stops online games from starting ("the game code differs"). Move the files out of the gamedata folder, to your Desktop for example, then check again.</span>
+      ${cap ? `<span class="faint">Reforged has its own Unit cap option in the lobby, so a unit cap mod isn't needed.</span>` : ""}
+      <button type="button" class="btn tiny" id="extraScdRecheck">Check again</button></div>`;
+  }
   // (above the list: back to the player's lobby, the server out of reach, the game not ready here, a battle to rejoin)
   function mpBannerHtml() {
     const o = S.online || {};
     const out = [];
+    if (S.mp.tab !== "lan") out.push(extraScdHtml());
     if (inLobby() && S.mpBrowse) out.push(`<div class="mp-banner"><span>You're in the lobby <b data-no-i18n>${esc(o.lobby.name || "")}</b>.</span><button type="button" class="btn primary tiny" id="mpBackLobby">Back to your lobby</button></div>`);
     if (o.user && S.lobbiesError && S.mp.tab !== "lan") out.push(`<div class="mp-banner warn" id="mpUnreachable" role="alert"><b>The game server can't be reached.</b><span>Skirmish and LAN games still work. Trying again every few seconds.</span></div>`);
     const e = onlineEngine();
@@ -3104,7 +3163,7 @@
       fitSlots();
       // (flow fields, 2026-12-09: offlineOnly, the Skirmish page's options without the Skirmish-only ones)
       const setup = { options: offlineOnly(S.options), mods: modsOn().map(lobbyModEntry),
-        slots: S.slots.map((s) => ({ kind: s.kind, ai: s.ai, faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color })) };
+        slots: S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color })) };
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
     } else if (what.rejoin !== undefined) {  // (0.13.0: back into a battle under way)
@@ -5711,6 +5770,46 @@
     return `<div class="lbl">From the vault${V.free != null ? ` <span class="faint" style="font-weight:400; text-transform:none; letter-spacing:0">· ${esc(mbOf(V.free))} free where your mods are</span>` : ""}</div>
       ${V.mods.map(row).join("")}<div style="height:12px"></div>`;
   }
+  // (vaultpolish1, 2026-12-21) The mods the update manifest lists (Total Mayhem) on the Mod Vault page, as cards of the same layout as the
+  // community vault's (picture, name, version, maker, size, credit lines, buttons). Their data is still the manifest's (signed, fetched from
+  // the project's own release; nothing about install, update or the lobby's "Get it from the vault" changes: the buttons carry the same
+  // data-vaultget / data-vaultremove / data-vaultcancel); the picture is shipped with the launcher (D.vaultModPics, by folder). A mod the
+  // community vault also lists (same uid) is shown only there.
+  function signedModCards() {
+    if (!Api.vaultMods) return { cards: [], note: "" };
+    const V = S.modVault;
+    if (!V) return { cards: [], note: "" };
+    if (!V.ok) return { cards: [], note: `<p class="faint" style="font-size:12.5px; margin:0 0 10px" role="status">The mods the Reforged team publishes can't be reached now${V.error ? ` (${esc(plainError(V.error, ""))})` : ""}. Try again in a moment.</p>` };
+    const q = ((window.CVault && CVault.state.modSearch) || "").trim().toLowerCase();
+    const community = (window.CVault && CVault.state.mods) || [];
+    const job = S.modJob && S.modJob.running ? S.modJob : null;
+    const pics = D.vaultModPics || {};
+    const maker = (a) => String(a || "").split(/[;(]/)[0].trim();
+    const card = (v) => {
+      const mine = job && job.folder === v.folder;
+      const remove = v.state === "installed" || v.state === "update" ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Out of your mods folder and deleted: the vault has it whenever you want it again">Remove</button>` : "";
+      const act = mine ? `<button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button>`
+        : v.state === "absent" ? `<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>${v.cached ? "Resume" : "Install"}</button>`
+        : v.state === "update" ? `${remove}<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>Update</button>`
+        : v.state === "installed" ? `${remove}<span class="tag accent">You have it</span>` : "";
+      const note = v.state === "in_the_way" ? `<div class="mod-warn">Your mods folder has another folder named ${esc(v.folder)}: move it out to install this one.</div>`
+        : v.state === "update" ? `<div class="mod-warn">You have an older version: Update replaces it.</div>` : "";
+      const bar = mine ? `<div class="vault-progress"><span class="vault-bar" data-vaultbar="${esc(v.folder)}"><i style="width:${vaultPct(job)}%"></i></span><span class="vault-job-text faint">${esc(vaultJobText(job))}</span></div>` : "";
+      const img = pics[v.folder] ? `<img loading="lazy" src="${esc(pics[v.folder])}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg'}))">` : `<div class="noimg"></div>`;
+      const src = v.source ? String(v.source) : "";
+      return `<div class="vault-map vm-mod panel" data-vaultmod="${esc(v.folder)}"><div class="vm-img">${img}</div>
+        <div class="vm-body"><b data-no-i18n>${esc(v.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(v.version)}</span>
+          <div class="faint" style="font-size:12px"><span data-no-i18n>${esc(maker(v.authors))}</span> · ${esc(mbOf(v.bytes))} to download · ${esc(mbOf(v.unpacked))} on disk</div>
+          ${window.CVault ? CVault.creditBlock(v.authors, v.licence, src) : ""}
+          <div style="font-size:12px; margin-top:2px"><span class="tag accent">Reforged edition</span>${v.licence ? ` <span class="tag accent" data-no-i18n>${esc(v.licence)}</span>` : ""}</div>
+          ${v.description ? `<div style="font-size:12.5px; margin-top:4px" data-no-i18n>${esc(v.description)}</div>` : ""}
+          ${note}
+          <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${act}</div>${bar}</div></div>`;
+    };
+    const list = (V.mods || []).filter((v) => !community.some((c) => c.uid === v.uid))
+      .filter((v) => !q || [v.name, v.authors, v.description].some((x) => String(x || "").toLowerCase().includes(q)));
+    return { cards: list.map(card), note: "" };
+  }
   function modsHtml() {
     const lobby = S.modsFor === "lobby" && inLobby();
     const host = lobby && lobbyHost() && !S.online.lobby.starting && !S.online.running && !S.online.lobby.setup.resume;
@@ -5815,9 +5914,32 @@
     drawMods();
   }
 
+  // (0.23.3) Why the game is not usable, in the page's language: what it means and what to try (errors.js), for Settings' Your game
+  // (the folder just tried and refused, else the saved one gone bad, else why none was found)
+  function gameWhyErr(i) {
+    const e = S.gameTried || i.setError || (!i.ok && i.error) || "";
+    return coded(e) ? e : "";
+  }
+  function gameWhy(err) {
+    const p = RF.parse(err);
+    const f = RF.facts(p.code, p.detail, window.Problems && Problems.factsNow());
+    return `${RF.mean(p.code, f)} ${RF.tryit(p.code, f)}`;
+  }
+  async function browseGameDir() {
+    const r = await Api.gameBrowse().catch(() => null);
+    if (r && r.ok && r.path) {
+      const box = $("#gameDir");
+      if (box) box.value = r.path;
+      await setGameDir(r.path);
+    }
+  }
   async function setGameDir(dir) {
     const r = await Api.setGameDir(dir);
-    if (!r.ok) return toast(plainError(r.error, "Not saved"), 6000);
+    if (!r.ok) {
+      if (coded(r.error)) { S.gameTried = r.error; render(); }   // (0.23.3: why, under the box, whatever the problem window did before)
+      return toast(plainError(r.error, "Not saved"), 6000);
+    }
+    S.gameTried = "";
     [S.install, S.engines] = await Promise.all([Api.install(), Api.engines()]);
     render();
     toast(dir ? "Game folder saved" : "The launcher finds the game by itself again");

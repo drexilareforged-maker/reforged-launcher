@@ -17,6 +17,38 @@ use std::time::Duration;
 pub struct Api {
     base: String,
     agent: ureq::Agent,
+    /// (0.23.3) the pauses before each further try of a request whose secure start was cut (see `retry_tls_start`)
+    start_waits: Vec<Duration>,
+}
+
+/// (0.23.3) The pauses before the 2nd and 3rd try of a request whose secure connection was cut before it was made.
+pub const START_WAITS: [Duration; 2] = [Duration::from_millis(400), Duration::from_millis(1200)];
+
+/// (0.23.3) Whether a failure is the secure connection cut before it was made ("Connection Failed: tls connection init failed:
+/// unexpected end of file": the server's end, a router or a filter dropped the first bytes; a reset; a time-out) and not the
+/// certificate (RF-203) or the other end's alert. Nothing of the request had been sent, so it may be sent again, whatever its
+/// method.
+pub fn tls_start_cut(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Transport(t) => {
+            t.kind() == ureq::ErrorKind::ConnectionFailed && t.message() == Some("tls connection init failed") && transport_code(t) == "RF-202"
+        }
+        _ => false,
+    }
+}
+
+/// (0.23.3) `send` run again after each pause of `waits` while the secure start is cut (a new request each time: `send` builds
+/// it). The other failures, the answers of the server and the last try's failure come back as they are. Every path that
+/// reaches our server or a download's host goes through this (calls, files, uploads, the vault's downloads): the lobby's
+/// view, the vault and the updates showed "tls connection init failed" at the first cut, with no second try, until 0.23.2.
+pub fn retry_tls_start<F: FnMut() -> Result<ureq::Response, ureq::Error>>(waits: &[Duration], mut send: F) -> Result<ureq::Response, ureq::Error> {
+    for w in waits {
+        match send() {
+            Err(e) if tls_start_cut(&e) => std::thread::sleep(*w),
+            r => return r,
+        }
+    }
+    send()
 }
 
 #[derive(Debug)]
@@ -381,7 +413,13 @@ impl Api {
         } else if !local(&base) {
             return Err("the server must be reached over HTTPS".into());
         }
-        Ok(Api { base, agent: b.build() })
+        Ok(Api { base, agent: b.build(), start_waits: START_WAITS.to_vec() })
+    }
+
+    /// (0.23.3) The same, with other pauses between the tries of a cut secure start (the tests'; none: one try)
+    pub fn with_start_waits(mut self, waits: &[Duration]) -> Api {
+        self.start_waits = waits.to_vec();
+        self
     }
 
     /// (launcher 0.18.3) A public route: `base` "https://..." checked against the public certificate authorities (as a
@@ -397,7 +435,7 @@ impl Api {
                 b = b.proxy(p);
             }
         }
-        Ok(Api { base, agent: b.build() })
+        Ok(Api { base, agent: b.build(), start_waits: START_WAITS.to_vec() })
     }
 
     /// The same agent, not following redirects (the report's hops)
@@ -406,7 +444,7 @@ impl Api {
         if let Some(p) = proxy.and_then(|p| ureq::Proxy::new(p).ok()) {
             b = b.proxy(p);
         }
-        Api { base: self.base.clone(), agent: b.build() }
+        Api { base: self.base.clone(), agent: b.build(), start_waits: Vec::new() }
     }
 
     pub fn base(&self) -> &str {
@@ -440,11 +478,13 @@ impl Api {
 
     /// A JSON call: Ok(the answer), Err(the server's own reason, or why it couldn't be reached).
     pub fn call(&self, method: &str, path: &str, token: Option<&str>, body: Option<&Value>) -> Result<Value, String> {
-        let r = self.request(method, path, token);
-        Self::answer(match body {
-            Some(b) => r.send_json(b.clone()),
-            None => r.call(),
-        })
+        Self::answer(retry_tls_start(&self.start_waits, || {
+            let r = self.request(method, path, token);
+            match body {
+                Some(b) => r.send_json(b.clone()),
+                None => r.call(),
+            }
+        }))
     }
 
     /// (lobby8) A JSON call that is tried again while the CONNECTION fails: a TLS handshake cut ("tls connection init
@@ -489,12 +529,12 @@ impl Api {
     }
 
     pub fn post_bytes(&self, path: &str, token: &str, bytes: &[u8]) -> Result<Value, String> {
-        Self::answer(self.request("POST", path, Some(token)).set("Content-Type", "application/octet-stream").send_bytes(bytes))
+        Self::answer(retry_tls_start(&self.start_waits, || self.request("POST", path, Some(token)).set("Content-Type", "application/octet-stream").send_bytes(bytes)))
     }
 
     /// A GET of bytes (a live replay's part, a map's preview): the bytes and the answer's headers `want` (lower case).
     pub fn get_bytes(&self, path: &str, token: Option<&str>, want: &[&str]) -> Result<(Vec<u8>, Vec<String>), String> {
-        let r = self.request("GET", path, token).call();
+        let r = retry_tls_start(&self.start_waits, || self.request("GET", path, token).call());
         let r = match r {
             Ok(r) => r,
             Err(e) => return Err(fail_text(e)),
@@ -517,11 +557,13 @@ impl Api {
     pub fn download_from(&self, path: &str, token: Option<&str>, to: &Path, resume: bool, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<[u8; 32], String> {
         let part = to.with_extension("part");
         let have = if resume { std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0) } else { 0 };
-        let mut req = self.request("GET", path, token);
-        if have > 0 {
-            req = req.set("Range", &format!("bytes={}-", have));
-        }
-        let r = match req.call() {
+        let r = match retry_tls_start(&self.start_waits, || {
+            let mut req = self.request("GET", path, token);
+            if have > 0 {
+                req = req.set("Range", &format!("bytes={}-", have));
+            }
+            req.call()
+        }) {
             Ok(r) => r,
             // (a part that is already whole, or isn't this file's: started again)
             Err(ureq::Error::Status(416, _)) if have > 0 => {
@@ -762,5 +804,129 @@ mod tests {
         t.join().unwrap();
         assert_eq!((e.as_str(), n), ("Sign in first.", 0));
         assert!(retryable("RF-202|x") && retryable("RF-205|x") && !retryable("RF-203|x") && !retryable("Sign in first."));
+    }
+    // [fixlaunch] (0.23.3) Every path to our server is tried again while the secure start is cut ("Connection Failed: tls
+    // connection init failed: unexpected end of file", the lobby view's report 12-19): a stand-in secure server on this PC
+    // (its own certificate, pinned as ours is) cuts the first connections at once or after a slow wait, then answers. A call
+    // (GET, and a POST whose body arrives once), a file's bytes, an upload and a download all get through; a start that stays
+    // cut gives up with its code after the three tries; another certificate is not tried again.
+    enum Conn {
+        Cut,
+        Slow,
+        Serve,
+    }
+
+    // The stand-in: one secure connection per entry of `plan`, in order; returns its port, the pin of its certificate, and the
+    // thread (it returns the bodies it received).
+    fn stand_in(plan: Vec<Conn>) -> (u16, String, std::thread::JoinHandle<Vec<usize>>) {
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+        use std::io::{BufRead, BufReader};
+        let ck = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
+        let der = ck.cert.der().to_vec();
+        let pin: String = Sha256::digest(&der).iter().map(|b| format!("{:02x}", b)).collect();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.key_pair.serialize_der()));
+        let cfg = Arc::new(
+            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![rustls::pki_types::CertificateDer::from(der)], key)
+                .unwrap(),
+        );
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let mut bodies = Vec::new();
+            for what in plan {
+                let (tcp, _) = l.accept().unwrap();
+                match what {
+                    Conn::Cut => drop(tcp),
+                    Conn::Slow => {
+                        std::thread::sleep(Duration::from_millis(700));
+                        drop(tcp);
+                    }
+                    Conn::Serve => {
+                        let conn = rustls::ServerConnection::new(cfg.clone()).unwrap();
+                        let mut tls = rustls::StreamOwned::new(conn, tcp);
+                        let mut len = 0usize;
+                        {
+                            let mut r = BufReader::new(&mut tls);
+                            loop {
+                                let mut line = String::new();
+                                match r.read_line(&mut line) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) => {}
+                                }
+                                if line == "\r\n" {
+                                    break;
+                                }
+                                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                                    len = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                            let mut body = vec![0u8; len];
+                            let _ = r.read_exact(&mut body);
+                        }
+                        bodies.push(len);
+                        let j = "{\"ok\":true}";
+                        let _ = tls.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}", j.len(), j).as_bytes());
+                        let _ = tls.flush();
+                        tls.conn.send_close_notify();
+                        let _ = tls.flush();
+                    }
+                }
+            }
+            bodies
+        });
+        (port, pin, t)
+    }
+
+    #[test]
+    fn secure_start_is_tried_again_everywhere() {
+        let waits = [Duration::from_millis(20), Duration::from_millis(20)];
+        let api = |port: u16, pin: &str| Api::with(&format!("https://127.0.0.1:{}", port), pin, Duration::from_secs(3), Duration::from_secs(5)).unwrap().with_start_waits(&waits);
+        // a call: cut at once, cut after a slow wait, then the answer
+        let (port, pin, t) = stand_in(vec![Conn::Cut, Conn::Slow, Conn::Serve]);
+        let began = std::time::Instant::now();
+        let v = api(port, &pin).call("GET", "/api/v1/lobbies/267/view", Some("token"), None).unwrap();
+        assert_eq!(v["ok"], true);
+        assert!(began.elapsed() >= Duration::from_millis(700), "the slow start was waited for");
+        assert_eq!(t.join().unwrap(), vec![0]);
+        // a POST: its body arrives once, whole
+        let (port, pin, t) = stand_in(vec![Conn::Cut, Conn::Serve]);
+        let body = serde_json::json!({ "name": "x", "text": "y" });
+        api(port, &pin).call("POST", "/api/v1/signin", None, Some(&body)).unwrap();
+        assert_eq!(t.join().unwrap(), vec![body.to_string().len()]);
+        // a file's bytes, an upload, and a download
+        let (port, pin, t) = stand_in(vec![Conn::Cut, Conn::Serve, Conn::Cut, Conn::Cut, Conn::Serve]);
+        let a = api(port, &pin);
+        let (bytes, _) = a.get_bytes("/api/v1/maps/1/preview", Some("token"), &[]).unwrap();
+        assert_eq!(bytes, b"{\"ok\":true}");
+        a.post_bytes("/api/v1/lobbies/1/save", "token", &[7u8; 100]).unwrap();
+        assert_eq!(t.join().unwrap(), vec![0, 100]);
+        let (port, pin, t) = stand_in(vec![Conn::Slow, Conn::Serve]);
+        let to = std::env::temp_dir().join(format!("sc64-tls-{}.bin", std::process::id()));
+        api(port, &pin).download("/api/v1/replays/1/file", Some("token"), &to, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"{\"ok\":true}");
+        let _ = std::fs::remove_file(&to);
+        t.join().unwrap();
+        // (what it was until 0.23.2, for the record: no second try, the report's own words)
+        let (port, pin, t) = stand_in(vec![Conn::Cut, Conn::Serve]);
+        let e = api(port, &pin).with_start_waits(&[]).call("GET", "/api/v1/lobbies/267/view", Some("token"), None).unwrap_err();
+        assert!(e.starts_with("RF-202|the server can't be reached: https://127.0.0.1:") && e.contains("Connection Failed: tls connection init failed"), "{}", e);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port)).map(drop);
+        let _ = t.join();
+        // a start that stays cut: three tries, the code kept
+        let (port, pin, t) = stand_in(vec![Conn::Cut, Conn::Cut, Conn::Cut]);
+        let e = api(port, &pin).call("GET", "/api/v1/lobbies/267/view", Some("token"), None).unwrap_err();
+        assert_eq!(code_of(&e), Some("RF-202"), "{}", e);
+        assert!(e.contains("tls connection init failed"), "{}", e);
+        assert!(t.join().unwrap().is_empty());
+        // another certificate than the pinned one: refused at once (RF-203), one connection only
+        let (port, _, t) = stand_in(vec![Conn::Serve]);
+        let e = api(port, &"00".repeat(32)).call("GET", "/api/v1/info", None, None).unwrap_err();
+        assert_eq!(code_of(&e), Some("RF-203"), "{}", e);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port)).map(drop); // (lets the stand-in's one accept end if the client never came)
+        let _ = t.join();
     }
 }

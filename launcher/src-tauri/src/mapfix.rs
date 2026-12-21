@@ -547,4 +547,30 @@ mod tests {
         assert!(fs::read_dir(&work).map(|r| r.count()).unwrap_or(0) == 0, "nothing left in the work folder");
         let _ = fs::remove_dir_all(&root);
     }
+
+    // [fixlaunch] (0.23.3) A maps folder whose path has Cyrillic letters (a Cyrillic user name, a OneDrive "Документы"), a map
+    // folder and a zip with Cyrillic names: put in order as any other (nothing garbled, nothing left behind).
+    #[test]
+    fn cyrillic_maps_folder() {
+        let root = std::env::temp_dir().join(format!("sc64-mapfix-\u{418}\u{432}\u{430}\u{43d}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let docs = root.join("OneDrive").join("\u{414}\u{43e}\u{43a}\u{443}\u{43c}\u{435}\u{43d}\u{442}\u{44b}");
+        let maps = docs.join("My Games").join("Gas Powered Games").join("Supreme Commander Forged Alliance").join("maps");
+        let (game, work, state) = (root.join("game"), root.join("work"), root.join("state.json"));
+        fs::create_dir_all(&maps).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        let cyr = "\u{41a}\u{430}\u{440}\u{442}\u{430}_\u{442}\u{435}\u{441}\u{442}";
+        // a map put in a folder inside a folder, with a Cyrillic name
+        map(&maps.join("\u{43d}\u{430}\u{431}\u{43e}\u{440}").join(format!("{}.v0001", cyr)), cyr, &format!("{}.v0001", cyr));
+        // a zip (Cyrillic file name, Cyrillic folder inside)
+        let scen = format!("ScenarioInfo = {{ name = 'zk', type = 'skirmish', map = '/maps/zk.v0002/zk.scmap', save = '/maps/zk.v0002/zk_save.lua', script = '/maps/zk.v0002/zk_script.lua' }}");
+        zip_of(&maps.join(format!("{}.zip", cyr)), &[("zk.v0002/zk_scenario.lua", scen.as_bytes()), ("zk.v0002/zk.scmap", b"Map\x1a"), ("zk.v0002/zk_save.lua", b""), ("zk.v0002/zk_script.lua", b"")]);
+        let t = tidy(&maps, &game, &state, &work);
+        assert!(maps.join(format!("{}.v0001", cyr)).join(format!("{}_scenario.lua", cyr)).is_file(), "{:?} {:?}", t.notes, t.problems);
+        assert!(maps.join("zk.v0002").join("zk_scenario.lua").is_file(), "{:?} {:?}", t.notes, t.problems);
+        assert!(t.problems.is_empty(), "{:?}", t.problems);
+        let names: Vec<String> = fs::read_dir(&maps).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.contains('?') && !n.contains('\u{fffd}')), "{:?}", names);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

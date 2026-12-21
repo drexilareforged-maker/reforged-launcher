@@ -148,6 +148,10 @@ window.CVault = (() => {
   const formFor = (which) => (which === "mod" ? st.share : S().share);
 
   // ---- an item's own line on a card ----
+  // (vaultpolish1) The credit lines of a card, for an item that is not in the community vault's list (a mod from the update manifest)
+  function creditBlock(author, licence, source) {
+    return `<div class="faint" style="font-size:12px; margin-top:2px">${author ? `<div><span>Original author:</span> <b data-no-i18n>${esc(author)}</b></div>` : ""}${licence ? `<div><span>Licence:</span> <span data-no-i18n>${esc(licence)}</span></div>` : ""}${source ? `<div><span>Source:</span> <span data-no-i18n style="user-select:text; word-break:break-all">${esc(source)}</span> <button type="button" class="btn ghost tiny" data-cv="copylink" data-url="${esc(source)}">Copy the link</button></div>` : ""}</div>`;
+  }
   function sharedLine(v) {
     const leave = v.permission === "allowed" ? ` · <span>Author's leave:</span> <span data-no-i18n>${esc(v.note)}</span>` : "";
     const lic = v.licence ? ` · <span class="tag accent" data-no-i18n>${esc((info().licences.find((x) => x.id === v.licence) || { name: v.licence }).name)}</span>` : "";
@@ -161,8 +165,11 @@ window.CVault = (() => {
   const statusTag = (v) => (v.status !== "approved" ? `<span class="tag ${v.status === "pending" ? "gold" : "warn"}">${esc(STATUS_TEXT[v.status] || v.status)}${v.status === "rejected" && v.review ? ` <span data-no-i18n>${esc(v.review)}</span>` : ""}</span>` : "");
 
   // ---- the Community mods tab ----
-  function modsView(tabs) {
+  // (vaultpolish1) `extra`: cards of the mods the update manifest lists (Total Mayhem), drawn by app.js in this same card layout; they come
+  // first in the grid and are filtered by the same search box
+  function modsView(tabs, extra) {
     const list = st.mods, s = S();
+    const exCards = (extra || []).join("");
     const have = (v) => (s.mods || []).some((m) => m.uid === v.uid && String(m.version) === String(v.version_text || v.version));
     const upd = (v) => (window.VaultUpd ? VaultUpd.updateFor("mod", v.id) : null);
     const pic = (v) => (st.modPreviews[v.id] ? `<img loading="lazy" src="${esc(st.modPreviews[v.id])}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg'}))">` : `<div class="noimg"></div>`);
@@ -178,9 +185,9 @@ window.CVault = (() => {
     return `${tabs}<p class="ph-note">${introMods()}</p>
       <div class="filters"><input type="search" id="cvModSearch" placeholder="Search the vault" value="${esc(st.modSearch)}"></div>
       ${panels("mod")}
+      ${exCards || (list && list.length) ? `<div class="vault-grid">${exCards}${list ? list.map(card).join("") : ""}</div>` : ""}
       ${!list ? (st.modsError ? `<p class="gen-hint bad" style="color:var(--warn)">${esc(modsErrorText(st.modsError))}</p>` : `<p class="faint">Looking in the mod vault…</p>`)
-        : !list.length ? `<div class="empty"><b>${st.modSearch ? "No mod matches" : "No mods in the vault yet"}</b><div class="faint">${st.modSearch ? "Try another name." : canShare() ? "Share a mod you made, or one whose author allows it, from Your mods below." : "Mods will show here once the Reforged team has added some."}</div></div>`
-        : `<div class="vault-grid">${list.map(card).join("")}</div>`}
+        : !list.length && !exCards ? `<div class="empty"><b>${st.modSearch ? "No mod matches" : "No mods in the vault yet"}</b><div class="faint">${st.modSearch ? "Try another name." : canShare() ? "Share a mod you made, or one whose author allows it, from Your mods below." : "Mods will show here once the Reforged team has added some."}</div></div>` : ""}
       ${shareFormHtml()}${ownModsHtml()}`;
   }
 
@@ -558,5 +565,5 @@ window.CVault = (() => {
     }
   }
 
-  return { init, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
+  return { init, creditBlock, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
 })();

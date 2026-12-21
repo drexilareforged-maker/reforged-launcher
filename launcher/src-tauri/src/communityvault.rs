@@ -412,7 +412,7 @@ pub(crate) fn mod_share(root: &Path, req: &Value) -> Result<Value, String> {
     fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&tmp);
     let mut c = Command::new(crate::diag::tar_exe());
-    c.arg("-a").arg("-c").arg("-f").arg(&tmp).arg("-C").arg(&mods).arg(&folder);
+    c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(&mods)).arg(&folder);
     let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
     if !o.status.success() {
         return Err(format!("The mod couldn't be zipped: {}", crate::diag::text_of(&o.stderr).trim()));
