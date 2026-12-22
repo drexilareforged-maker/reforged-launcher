@@ -41,11 +41,12 @@ window.LAUNCHER_DATA = {
     { key: "reforged", name: "Reforged AI: Intermediate", group: "Reforged", since: 51 },
     { key: "reforged_advanced", name: "Reforged AI: Advanced", group: "Reforged", since: 51 },
     // (fix-loudsetup, 2026-12-21; game ui-79 has it) The LOUD AI, as the game's own lobby lists it: its code is in the game (/moho64ui/loud/),
-    // started by the key "loud" in Reforged games only (Vanilla: the game's Adaptive AI; a map without AI path markers, or a start less
-    // than 50 units from the map's edge: the Reforged AI Advanced). `skirmishOnly`: Skirmish only, the online lobbies never offer it
-    // (LOUD online is untested; app.js aiList, onlineAI, api.js fromLobby). Its two options are below (needsAI).
-    { key: "loud", name: "AI: LOUD", group: "Reforged", since: 79, skirmishOnly: true,
-      help: "The LOUD project's AI, for Reforged: it builds several bases, keeps a strong economy and attacks in waves. Its strength and how it adapts are the game options \"LOUD AI Strength\" and \"LOUD AI Adaptive\". Reforged games only, and only on maps with path markers; on other maps the Reforged AI plays instead. LOUD AI by Sprouto and the LOUD team, used with permission." },
+    // started by the key "loud" in Reforged games only (Vanilla: the game's Adaptive AI; a map without AI path markers gets them made when the
+    // game starts; a start less than 20 units from the map's edge: the Reforged AI Advanced). `onlineSince: 83` (loudonline): an online lobby
+    // offers it only when the lobby's game build is ui-83 or later (the build whose LOUD games were tested to stay in step on PCs of different
+    // speeds and thread counts, with the markers made by the game); an older build's lobby never has it (app.js aiList, onlineAI, api.js fromLobby). Its two options are below (needsAI).
+    { key: "loud", name: "AI: LOUD", group: "Reforged", since: 79, onlineSince: 83,
+      help: "The LOUD project's AI, for Reforged: it builds several bases, keeps a strong economy and attacks in waves. Its strength and how it adapts are the game options \"LOUD AI Strength\" and \"LOUD AI Adaptive\". Reforged games only, on any map: where a map has no AI path markers the game makes them when it starts (the map file is not changed); a start less than 20 units from the map's edge gets the Reforged AI instead. LOUD AI by Sprouto and the LOUD team, used with permission." },
     { key: "easy", name: "Classic AI: Easy", group: "Classic" },
     { key: "medium", name: "Classic AI: Normal", group: "Classic" },
     { key: "adaptive", name: "Classic AI: Adaptive", group: "Classic" },
@@ -99,12 +100,12 @@ window.LAUNCHER_DATA = {
       help: "What becomes of a defeated army's unit cap: shared out among its teammates still in the game, among every army still in the game, or nobody's (the original game's).",
       values: [["allies", "Shared among teammates"], ["all", "Shared among everyone"], ["none", "Nobody's (original)"]] },
     // (fix-loudsetup, 2026-12-21; game ui-79) The LOUD AI's two game options, as the game's lobby has them (keys and values the same:
-    // ui/data/stock/hook/lua/ui/lobby/lobbyOptions.lua). Shown, and sent, only while a slot has the AI "AI: LOUD" (`needsAI`), Skirmish
-    // only (`skirmishOnly`), Reforged only (`reforged`).
-    { key: "LOUDMult", label: "LOUD AI Strength", group: "Game", def: "1.0", since: 79, reforged: true, skirmishOnly: true, needsAI: "loud",
+    // ui/data/stock/hook/lua/ui/lobby/lobbyOptions.lua). Shown, and sent, only while a slot has the AI "AI: LOUD" (`needsAI`), Reforged
+    // only (`reforged`); in an online lobby too (loudonline: the AI itself is offered there only on game builds that have it).
+    { key: "LOUDMult", label: "LOUD AI Strength", group: "Game", def: "1.0", since: 79, reforged: true, needsAI: "loud",
       help: "How much faster the LOUD AI builds and gathers than a player. 1.0 is equal terms; above that the AI cheats. LOUD AI by Sprouto and the LOUD team, used with permission.",
       values: [["0.8", "0.8"], ["0.9", "0.9"], ["1.0", "1.0 (equal)"], ["1.1", "1.1"], ["1.2", "1.2"], ["1.4", "1.4"], ["1.6", "1.6"], ["2.0", "2.0"]] },
-    { key: "LOUDAdaptive", label: "LOUD AI Adaptive", group: "Game", def: "off", since: 79, reforged: true, skirmishOnly: true, needsAI: "loud",
+    { key: "LOUDAdaptive", label: "LOUD AI Adaptive", group: "Game", def: "off", since: 79, reforged: true, needsAI: "loud",
       help: "How the LOUD AI's bonus changes as the game goes on: by how its army compares to its enemies', by time, or both. LOUD AI by Sprouto and the LOUD team, used with permission.",
       values: [["off", "Fixed bonus"], ["feedback", "By Ratio"], ["time", "By Time"], ["both", "Both"]] },
     // (U3) Random map at launch: the lobby's own, never the game's (`lobbyOnly`). An online lobby's draws among the official
@@ -328,7 +329,7 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-82", build: "51118fd0", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-83", build: "cf31573d", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 

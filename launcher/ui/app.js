@@ -198,10 +198,11 @@
   // (0.16.5: the Reforged AI is out for now, data.js `out`: the game's Normal AI is the default, and a seat that names an
   // AI that is out shows and plays the game's own one in its place, `now`)
   const defaultAI = (mode) => "medium";
-  // (fix-loudsetup, 2026-12-21: `online`: an online lobby's list, without the AIs marked `skirmishOnly` (AI: LOUD: not tested online))
-  const aiList = (mode, online = false) => D.ais.filter((x) => !x.out && (!x.since || buildNo() >= x.since) && !(isVanilla(mode) && x.group === "Reforged") && !(online && x.skirmishOnly));
-  // (the AI a seat of an online lobby gets for a Skirmish-only one: the strongest Reforged level)
-  const onlineAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.skirmishOnly ? "reforged_advanced" : key; };
+  // (loudonline, 2026-12-21: `online`: an online lobby's list, without the AIs marked `onlineSince: n` while the lobby's game build is older than ui-n
+  // (AI: LOUD: ui-83 on); the build is the lobby's own, S.online.game, so every player of the lobby has the AI's online fixes)
+  const aiList = (mode, online = false) => D.ais.filter((x) => !x.out && (!x.since || buildNo() >= x.since) && !(isVanilla(mode) && x.group === "Reforged") && !(online && x.onlineSince && buildNo() < x.onlineSince));
+  // (the AI a seat of an online lobby gets for one this game build does not have online: the strongest Reforged level)
+  const onlineAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.onlineSince && buildNo() < a.onlineSince ? "reforged_advanced" : key; };
   const nowAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.out && a.now ? a.now : key; };
   // (0.13.0: the game options this game build has, and of each the values it has: `since: n` / a value's third item)
   const optList = (mode) => D.options.filter((o) => !o.out && (!o.since || buildNo() >= o.since) && !(isVanilla(mode) && o.reforged));
@@ -218,7 +219,8 @@
   // (flow fields, 2026-12-09) An option marked `skirmishOnly` (Pathfinding) is the Skirmish page's alone: a battle from that
   // page gets it only while the page offers it (this game build has it; not in Vanilla when it is `reforged`), else it is
   // left out and the game plays as it always did; an online lobby never shows it and a host's setup never carries it.
-  const offlineOnly = (options) => { const o = Object.assign({}, options); D.options.forEach((x) => { if (x.skirmishOnly) delete o[x.key]; }); return o; };
+  // (loudonline: `seats`, when given, are the lobby's seats: an option marked `needsAI` goes along only while a seat has that AI)
+  const offlineOnly = (options, seats) => { const o = Object.assign({}, options); D.options.forEach((x) => { if (x.skirmishOnly || (seats && x.needsAI && !seats.some((s) => s.kind === "ai" && s.ai === x.needsAI))) delete o[x.key]; }); return o; };
   const skirmishOptions = () => {
     const offered = new Set(optList(S.options.ReforgedMode).map((x) => x.key));
     const o = Object.assign({}, S.options);
@@ -941,37 +943,34 @@
   }
   // (fix-loudsetup, 2026-12-21) What the Skirmish page says while a slot has "AI: LOUD": the credit, where it plays, and, when this
   // page can tell from the map's catalog entry (path nodes counted in its save, the starts and the map's size), which slots will
-  // play the Reforged AI Advanced instead (the game's rule, ui/data/loud/audit.lua: no land or amphibious path nodes on the map, or
-  // an army's start less than 50 units from the map's edge). Not shown in Vanilla (the slots there are the game's own AI).
-  // (why the page expects the Reforged AI Advanced in the LOUD slot s, number i: "markers", "edge", or "" when LOUD can play it or the
-  // page can't tell: a catalog made before "nodes" was in it, or a map with no starts known)
+  // play the Reforged AI Advanced instead (the game's rule, ui/data/loud/canplay.lua, CanPlay: an army's start less than 20 units from the
+  // map's edge; a map without AI path markers gets them made when the game starts). Not shown in Vanilla (the slots there are the game's own AI).
+  // (why the page expects the Reforged AI Advanced in the LOUD slot s, number i: "edge", or "" when LOUD can play it or the page can't tell:
+  // a map with no starts known)
   function loudWhy(s, i) {
     if (s.kind !== "ai" || s.ai !== "loud" || isVanilla(S.options.ReforgedMode)) return "";
     const m = mapOf(S.map);
     if (!m) return "";
-    if (m.nodes === 0) return "markers";
     if (Array.isArray(m.size) && m.size[0] > 0) {
       const [w, h] = m.size, p = (m.spots || [])[(s.spot || i + 1) - 1];
-      if (p && p.x !== undefined && p.z !== undefined && Math.min(p.x, p.z, w - p.x, h - p.z) < 50) return "edge";
+      if (p && p.x !== undefined && p.z !== undefined && Math.min(p.x, p.z, w - p.x, h - p.z) < 20) return "edge";
     }
     return "";
   }
   // (the same, in the slot's own cell: one short line under the choice)
   function loudSlotNote(s, i) {
     const why = loudWhy(s, i);
-    return why === "markers" ? `<div class="faint" data-loud-slot-note="markers" style="font-size:12px; margin-top:4px">No AI path markers on this map: the Reforged AI (Advanced) plays this slot.</div>`
-      : why === "edge" ? `<div class="faint" data-loud-slot-note="edge" style="font-size:12px; margin-top:4px">Start too near the map's edge: the Reforged AI (Advanced) plays this slot.</div>` : "";
+    return why === "edge" ? `<div class="faint" data-loud-slot-note="edge" style="font-size:12px; margin-top:4px">Start too near the map's edge (under 20 units): the Reforged AI (Advanced) plays this slot.</div>` : "";
   }
   function loudNote() {
     const mine = S.slots.map((s, i) => [s, i]).filter(([s]) => s.kind === "ai" && s.ai === "loud");
     if (!mine.length || isVanilla(S.options.ReforgedMode)) return "";
     const lines = [];
     const starts = (why) => mine.filter(([s, i]) => loudWhy(s, i) === why).map(([s, i]) => s.spot || i + 1).join(", ");
-    if (starts("markers")) lines.push(`Start ${starts("markers")}: this map has no AI path markers, so the Reforged AI (Advanced) will play it instead of LOUD.`);
-    if (starts("edge")) lines.push(`Start ${starts("edge")}: within 50 units of the map's edge, so the Reforged AI (Advanced) will play it instead of LOUD.`);
+    if (starts("edge")) lines.push(`Start ${starts("edge")}: within 20 units of the map's edge, so the Reforged AI (Advanced) will play it instead of LOUD.`);
     return `<div class="spectate-note" data-loud-ai-note="1"><div><b>AI: LOUD</b></div>
       <div data-loud-credit="1">LOUD AI by Sprouto and the LOUD team, used with permission.</div>
-      <div>Reforged games only. It plays only on maps with AI path markers and from starts at least 50 units from the map's edge; on any other map the Reforged AI (Advanced) plays that slot instead. Its two settings, LOUD AI Strength and LOUD AI Adaptive, are in Game options.</div>
+      <div>Reforged games only. It plays on any map: a map without AI path markers gets them made when the game starts (the map file is not changed), and a start less than 20 units from the map's edge is played by the Reforged AI (Advanced) instead. Its two settings, LOUD AI Strength and LOUD AI Adaptive, are in Game options.</div>
       ${lines.map((l) => `<div class="loud-ai-fallback" data-loud-fallback="1">${esc(l)}</div>`).join("")}</div>`;
   }
   function slotRow(s, i) {
@@ -2296,7 +2295,8 @@
     const ffaOnly = !resume && LobbyTeams.drawn(options.TeamSpawn) && !drawnNow(options.TeamSpawn, st.slots);
     const drawNote = resume ? "" : [drawnNow(options.TeamSpawn, st.slots) ? "The start positions are drawn when the host launches." : "",
       ffaOnly ? "Every army is on its own team, so there is nothing to balance: the starts stay as shown here." : "",
-      options.LobbyRandomMap && options.LobbyRandomMap !== "off" ? "The map is drawn when the host launches." : ""].filter(Boolean).map((t) => `<span>${t}</span>`).join(" ");
+      options.LobbyRandomMap && options.LobbyRandomMap !== "off" ? "The map is drawn when the host launches." : "",
+      st.slots.some((x) => x.kind === "ai" && x.ai === "loud") ? "AI: LOUD runs on every player's PC; a game with an AI is never rated. On a map without AI path markers the game makes them when it starts; a start less than 20 units from the map's edge gets the Reforged AI (Advanced) instead." : ""].filter(Boolean).map((t) => `<span>${t}</span>`).join(" ");
     // (the map with its starts: an open one taken with a click)
     const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m)}${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
         <div class="pane-body"><h2 class="pane-title" data-no-i18n>${esc(m ? m.name : st.map)}</h2>
@@ -2310,7 +2310,7 @@
     // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
     const optRows = groups.map((g) => {
       // (flow fields, 2026-12-09: no Skirmish-only option in an online lobby)
-      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly && optShown(x, options)).map((x) => {
+      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly && optShown(x, options, st.slots)).map((x) => {
         const v = String(options[x.key]);
         const changed = v !== String(x.def);
         const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
@@ -2336,7 +2336,7 @@
     // (lobby8: the rules at a glance: only what differs from the standard, the unit restrictions and the mods; "All settings" opens the
     // full list below it (the host's choices are there). The host sees it open until they choose otherwise.)
     const allOn = lobbyAllOpts() == null ? (host && !starting) : lobbyAllOpts();
-    const glance = optList(options.ReforgedMode).filter((x) => !x.skirmishOnly && optShown(x, options) && String(options[x.key]) !== String(x.def)).map((x) => {
+    const glance = optList(options.ReforgedMode).filter((x) => !x.skirmishOnly && optShown(x, options, st.slots) && String(options[x.key]) !== String(x.def)).map((x) => {
       const v = String(options[x.key]);
       const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
       const stdText = (x.values.find(([k]) => k === String(x.def)) || [x.def, x.def])[1];
@@ -3250,8 +3250,8 @@
       S.hostName = val("#onGameName"); store.set("hostName", S.hostName);
       fitSlots();
       // (flow fields, 2026-12-09: offlineOnly, the Skirmish page's options without the Skirmish-only ones)
-      const setup = { options: Object.assign(offlineOnly(S.options), mapOptValues(mapOf(S.map))), mods: modsOn().map(lobbyModEntry),
-        slots: S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color })) };
+      const seats = S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color }));
+      const setup = { options: Object.assign(offlineOnly(S.options, seats), mapOptValues(mapOf(S.map))), mods: modsOn().map(lobbyModEntry), slots: seats };
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
     } else if (what.rejoin !== undefined) {  // (0.13.0: back into a battle under way)

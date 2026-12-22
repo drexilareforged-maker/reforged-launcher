@@ -398,6 +398,8 @@ window.Session = (() => {
     const names = Object.fromEntries((lobby.members || []).map((m) => [m.id, m.name]));
     // (flow fields, 2026-12-09: an option marked `skirmishOnly`, Pathfinding, is never in an online battle: not as a
     // default, and not if a lobby's setup holds it)
+    // (loudonline: an AI marked `onlineSince: n` plays in a lobby of game build ui-n or later; in an older one it is the Reforged AI Advanced)
+    const build = +((/ui-(\d+)/.exec(lobby.version || "") || [0, 0])[1]);
     const options = Object.assign(Object.fromEntries(D.options.filter((o) => !o.skirmishOnly).map((o) => [o.key, o.def])), s.options || {});
     D.options.forEach((o) => { if (o.skirmishOnly) delete options[o.key]; });
     return {
@@ -405,8 +407,8 @@ window.Session = (() => {
       options,
       mods: s.mods || [],
       slots: (s.slots || []).map((x) => ({
-        // (fix-loudsetup: an AI that is Skirmish-only (AI: LOUD) in an online lobby: the Reforged AI Advanced)
-        spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: (D.ais.find((a) => a.key === x.ai) || {}).skirmishOnly ? "reforged_advanced" : x.ai, faction: x.faction, team: x.team, color: x.color,
+        // (loudonline: an AI this lobby's game build has not got online (AI: LOUD before ui-83): the Reforged AI Advanced)
+        spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: ((D.ais.find((a) => a.key === x.ai) || {}).onlineSince || 0) > build ? "reforged_advanced" : x.ai, faction: x.faction, team: x.team, color: x.color,
         owner: x.kind === "player" ? String(x.user) : "", name: x.kind === "player" ? names[x.user] || "Player" : "",
       })),
       // (the AIs belong to nobody: with the host's command source they were defeated when the host left, the game's
