@@ -377,6 +377,88 @@ pub fn strip_unknown_units(dir: &Path, name: &str, have: &HashSet<String>) -> Re
     Ok(gone)
 }
 
+// The marker-name rule (fix-launcher2, item 28; the notes work/handoff/fix-mapgen.md section 5, loudmarkers.md): the generator
+// (Neroxis 1.23.0) writes its Large Expansion Area markers AND its Expansion Area markers under the same names (`['Large
+// Expansion Area 0']`, `... 0 sym 0`, ...), the second group, of type `Expansion Area`, after the first. In a Lua table the
+// later entry replaces the earlier one, so the game sees only the second group: every Large Expansion Area is gone (61 of
+// 103 test maps; the original AI's start-location helper and LOUD's expansion builders look for them). The fix is to name the
+// second group what its type says (`['Expansion Area 0']`): `rename_expansion_markers`, a pure function of the save file.
+//
+// WHY IT NEEDS A RULE. The change makes the markers the AI reads differ from what a launcher without it gives for the same
+// map name (every PC makes the map itself from its name). Anything that reads the markers (the original AI, LOUD) then plays
+// differently on the two, and a lobby with such an AI would desync. So all PCs of one battle must do the same thing. The
+// server already refuses a start when the members' game builds differ (server/src/lobby.rs, "both need the same"), so the rule
+// is keyed to the GAME BUILD: games of build ui-84 and later (MARKER_RULE_FROM_BUILD) are played on maps with the names fixed,
+// older builds on the maps as the generator wrote them. `apply_marker_rule` makes the map's folder as the rule says just
+// before every start of a game on it (Skirmish, an online lobby's start, a rejoin). A map of a name made by an older
+// launcher is the same bytes as before up to that moment. The one gap left: a PC with game ui-84 or later but a launcher
+// without this code (the game updated, the launcher not yet): the launcher's update comes in the same sitting as the game's
+// (the manifest carries both), and the release notes say so.
+pub const MARKER_RULE_FROM_BUILD: u32 = 84;
+
+/// "ui-84" -> 84 (a build name the launcher does not know gives None)
+pub fn build_number(build: &str) -> Option<u32> {
+    build.trim().strip_prefix("ui-")?.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+}
+
+/// A save file with the second group of expansion markers named by its type: an entry `['Large Expansion Area N'] = {` whose
+/// type is `Expansion Area` becomes `['Expansion Area N']`. Only when no such name is in the file already (never seen); every
+/// other byte is kept, line endings too; no clashing name: the same bytes back. Returns the entries renamed.
+pub fn rename_expansion_markers(save: &[u8]) -> (Vec<u8>, usize) {
+    let Ok(text) = std::str::from_utf8(save) else { return (save.to_vec(), 0) };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let key_of = |l: &str| -> Option<(usize, String)> {
+        let t = l.trim_end();
+        let rest = t.trim_start();
+        let inner = rest.strip_prefix("['")?.strip_suffix("'] = {")?;
+        (!inner.contains('\'')).then(|| (t.len() - rest.len(), inner.to_string()))
+    };
+    let keys: HashSet<String> = lines.iter().filter_map(|l| key_of(l)).map(|k| k.1).collect();
+    let mut out = String::with_capacity(text.len());
+    let (mut renamed, mut i) = (0usize, 0usize);
+    while i < lines.len() {
+        let mut line = lines[i].to_string();
+        if let Some((indent, key)) = key_of(lines[i]).filter(|k| k.1.starts_with("Large Expansion Area")) {
+            // the entry ends at its closing brace at the same indent (its fields are flat); it is of type Expansion Area?
+            let close = format!("{}}},", " ".repeat(indent));
+            let end = (i + 1..lines.len().min(i + 16)).find(|&j| lines[j].trim_end() == close);
+            let new_key = key.replacen("Large Expansion Area", "Expansion Area", 1);
+            if let Some(end) = end {
+                let is_exp = lines[i + 1..end].iter().any(|l| l.trim() == "['type'] = STRING( 'Expansion Area' ),");
+                if is_exp && !keys.contains(&new_key) {
+                    line = lines[i].replacen(&format!("['{}']", key), &format!("['{}']", new_key), 1);
+                    renamed += 1;
+                }
+            }
+        }
+        out.push_str(&line);
+        i += 1;
+    }
+    (out.into_bytes(), renamed)
+}
+
+/// The rule for one generated map's folder before a game starts on it: with game build ui-84 or later, its markers named as
+/// above. Returns the entries renamed (0: not a generated map, an older game build, nothing to rename, or no such folder).
+/// Written whole through a file beside it, so a game that reads it never sees half a file.
+pub fn apply_marker_rule(root: &Path, map: &str) -> usize {
+    if !is_generated(map) || !build_number(&crate::online::game_version_pub(root)).map_or(false, |b| b >= MARKER_RULE_FROM_BUILD) {
+        return 0;
+    }
+    let file = generated_dir(root).join(map).join(format!("{}_save.lua", map));
+    let Ok(bytes) = fs::read(&file) else { return 0 };
+    let (out, n) = rename_expansion_markers(&bytes);
+    if n == 0 {
+        return 0;
+    }
+    let tmp = file.with_extension("lua.rule-tmp");
+    if fs::write(&tmp, &out).is_err() || fs::rename(&tmp, &file).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return 0;
+    }
+    n
+}
+
+
 /// The generated maps made before this check: each repaired (strip_unknown_units); not while a game of ours runs (it may
 /// be on one). Returns (maps repaired, units taken out).
 pub fn repair_generated(root: &Path, game_running: bool) -> (usize, usize) {
@@ -917,5 +999,114 @@ mod tests {
         let m = missing_art(&d, name, &have);
         assert_eq!(m, vec!["/env/ancient-earth/layers/x_albedo.dds".to_string(), "the terrain shader Terrain250".to_string()]);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    // (fix-launcher2, item 28) a save file as the generator writes it: two groups of expansion markers under the same names
+    fn clashing_save(eol: &str) -> String {
+        let entry = |key: &str, ty: &str, x: u32| {
+            format!(
+                "        ['{key}'] = {{{e}          ['hint'] = BOOLEAN( true ),{e}          ['color'] = STRING( 'ffff0080' ),{e}          ['type'] = STRING( '{ty}' ),{e}          ['prop'] = STRING( '/env/common/props/markers/M_Expansion_prop.bp' ),{e}          ['position'] = VECTOR3( {x}.000000, 25.265625, 780.000000),{e}        }},{e}",
+                key = key, ty = ty, x = x, e = eol
+            )
+        };
+        let mut t = format!("Scenario = {{{e}    MasterChain = {{{e}      ['_MASTERCHAIN_'] = {{{e}        Markers = {{{e}", e = eol);
+        t.push_str(&format!("        ['Mass 0'] = {{{e}          ['type'] = STRING( 'Mass' ),{e}        }},{e}", e = eol));
+        for (k, x) in [("Large Expansion Area 0", 1), ("Large Expansion Area 0 sym 0", 2), ("Large Expansion Area 1", 3)] {
+            t.push_str(&entry(k, "Large Expansion Area", x));
+        }
+        for (k, x) in [("Large Expansion Area 0", 11), ("Large Expansion Area 0 sym 0", 12), ("Large Expansion Area 1", 13)] {
+            t.push_str(&entry(k, "Expansion Area", x));
+        }
+        t.push_str(&format!("        }},{e}      }},{e}    }},{e}}}{e}", e = eol));
+        t
+    }
+
+    // the markers as the game reads the table: one per name, the last wins; counted by type
+    fn game_counts(save: &str) -> (usize, usize) {
+        let mut seen: std::collections::HashMap<String, String> = Default::default();
+        let mut key = String::new();
+        for l in save.lines() {
+            let t = l.trim();
+            if let Some(k) = t.strip_prefix("['").and_then(|r| r.strip_suffix("'] = {")) {
+                key = k.to_string();
+            } else if let Some(ty) = t.strip_prefix("['type'] = STRING( '").and_then(|r| r.strip_suffix("' ),")) {
+                seen.insert(key.clone(), ty.to_string());
+            }
+        }
+        (seen.values().filter(|t| *t == "Large Expansion Area").count(), seen.values().filter(|t| *t == "Expansion Area").count())
+    }
+
+    #[test]
+    fn the_second_group_of_expansion_markers_is_named_by_its_type() {
+        for eol in ["\n", "\r\n"] {
+            let raw = clashing_save(eol);
+            assert_eq!(game_counts(&raw), (0, 3), "as the game reads it now: no Large Expansion Area at all");
+            let (out, n) = rename_expansion_markers(raw.as_bytes());
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(n, 3);
+            assert_eq!(game_counts(&out), (3, 3), "both groups now");
+            assert!(out.contains("['Expansion Area 0 sym 0'] = {") && out.contains("['Large Expansion Area 0 sym 0'] = {"));
+            // nothing else changed: the same text but for the three names, line endings kept
+            assert_eq!(out.replace("['Expansion Area ", "['Large Expansion Area "), raw);
+            assert_eq!(out.len() + 3 * "Large ".len(), raw.len());
+            // a second time changes nothing
+            let (again, n2) = rename_expansion_markers(out.as_bytes());
+            assert_eq!((again, n2), (out.clone().into_bytes(), 0));
+        }
+        // a map with no clash, or with only one group, is the same bytes
+        let one = "        ['Large Expansion Area 0'] = {\n          ['type'] = STRING( 'Large Expansion Area' ),\n        },\n";
+        assert_eq!(rename_expansion_markers(one.as_bytes()), (one.as_bytes().to_vec(), 0));
+        // a name that is there already is not taken twice; text that is not UTF-8 is left alone
+        let taken = format!("{}        ['Expansion Area 0'] = {{\n          ['type'] = STRING( 'Mass' ),\n        }},\n", clashing_save("\n"));
+        let (_, n) = rename_expansion_markers(taken.as_bytes());
+        assert_eq!(n, 2, "the one entry whose new name is taken stays");
+        assert_eq!(rename_expansion_markers(b"\xff\xfe['Large Expansion Area 0'] = {").1, 0);
+    }
+
+    #[test]
+    fn the_rule_follows_the_game_build() {
+        assert_eq!((build_number("ui-83"), build_number("ui-84"), build_number(" ui-104 "), build_number("ui-"), build_number("x")), (Some(83), Some(84), Some(104), None, None));
+        let root = std::env::temp_dir().join(format!("sc64-markerrule-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let name = "neroxis_map_generator_1.23.0_aaaaaaaaaayds_aicae";
+        let dir = root.join("maps-generated").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(root.join("releases").join("play")).unwrap();
+        let save = dir.join(format!("{}_save.lua", name));
+        let version = |b: &str| fs::write(root.join("releases").join("play").join("VERSION.json"), format!("{{ \"build\": \"{}\" }}", b)).unwrap();
+        fs::write(&save, clashing_save("\r\n")).unwrap();
+        // an older game build: the map as the generator wrote it, every player the same
+        version("ui-83");
+        assert_eq!(apply_marker_rule(&root, name), 0);
+        assert_eq!(fs::read_to_string(&save).unwrap(), clashing_save("\r\n"));
+        // no game build known: the same
+        fs::remove_file(root.join("releases").join("play").join("VERSION.json")).unwrap();
+        assert_eq!(apply_marker_rule(&root, name), 0);
+        // the build with the rule: renamed once, then left
+        version("ui-84");
+        assert_eq!(apply_marker_rule(&root, name), 3);
+        assert_eq!(game_counts(&fs::read_to_string(&save).unwrap()), (3, 3));
+        assert_eq!(apply_marker_rule(&root, name), 0);
+        assert!(!dir.join(format!("{}_save.lua.rule-tmp", name)).exists() && !save.with_extension("lua.rule-tmp").exists());
+        // a map that is not a generated one, or not there, is not touched
+        assert_eq!(apply_marker_rule(&root, "SCMP_009"), 0);
+        assert_eq!(apply_marker_rule(&root, "neroxis_map_generator_1.23.0_bbbbbbbbbbbbb_aicae"), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The rule on real generated maps, read only (nothing is written): how many Large Expansion Area and Expansion Area
+    /// markers the game sees before and after. SC64_MAPGEN_DIR=<folder> cargo test --release marker_rule_on_a_folder -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn marker_rule_on_a_folder() {
+        let dir = PathBuf::from(std::env::var("SC64_MAPGEN_DIR").expect("SC64_MAPGEN_DIR: a folder of generated maps"));
+        for name in generated_in(&dir) {
+            let Ok(raw) = fs::read_to_string(dir.join(&name).join(format!("{}_save.lua", name))) else { continue };
+            let (out, n) = rename_expansion_markers(raw.as_bytes());
+            let out = String::from_utf8(out).unwrap();
+            let (b, a) = (game_counts(&raw), game_counts(&out));
+            assert_eq!(rename_expansion_markers(out.as_bytes()).1, 0);
+            println!("MARKERS {} renamed {} before large {} exp {} after large {} exp {}", name, n, b.0, b.1, a.0, a.1);
+        }
     }
 }

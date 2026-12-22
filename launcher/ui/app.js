@@ -3187,7 +3187,7 @@
     if (who || wasLobby || inLobby() || changed) { sbUpdate(); if (!S.updating) drawDock(); }
     discordUpdate();
     // (launcher 0.13.0)
-    if (inLobby()) { queueAutoLaunch(); fetchMissing(); lobbyModWatch(); lobbyNeedWatch(); } else { S.modWatch = null; S.needSent = null; }  // (0.18.4: a lobby joined again is compared afresh)
+    if (inLobby()) { queueAutoLaunch(); fetchMissing(); lobbyModWatch(); lobbyNeedWatch(); lobbyMapWatch(); } else { S.modWatch = null; S.needSent = null; }  // (0.18.4: a lobby joined again is compared afresh)
     if (o.fetched && o.fetched !== S.fetchedSeen) {
       S.fetchedSeen = o.fetched;
       Promise.all([Api.maps(), Api.mods()]).then(([m, d]) => { S.maps = m.sort((a, b) => a.name.localeCompare(b.name)); S.mods = d; render(); });
@@ -3685,14 +3685,15 @@
   // at the start, when the window comes back to the front, and when Maps or Skirmish opens. A change since the map list
   // was made (a map added, removed, a zip dropped in) makes the list again, at once; what the launcher did to the folder
   // (a zip unpacked, a map moved up out of a folder too deep) is said.
+  // (fix-launcher2, item 25) `settle`: the lobby page's own look (below), which waits for a folder that has stopped changing
   let mapsChecking = null, mapsCheckedAt = 0;
-  function checkMaps(force) {
+  function checkMaps(force, settle) {
     if (!Api.mapsCheck) return Promise.resolve();
     if (mapsChecking) return mapsChecking;
     if (!force && Date.now() - mapsCheckedAt < 2500) return Promise.resolve();
     mapsChecking = (async () => {
       try {
-        const r = await Api.mapsCheck();
+        const r = await Api.mapsCheck(settle);
         if (!r || !r.ok) return;
         const before = JSON.stringify(S.mapProblems || []);
         S.mapProblems = r.problems || [];
@@ -3706,12 +3707,34 @@
           if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
         }
         if ((r.changed || before !== JSON.stringify(S.mapProblems)) && (S.view === "maps" || S.view === "play" || S.view === "home")) render();
+        // (fix-launcher2, item 25: an open lobby page drew its "You don't have this map" from the list as it was; now it is
+        // drawn again when the list changed, and the lobby's own map is said to be found)
+        else if (r.changed && S.view === "multiplayer" && inLobby() && !S.mpBrowse) {
+          const lm = S.online.lobby.setup && S.online.lobby.setup.map;
+          if (lm && mapOf(lm) && S.lobbyMapMissing === lm) { S.lobbyMapMissing = null; toast(`Found the lobby's map: ${mapOf(lm).name}`, 4000); }
+          redrawLobby();
+        }
       } finally {
         mapsCheckedAt = Date.now();
         mapsChecking = null;
       }
     })();
     return mapsChecking;
+  }
+  // (fix-launcher2, item 25: "a map copied in shows as missing until reload") While a lobby is open and its map is not on the
+  // list (not a generated one: those are made from their name), the maps folder is looked at again every 3 seconds. The look is
+  // cheap (the folder's listing against the one the list was made from; the list is made again only when it differs, and then
+  // only once the folder has stayed the same for two looks, so a map still being copied in is not touched half done). A copy
+  // the launcher itself is fetching from the vault is not waited for here. Coming back to the window looks at once (focus).
+  function lobbyMapWatch() {
+    const l = S.online && S.online.lobby, st = l && l.setup;
+    if (!st || !st.map || isGen(st.map)) { S.lobbyMapMissing = null; return; }
+    if (mapOf(st.map)) return;
+    S.lobbyMapMissing = st.map;
+    if (S.needHow && S.needHow.map === "vault") return;
+    if (Date.now() - (S.lobbyMapAt || 0) < 3000) return;
+    S.lobbyMapAt = Date.now();
+    checkMaps(false, true);
   }
   function ownMapsHtml() {
     if (!Api.vaultMapShare || !(S.online && S.online.user)) return "";

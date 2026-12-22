@@ -374,6 +374,8 @@ fn start_direct(root: &Path, online: &Online, lobby: Value) {
     } else {
         DirectRole::Join
     };
+    // (fix-launcher2, item 28: the lobby's generated map made as this game build's marker rule says, as every member's is; mapgen.rs)
+    crate::mapgen::apply_marker_rule(root, lobby["setup"]["map"].as_str().unwrap_or(""));
     let prepared = (|| -> Result<(session::Plan, Api, String), String> { Ok((game_plan(root, &game)?, api(root)?, token(root)?)) })();
     let (plan, api, token) = match prepared {
         Ok(x) => x,
@@ -1013,6 +1015,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
         let ticket: [u8; 16] = sc64_online::api::unhex(v["ticket"].as_str().unwrap_or("")).and_then(|t| t.try_into().ok()).ok_or("The server's answer has no relay ticket.")?;
         let me = v["you"].clone();
         let mut lobby = v["lobby"].clone();
+        crate::mapgen::apply_marker_rule(&root, lobby["setup"]["map"].as_str().or_else(|| lobby["map"].as_str()).unwrap_or(""));  // (fix-launcher2, item 28)
         lobby["game"] = v["game"].clone();
         let dir = plan.replays.clone().unwrap_or_else(std::env::temp_dir);
         let _ = fs::create_dir_all(&dir);

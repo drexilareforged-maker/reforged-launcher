@@ -11,6 +11,12 @@
 //     the outer folder holds nothing else and its place is free
 //   - a map folder renamed (its files name /maps/F/... but it is called G): renamed back to F, when F is free
 // What it can't mend is a problem: { folder, problem, fix } in plain words, shown on the Maps page.
+// (fix-launcher2, item 17) A zip is unpacked by this file's own reader (`unzip_exact`), not Windows' tar.exe, which does not
+// keep the names of a zip written on a Russian PC: its archivers (WinRAR, 7-Zip, Explorer) write the names of non-ASCII files in
+// the OEM code page (cp866) with no flag, and tar.exe reads them as another one, so the folder and every file in it came out
+// with other letters and the game found no map in them ("a maps folder full of odd characters"); names with the
+// UTF-8 flag failed to unpack at all on a PC whose code page lacks the letters. A name is read as UTF-8 when the zip says
+// so or when it is valid UTF-8, else in the PC's OEM code page, as Explorer shows it.
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,9 +66,61 @@ fn entry_ok(name: &str) -> bool {
     !n.starts_with('/') && n.trim_end_matches('/').split('/').all(part_ok)
 }
 
-// The entries of a zip from its central directory: (name, size unpacked, a link?). Err for what isn't a plain zip
-// (no directory, ZIP64, damaged).
-fn zip_entries(path: &Path) -> Result<Vec<(String, u64, bool)>, String> {
+// One entry of a zip's central directory
+struct Cen {
+    name: String,
+    size: u64,
+    csize: u64,
+    method: u16,
+    flags: u16,
+    crc: u32,
+    at: u64,
+    link: bool,
+}
+
+// (fix-launcher2) A zip entry's name: UTF-8 when the zip says so (flag bit 11) or when the bytes are valid UTF-8, else the
+// OEM code page `cp` (what a zip made on a Russian PC holds: cp866).
+fn zip_name(raw: &[u8], flags: u16, cp: u32) -> String {
+    if flags & 0x800 != 0 || std::str::from_utf8(raw).is_ok() {
+        return String::from_utf8_lossy(raw).into_owned();
+    }
+    oem_decode(raw, cp)
+}
+
+#[cfg(windows)]
+mod winenc {
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn GetOEMCP() -> u32;
+        pub fn MultiByteToWideChar(cp: u32, flags: u32, s: *const u8, n: i32, out: *mut u16, m: i32) -> i32;
+    }
+}
+
+/// The PC's OEM code page (866 on a Russian one, 437 on an American one)
+fn oem_codepage() -> u32 {
+    #[cfg(windows)]
+    return unsafe { winenc::GetOEMCP() };
+    #[cfg(not(windows))]
+    437
+}
+
+fn oem_decode(raw: &[u8], cp: u32) -> String {
+    #[cfg(windows)]
+    unsafe {
+        let n = winenc::MultiByteToWideChar(cp, 0, raw.as_ptr(), raw.len() as i32, std::ptr::null_mut(), 0);
+        if n > 0 {
+            let mut w = vec![0u16; n as usize];
+            if winenc::MultiByteToWideChar(cp, 0, raw.as_ptr(), raw.len() as i32, w.as_mut_ptr(), n) == n {
+                return String::from_utf16_lossy(&w);
+            }
+        }
+    }
+    let _ = cp;
+    raw.iter().map(|&b| b as char).collect()
+}
+
+// The entries of a zip from its central directory. Err for what isn't a plain zip (no directory, ZIP64, damaged).
+fn zip_central(path: &Path, cp: u32) -> Result<Vec<Cen>, String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
     let len = f.metadata().map_err(|e| e.to_string())?.len();
@@ -93,24 +151,99 @@ fn zip_entries(path: &Path) -> Result<Vec<(String, u64, bool)>, String> {
         if p + 46 > d.len() || &d[p..p + 4] != b"PK\x01\x02" {
             return Err("its directory is damaged".into());
         }
-        let size = u32at(&d, p + 24);
+        let (flags, method, crc) = (u16at(&d, p + 8) as u16, u16at(&d, p + 10) as u16, u32at(&d, p + 16) as u32);
+        let (csize, size, at) = (u32at(&d, p + 20), u32at(&d, p + 24), u32at(&d, p + 42));
         let (n, extra, comment) = (u16at(&d, p + 28) as usize, u16at(&d, p + 30) as usize, u16at(&d, p + 32) as usize);
         let attrs = u32at(&d, p + 38);
         if p + 46 + n > d.len() {
             return Err("its directory is damaged".into());
         }
-        if size == 0xFFFF_FFFF {
+        if size == 0xFFFF_FFFF || csize == 0xFFFF_FFFF || at == 0xFFFF_FFFF {
             return Err("it is a ZIP64 archive, which the launcher doesn't unpack".into());
         }
-        let name = String::from_utf8_lossy(&d[p + 46..p + 46 + n]).into_owned();
+        let name = zip_name(&d[p + 46..p + 46 + n], flags, cp);
         let link = (attrs >> 16) & 0o170000 == 0o120000;
-        out.push((name, size, link));
+        out.push(Cen { name, size, csize, method, flags, crc, at, link });
         p += 46 + n + extra + comment;
     }
     Ok(out)
 }
 
-// A folder moved: renamed, or (another drive) copied and the copy's source removed
+// The entries of a zip: (name, size unpacked, a link?)
+fn zip_entries(path: &Path) -> Result<Vec<(String, u64, bool)>, String> {
+    zip_central(path, oem_codepage()).map(|v| v.into_iter().map(|c| (c.name, c.size, c.link)).collect())
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    let t = TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, e) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+            *e = c;
+        }
+        t
+    });
+    !data.iter().fold(0xFFFF_FFFFu32, |c, &b| t[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
+}
+
+/// Why `unzip_exact` did not unpack: a zip it does not read (the caller may try tar.exe), or one that is damaged
+pub enum Unzip {
+    Other(String),
+    Bad(String),
+}
+
+/// A zip unpacked into `into` with its names as the zip's maker meant them (see the top). Stored and deflated entries only,
+/// none encrypted, each at most 400 MB; every name checked as `entry_ok`; every file's size and CRC checked.
+pub fn unzip_exact(zip: &Path, into: &Path) -> Result<(), Unzip> {
+    unzip_with(zip, into, oem_codepage())
+}
+
+fn unzip_with(zip: &Path, into: &Path, cp: u32) -> Result<(), Unzip> {
+    use std::io::{Read, Seek, SeekFrom};
+    let entries = zip_central(zip, cp).map_err(Unzip::Other)?;
+    let mut f = fs::File::open(zip).map_err(|e| Unzip::Bad(e.to_string()))?;
+    fs::create_dir_all(into).map_err(|e| Unzip::Bad(format!("{}: {}", into.display(), e)))?;
+    for e in &entries {
+        if e.flags & 1 != 0 || !matches!(e.method, 0 | 8) || e.size > 400 << 20 || e.csize > 400 << 20 {
+            return Err(Unzip::Other(format!("{} is stored in a way the launcher's own reader doesn't take", e.name)));
+        }
+        if !entry_ok(&e.name) || e.link {
+            return Err(Unzip::Bad(format!("{} is not a path the launcher unpacks", e.name)));
+        }
+        let mut to = into.to_path_buf();
+        to.extend(e.name.replace('\\', "/").split('/').filter(|p| !p.is_empty()));
+        if e.name.ends_with('/') || e.name.ends_with('\\') {
+            fs::create_dir_all(&to).map_err(|x| Unzip::Bad(format!("{}: {}", to.display(), x)))?;
+            continue;
+        }
+        let mut head = [0u8; 30];
+        f.seek(SeekFrom::Start(e.at)).and_then(|_| f.read_exact(&mut head)).map_err(|x| Unzip::Bad(x.to_string()))?;
+        if &head[..4] != b"PK\x03\x04" {
+            return Err(Unzip::Bad(format!("{}: the zip is damaged", e.name)));
+        }
+        let skip = u16::from_le_bytes([head[26], head[27]]) as u64 + u16::from_le_bytes([head[28], head[29]]) as u64;
+        let mut packed = vec![0u8; e.csize as usize];
+        f.seek(SeekFrom::Start(e.at + 30 + skip)).and_then(|_| f.read_exact(&mut packed)).map_err(|x| Unzip::Bad(x.to_string()))?;
+        let data = if e.method == 0 {
+            packed
+        } else {
+            miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, e.size as usize + 1).map_err(|_| Unzip::Bad(format!("{}: the zip is damaged", e.name)))?
+        };
+        if data.len() as u64 != e.size || crc32(&data) != e.crc {
+            return Err(Unzip::Bad(format!("{}: the zip is damaged (its size or checksum is wrong)", e.name)));
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|x| Unzip::Bad(format!("{}: {}", parent.display(), x)))?;
+        }
+        fs::write(&to, &data).map_err(|x| Unzip::Bad(format!("{}: {}", to.display(), x)))?;
+    }
+    Ok(())
+}
+
 fn move_dir(from: &Path, to: &Path) -> Result<(), String> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
@@ -364,7 +497,15 @@ fn unpack_zip(zip: &Path, maps: &Path, work: &Path) -> Result<Vec<String>, (Stri
     let stage = work.join(format!("{}-{}", std::process::id(), crate::stamp()));
     let _ = fs::remove_dir_all(&stage);
     let staged = stage.join(if folder_ok(&stem) { stem.clone() } else { "map".into() });
-    crate::extras::unzip(zip, &staged).map_err(|e| (format!("It couldn't be unpacked: {}", e), "Unpack it yourself.".to_string(), false))?;
+    // (fix-launcher2: the launcher's own reader first, so the names come out as they were meant; tar.exe for a zip it does not read)
+    match unzip_exact(zip, &staged) {
+        Ok(()) => {}
+        Err(Unzip::Bad(e)) => return Err((format!("It couldn't be unpacked: {}", e), "Download it again, or unpack it yourself.".to_string(), false)),
+        Err(Unzip::Other(_)) => {
+            let _ = fs::remove_dir_all(&staged);
+            crate::extras::unzip(zip, &staged).map_err(|e| (format!("It couldn't be unpacked: {}", e), "Unpack it yourself.".to_string(), false))?;
+        }
+    }
     let mut found = Vec::new();
     map_dirs(&staged, 4, &mut found);
     let mut made = Vec::new();
@@ -571,6 +712,207 @@ mod tests {
         assert!(t.problems.is_empty(), "{:?}", t.problems);
         let names: Vec<String> = fs::read_dir(&maps).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert!(names.iter().all(|n| !n.contains('?') && !n.contains('\u{fffd}')), "{:?}", names);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // (fix-launcher2) a zip with entries given as raw name bytes, a general purpose flag, and stored or deflated data
+    fn zip_raw(path: &Path, files: &[(&[u8], &[u8], u16, bool)]) {
+        let (mut out, mut dir) = (Vec::new(), Vec::new());
+        for (name, data, flags, deflate) in files {
+            let packed = if *deflate { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };
+            let at = out.len() as u32;
+            let (c, n, m) = (crc32(data), name.len() as u16, if *deflate { 8u16 } else { 0 });
+            out.extend_from_slice(b"PK\x03\x04\x14\0");
+            out.extend_from_slice(&flags.to_le_bytes());
+            out.extend_from_slice(&m.to_le_bytes());
+            out.extend_from_slice(&[0u8; 4]);
+            out.extend_from_slice(&c.to_le_bytes());
+            out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&n.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name);
+            out.extend_from_slice(&packed);
+            dir.extend_from_slice(b"PK\x01\x02\x14\0\x14\0");
+            dir.extend_from_slice(&flags.to_le_bytes());
+            dir.extend_from_slice(&m.to_le_bytes());
+            dir.extend_from_slice(&[0u8; 4]);
+            dir.extend_from_slice(&c.to_le_bytes());
+            dir.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+            dir.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            dir.extend_from_slice(&n.to_le_bytes());
+            dir.extend_from_slice(&[0u8; 12]);
+            dir.extend_from_slice(&at.to_le_bytes());
+            dir.extend_from_slice(name);
+        }
+        let dir_at = out.len() as u32;
+        out.extend_from_slice(&dir);
+        out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+        out.extend_from_slice(&dir_at.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        fs::write(path, out).unwrap();
+    }
+
+    // The three ways a zip holds the name of a map with Cyrillic letters (the real "Карта_тест.v0001"): the UTF-8 flag set (Explorer,
+    // newer 7-Zip), UTF-8 with no flag (macOS, Linux zip), and the OEM code page 866 with no flag (WinRAR, 7-Zip, Explorer of
+    // a Russian PC). Each must come out with the same real names, stored or deflated, and tar.exe's way (the PC's other code
+    // page) must not be what decides.
+    #[test]
+    fn zips_keep_the_names_they_were_made_with() {
+        let root = tmp("zipnames");
+        let name = "\u{41a}\u{430}\u{440}\u{442}\u{430}_\u{442}\u{435}\u{441}\u{442}.v0001";
+        let stem = "\u{41a}\u{430}\u{440}\u{442}\u{430}_\u{442}\u{435}\u{441}\u{442}";
+        let cp866: &[u8] = b"\x8a\xa0\xe0\xe2\xa0_\xe2\xa5\xe1\xe2";
+        assert_eq!(oem_decode(cp866, 866), stem, "the table of code page 866");
+        let scen = format!("ScenarioInfo = {{ name = '{s}', type = 'skirmish', map = '/maps/{n}/{s}.scmap', save = '/maps/{n}/{s}_save.lua', script = '/maps/{n}/{s}_script.lua' }}", s = stem, n = name);
+        let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let files = |dirname: &[u8], stemb: &[u8]| -> Vec<(Vec<u8>, Vec<u8>)> {
+            let join = |tail: &str| [dirname, b"/", stemb, tail.as_bytes()].concat();
+            vec![
+                ([dirname, b"/"].concat(), Vec::new()),
+                (join("_scenario.lua"), scen.as_bytes().to_vec()),
+                (join(".scmap"), big.clone()),
+                (join("_save.lua"), b"Scenario = {}".to_vec()),
+                (join("_script.lua"), Vec::new()),
+            ]
+        };
+        let (n8, s8) = (name.as_bytes().to_vec(), stem.as_bytes().to_vec());
+        let (n866, s866) = ([cp866, b".v0001"].concat(), cp866.to_vec());
+        let kinds: [(&str, Vec<(Vec<u8>, Vec<u8>)>, u16); 3] = [("flagged", files(&n8, &s8), 0x800), ("utf8", files(&n8, &s8), 0), ("oem866", files(&n866, &s866), 0)];
+        for (kind, list, flags) in kinds {
+            for deflate in [false, true] {
+                let zip = root.join(format!("{}-{}.zip", kind, deflate));
+                let raw: Vec<(&[u8], &[u8], u16, bool)> = list.iter().map(|(n, d)| (n.as_slice(), d.as_slice(), flags, deflate && !d.is_empty())).collect();
+                zip_raw(&zip, &raw);
+                let into = root.join(format!("out-{}-{}", kind, deflate));
+                assert!(unzip_with(&zip, &into, 866).is_ok(), "{} {}", kind, deflate);
+                let dir = into.join(name);
+                assert!(dir.join(format!("{}_scenario.lua", stem)).is_file(), "{} {}: {:?}", kind, deflate, fs::read_dir(&into).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+                assert_eq!(fs::read(dir.join(format!("{}.scmap", stem))).unwrap(), big, "{} {}", kind, deflate);
+                assert_eq!(fs::read_to_string(dir.join(format!("{}_save.lua", stem))).unwrap(), "Scenario = {}");
+                assert!(dir.join(format!("{}_script.lua", stem)).is_file());
+                // and put in the maps folder as a map, through the whole tidy (the PC's own OEM page decides a name with no flag, so
+                // the one made with the OEM bytes goes through tidy only on a PC whose page is 866)
+                if kind != "oem866" || oem_codepage() == 866 {
+                    let maps = root.join(format!("maps-{}-{}", kind, deflate));
+                    fs::create_dir_all(&maps).unwrap();
+                    fs::copy(&zip, maps.join("downloaded map.zip")).unwrap();
+                    let t = tidy(&maps, &root.join("game"), &root.join(format!("state-{}-{}.json", kind, deflate)), &root.join(format!("work-{}-{}", kind, deflate)));
+                    assert!(t.problems.is_empty(), "{:?}", t.problems);
+                    assert!(maps.join(name).join(format!("{}_scenario.lua", stem)).is_file(), "{} {}: {:?} {:?}", kind, deflate, t.notes, fs::read_dir(&maps).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+                }
+            }
+        }
+        // a damaged one is said, a name that leaves the folder is refused, a kind it does not read goes to tar.exe
+        let bad = root.join("bad.zip");
+        zip_raw(&bad, &[(b"m/x.txt", b"hello", 0, false)]);
+        let mut bytes = fs::read(&bad).unwrap();
+        let at = bytes.windows(5).position(|w| w == b"hello").unwrap();
+        bytes[at] = b'j';
+        fs::write(&bad, bytes).unwrap();
+        assert!(matches!(unzip_with(&bad, &root.join("o1"), 437), Err(Unzip::Bad(_))));
+        zip_raw(&bad, &[(b"m/../../x.txt", b"hello", 0, false)]);
+        assert!(matches!(unzip_with(&bad, &root.join("o2"), 437), Err(Unzip::Bad(_))));
+        assert!(!root.join("x.txt").exists());
+        zip_raw(&bad, &[(b"m/x.txt", b"hello", 1, false)]);
+        assert!(matches!(unzip_with(&bad, &root.join("o3"), 437), Err(Unzip::Other(_))), "an encrypted entry");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // a map whose scenario names its folder in double quotes (a name with an apostrophe can't be written in single ones)
+    fn odd_map(dir: &Path, name: &str) {
+        fs::create_dir_all(dir).unwrap();
+        let q = |f: &str| format!("\"/maps/{}/{}\"", name, f);
+        fs::write(dir.join(format!("{}_scenario.lua", name)),
+                  format!("version = 3\nScenarioInfo = {{\n name = \"{n}\",\n type = \"skirmish\",\n map = {m},\n save = {s},\n script = {c},\n Configurations = {{ [\"standard\"] = {{ teams = {{ {{ name = \"FFA\", armies = {{\"ARMY_1\",\"ARMY_2\"}} }} }} }} }},\n}}\n",
+                          n = name, m = q(&format!("{}.scmap", name)), s = q(&format!("{}_save.lua", name)), c = q(&format!("{}_script.lua", name)))).unwrap();
+        fs::write(dir.join(format!("{}.scmap", name)), b"Map\x1a").unwrap();
+        fs::write(dir.join(format!("{}_save.lua", name)), "Scenario = {}").unwrap();
+        fs::write(dir.join(format!("{}_script.lua", name)), "").unwrap();
+    }
+
+    // (fix-launcher2, item 17) The player's Documents path and the map folders' names with the characters a PC can have: letters
+    // of other alphabets, spaces, apostrophes, commas, semicolons, & % # [ ] ( ) ! $ + = ^ @ ~, and one outside the Basic
+    // Multilingual Plane. A map folder, a map a folder too deep, and a zip holding a map are each put in order, listed by the
+    // catalog with the folder's own name, and what the page sees of the folder (maps_seen) names it whole.
+    #[test]
+    fn odd_characters_in_the_path_and_in_the_names() {
+        let parents = ["\u{41f}\u{43e}\u{43b}\u{44c}\u{437}\u{43e}\u{432}\u{430}\u{442}\u{435}\u{43b}\u{44c}", "O'Brien", "\u{418}\u{432}\u{430}\u{43d} \u{41f}\u{435}\u{442}\u{440}\u{43e}\u{432}", "a,b;c=d", "M\u{fc}ller & S\u{f6}hne",
+                       "[x] (1) #2 %PATH% !$+^@~", "\u{65e5}\u{672c}\u{8a9e} \u{1f600}", "\u{c5}\u{c4}\u{d6} \u{2116}1"];
+        let maps_names = ["\u{41a}\u{430}\u{440}\u{442}\u{430} \u{2116}1 (\u{442}\u{435}\u{441}\u{442})", "Seton's Clutch", "Map #1", "100% [v2] & ^ ! $ + , ; = @ ~", "Map..2", "\u{418}\u{432}\u{430}\u{43d}\u{2019}s \u{65e5}\u{672c} \u{1f600}"];
+        for (k, parent) in parents.iter().enumerate() {
+            let root = std::env::temp_dir().join(format!("sc64-odd-{}-{}", std::process::id(), k)).join(parent);
+            let _ = fs::remove_dir_all(&root);
+            let docs = root.join("OneDrive").join("Documents");
+            let maps = crate::vault_dir(&docs.display().to_string()).join("maps");
+            let (game, work, state, cache) = (root.join("game"), root.join("work"), root.join("state.json"), root.join("cache"));
+            fs::create_dir_all(game.join("maps")).unwrap();
+            fs::create_dir_all(&maps).unwrap();
+            for (i, name) in maps_names.iter().enumerate() {
+                match i % 3 {
+                    0 => odd_map(&maps.join(name), name),                              // the map in its folder
+                    1 => odd_map(&maps.join(format!("wrapper{}", i)).join(name), name),           // a folder too deep
+                    _ => {
+                        // a zip (file named with the odd name) that holds the folder
+                        let scen = format!("ScenarioInfo = {{ name = \"z\", type = \"skirmish\", map = \"/maps/{n}/z.scmap\", save = \"/maps/{n}/z_save.lua\", script = \"/maps/{n}/z_script.lua\" }}", n = name);
+                        zip_raw(&maps.join(format!("{}.zip", name)), &[(format!("{}/z_scenario.lua", name).as_bytes(), scen.as_bytes(), 0x800, true), (format!("{}/z.scmap", name).as_bytes(), b"Map\x1a", 0x800, false),
+                                                                           (format!("{}/z_save.lua", name).as_bytes(), b"Scenario = {}", 0x800, false), (format!("{}/z_script.lua", name).as_bytes(), b"", 0x800, false)]);
+                    }
+                }
+            }
+            let t = tidy(&maps, &game.join("maps"), &state, &work);
+            assert!(t.problems.is_empty(), "{}: {:?}", parent, t.problems);
+            for name in maps_names.iter() {
+                assert!(fs::read_dir(&maps).unwrap().flatten().any(|e| e.file_name().to_string_lossy() == *name), "{}: {} is a folder of the maps folder now: {:?}", parent, name, t.notes);
+            }
+            let built = crate::catalog::build_all(&game.join("maps"), Some(&maps), None, &cache).unwrap();
+            assert_eq!((built.maps, built.yours), (maps_names.len(), maps_names.len()), "{}: {:?}", parent, built.problems);
+            assert!(built.problems.is_empty(), "{}: {:?}", parent, built.problems);
+            let list = fs::read_to_string(cache.join("maps-data.js")).unwrap();
+            for name in maps_names.iter() {
+                let wanted = serde_json::to_string(name).unwrap();
+                assert!(list.contains(&format!("\"folder\": {}", wanted)) || list.contains(&format!("\"folder\":{}", wanted)), "{}: the list names {}", parent, name);
+            }
+            let seen = crate::maps_seen(&maps);
+            assert!(maps_names.iter().all(|n| seen.contains(n)) && seen.contains(parent), "{}: {}", parent, seen);
+            let _ = fs::remove_dir_all(root.parent().unwrap());
+        }
+    }
+
+    /// What tar.exe (the way before) and the launcher's own reader make of the same zips, printed (for the notes; depends on the PC's
+    /// code pages): cargo test --release zips_by_tar_and_by_us -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn zips_by_tar_and_by_us() {
+        let root = tmp("bytar");
+        let stem = "\u{41a}\u{430}\u{440}\u{442}\u{430}_\u{442}\u{435}\u{441}\u{442}";
+        let cp866: &[u8] = b"\x8a\xa0\xe0\xe2\xa0_\xe2\xa5\xe1\xe2";
+        let kinds: [(&str, Vec<u8>, u16); 3] = [("flagged-utf8", stem.as_bytes().to_vec(), 0x800), ("utf8-no-flag", stem.as_bytes().to_vec(), 0), ("oem866-no-flag", cp866.to_vec(), 0)];
+        for (kind, nm, flags) in kinds {
+            let zip = root.join(format!("{}.zip", kind));
+            zip_raw(&zip, &[([nm.as_slice(), b"/", nm.as_slice(), b"_scenario.lua"].concat().as_slice(), b"x", flags, false)]);
+            let list = |d: &Path| {
+                let mut v = Vec::new();
+                fn walk(p: &Path, base: &Path, v: &mut Vec<String>) {
+                    for e in fs::read_dir(p).into_iter().flatten().flatten() {
+                        let rel = e.path().strip_prefix(base).unwrap().display().to_string();
+                        v.push(rel);
+                        if e.path().is_dir() {
+                            walk(&e.path(), base, v);
+                        }
+                    }
+                }
+                walk(d, d, &mut v);
+                v
+            };
+            let (a, b) = (root.join(format!("tar-{}", kind)), root.join(format!("own-{}", kind)));
+            let tar = crate::extras::unzip(&zip, &a);
+            let own = unzip_with(&zip, &b, 866).is_ok();
+            println!("ZIPS {} | tar ok={} {:?} | own ok={} {:?}", kind, tar.is_ok(), list(&a), own, list(&b));
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

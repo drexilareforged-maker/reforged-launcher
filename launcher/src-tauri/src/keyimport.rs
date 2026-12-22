@@ -116,6 +116,10 @@ struct Parser<'a> {
     line: usize,
     values: usize,
     lossy: bool,
+    // (fix-launcher2) the other client's file only: a string value that could not be read is stepped over, not the whole
+    // file refused. `unread` the lines of such values; `hole` set by the value just read when it was one (its caller drops it)
+    unread: Vec<usize>,
+    hole: bool,
 }
 
 type R<T> = Result<T, String>;
@@ -189,6 +193,37 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // A string value of the other client's file (`lossy`): one that cannot be read is stepped over to its closing quote
+    // (or the end of its line) and its line noted; None then. Anywhere else, and for our own file, the error stands.
+    fn string_or_hole(&mut self) -> R<Option<String>> {
+        let (start, line) = (self.i, self.line);
+        match self.string() {
+            Ok(s) => Ok(Some(s)),
+            // (the one string error that leaves the file's lines in order: a decimal escape over 255. A string that is not
+            // closed, or too long, still refuses the file)
+            Err(e) if !self.lossy || !e.contains("character code over 255") => Err(e),
+            Err(_) => {
+                let q = self.s[start];
+                self.i = start + 1;
+                self.line = line;
+                while let Some(c) = self.peek() {
+                    if c == b'\n' {
+                        break;
+                    }
+                    self.i += 1;
+                    if c == q {
+                        break;
+                    }
+                    if c == b'\\' && matches!(self.peek(), Some(n) if n != b'\n') {
+                        self.i += 1;
+                    }
+                }
+                self.unread.push(line);
+                Ok(None)
+            }
+        }
+    }
+
     fn string(&mut self) -> R<String> {
         let q = self.peek().unwrap_or(b'"');
         self.i += 1;
@@ -230,7 +265,19 @@ impl<'a> Parser<'a> {
                             }
                             out.push(n as u8);
                         }
-                        _ => return self.err("a string has an escape this reader does not know"),
+                        // (fix-launcher2) as the game's own Lua (5.0) reads it: a backslash and a new line is a new line,
+                        // and any other character after a backslash stands for itself (`\P`, `\.`, `\/`, `\?` ...). The
+                        // other client's files hold such strings (paths, patterns); the game accepts them, so this does.
+                        b'\n' => {
+                            self.line += 1;
+                            out.push(b'\n');
+                        }
+                        b'\r' if self.peek() == Some(b'\n') => {
+                            self.i += 1;
+                            self.line += 1;
+                            out.push(b'\n');
+                        }
+                        _ => out.push(e),
                     }
                 }
                 _ => out.push(c),
@@ -289,7 +336,13 @@ impl<'a> Parser<'a> {
         }
         match self.peek() {
             Some(b'{') => self.table(depth + 1),
-            Some(b'"') | Some(b'\'') => Ok(Val::Str(self.string()?)),
+            Some(b'"') | Some(b'\'') => match self.string_or_hole()? {
+                Some(s) => Ok(Val::Str(s)),
+                None => {
+                    self.hole = true;
+                    Ok(Val::Bool(false))
+                }
+            },
             Some(b'-') | Some(b'0'..=b'9') => Ok(Val::Num(self.number()?)),
             Some(c) if c.is_ascii_alphabetic() || c == b'_' => {
                 let at = self.i;
@@ -329,6 +382,7 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
             // one field
+            let mut stepped = false; // (its value was a string that could not be read: it may lack its , or ; too)
             if self.peek() == Some(b'[') {
                 if self.s.get(self.i + 1) == Some(&b'[') || self.s.get(self.i + 1) == Some(&b'=') {
                     return self.err("long strings are not read");
@@ -343,7 +397,11 @@ impl<'a> Parser<'a> {
                 self.expect(b']', "a ] was expected")?;
                 self.assign()?;
                 let v = self.value(depth)?;
-                items.put(key, v);
+                if !std::mem::take(&mut self.hole) {
+                    items.put(key, v);
+                } else {
+                    stepped = true;
+                }
             } else {
                 // a name = value, or a value in place
                 let (at, at_line) = (self.i, self.line);
@@ -365,13 +423,21 @@ impl<'a> Parser<'a> {
                 match named {
                     Some(id) => {
                         let v = self.value(depth)?;
-                        items.put(Key::Str(id), v);
+                        if !std::mem::take(&mut self.hole) {
+                            items.put(Key::Str(id), v);
+                        } else {
+                            stepped = true;
+                        }
                     }
                     None => {
                         self.i = at;
                         self.line = at_line;
                         let v = self.value(depth)?;
-                        items.put(Key::Num(next_pos as f64), v);
+                        if !std::mem::take(&mut self.hole) {
+                            items.put(Key::Num(next_pos as f64), v);
+                        } else {
+                            stepped = true;
+                        }
                         next_pos += 1;
                     }
                 }
@@ -381,6 +447,7 @@ impl<'a> Parser<'a> {
                 Some(b',') | Some(b';') => self.i += 1,
                 Some(b'}') => {}
                 None => return self.err("a table is not closed"),
+                _ if stepped => {}
                 _ => return self.err("a , or } was expected"),
             }
         }
@@ -416,7 +483,9 @@ impl<'a> Parser<'a> {
             };
             self.assign()?;
             let v = self.value(0)?;
-            top.put(Key::Str(name), v);
+            if !std::mem::take(&mut self.hole) {
+                top.put(Key::Str(name), v);
+            }
         }
     }
 }
@@ -424,12 +493,19 @@ impl<'a> Parser<'a> {
 /// A preferences file's text as data, or why it is refused. `lossy`: text that is not UTF-8 is read with replacement
 /// characters (the other client's file: only plain names are taken from it); our own file is never read so.
 pub fn parse(text: &[u8], lossy: bool) -> R<Table> {
+    parse_read(text, lossy).map(|r| r.0)
+}
+
+/// The same, and the lines of the string values that could not be read and were left out (only `lossy`: the other client's
+/// file; the game's own Lua would stop at them, this goes on and says so)
+pub fn parse_read(text: &[u8], lossy: bool) -> R<(Table, Vec<usize>)> {
     if text.len() > MAX_BYTES {
         return Err(format!("the file is {} MB: more than the {} MB this reads", text.len() >> 20, MAX_BYTES >> 20));
     }
     let body = if text.starts_with(&[0xEF, 0xBB, 0xBF]) { &text[3..] } else { text };
-    let mut p = Parser { s: body, i: 0, line: 1, values: 0, lossy };
-    p.file()
+    let mut p = Parser { s: body, i: 0, line: 1, values: 0, lossy, unread: Vec::new(), hole: false };
+    let top = p.file()?;
+    Ok((top, p.unread))
 }
 
 // --- writing, as the engine writes (ui/user/prefs.cpp WriteFields) ---
@@ -685,6 +761,7 @@ pub struct Plan {
     pub refused: Vec<(String, &'static str)>, // option, why: value
     pub ignored: usize,                       // options not on the list
     pub own_actions: usize,                   // UserKeyActions entries, never taken
+    pub unread: Vec<usize>,                   // lines of string values that could not be read and were left out (fix-launcher2)
 }
 
 pub(crate) fn valid_key(k: &str) -> bool {
@@ -804,6 +881,8 @@ impl Plan {
             "refused": self.refused.iter().map(|(k, w)| json!({ "key": k, "why": w })).collect::<Vec<_>>(),
             "ignored": self.ignored,
             "ownActions": self.own_actions,
+            "unreadCount": self.unread.len(),
+            "unread": self.unread.iter().take(20).collect::<Vec<_>>(),
         })
     }
 }
@@ -873,8 +952,9 @@ pub fn apply(source: &[u8], ours: &Path, keys: bool, settings: bool, names: &Nam
     if !keys && !settings {
         return Err(ce("unticked", ""));
     }
-    let theirs = parse(source, true).map_err(|e| ce("refused", e))?;
-    let plan = plan(&theirs, names).map_err(|e| ce("nothing", e))?;
+    let (theirs, unread) = parse_read(source, true).map_err(|e| ce("refused", e))?;
+    let mut plan = plan(&theirs, names).map_err(|e| ce("nothing", e))?;
+    plan.unread = unread;
     let bytes = std::fs::read(ours).map_err(|_| ce("no_ours", ""))?;
     let mine = parse(&bytes, false).map_err(|e| ce("ours_bad", e))?;
     let top = merged(&mine, &plan, keys, settings).map_err(|e| ce("no_ours", e))?;
@@ -946,12 +1026,13 @@ pub fn preview_at(text: Option<String>, other: &Path, ours: &Path, names: &Names
         Ok(b) => b,
         Err(e) => return bad(e),
     };
-    let top = match parse(&bytes, true) {
+    let (top, unread) = match parse_read(&bytes, true) {
         Ok(t) => t,
         Err(e) => return bad(ce("refused", e)),
     };
     match plan(&top, names) {
-        Ok(p) => {
+        Ok(mut p) => {
+            p.unread = unread;
             let mut r = p.report();
             r["ok"] = json!(true);
             r["from"] = json!(from);
@@ -1118,7 +1199,6 @@ version = {
             ("a = {[[x]]}\n", "long strings"),
             ("a = 0x10\n", "followed"),
             ("a = 1e999\n", "does not fit"),
-            ("a = \"\\q\"\n", "escape"),
             ("a == 1\n", "plain data"),
             ("_G.x = 1\n", "plain data"),
             ("a = {} b = 2 c\n", "plain data"),
@@ -1503,5 +1583,78 @@ profile = {
         }
         // every name is a plain one
         assert!(n.known.iter().all(|a| valid_action(a)));
+    }
+
+    // (fix-launcher2, a player's report: Settings > Import "Line 2766: a string has an escape this reader does not know")
+    // The game reads its preferences with Lua 5.0: a backslash before any other character stands for that character, and a
+    // backslash at the end of a line holds the new line. Paths and patterns a mod saved ("C:\Users\...", "%d+\.%d+") are such strings.
+    #[test]
+    fn strings_are_read_as_the_games_lua_reads_them() {
+        let t = parse(b"a = \"C:\\Data\\Pil\\ot\\Maps\"\nb = '%d+\\.%d+\\/\\?\\_\\ '\nc = \"one\\\ntwo\"\nd = \"q\\\"\\\\\\n\\65\\0\"\n", true).unwrap();
+        assert_eq!(get(&t, "a"), Some(&Val::Str("C:DataPilotMaps".into())), "\\U \\P \\o \\M are the letters");
+        assert_eq!(get(&t, "b"), Some(&Val::Str("%d+.%d+/?_ ".into())));
+        assert_eq!(get(&t, "c"), Some(&Val::Str("one\ntwo".into())), "a backslash and a new line is a new line");
+        assert_eq!(get(&t, "d"), Some(&Val::Str("q\"\\\nA\0".into())), "the known ones are as before");
+        // (a new line after the backslash still counts the line: the error after it names the right one)
+        assert!(parse(b"c = \"one\\\ntwo\"\nz = os.x()\n", true).unwrap_err().starts_with("line 3:"));
+        // our own file is read the same way, and written back whole (a backslash as \\)
+        let t = parse(b"profile = { x = \"a\\qb\" }\n", false).unwrap();
+        assert!(write(&t).contains("x = \"aqb\""));
+    }
+
+    fn with_odd_strings() -> String {
+        let text = theirs()
+            .replace(
+                "            UserKeyMapName = \"hotbuild\",\n",
+                "            UserKeyMapName = \"hotbuild\",\n            LastFolder = \"C:\\Data\\Pilot\\Documents\\My Games\",\n            Pattern = \"%d+\\.%d+\\/\\?\",\n            Broken = \"a \\999 b\",\n            Wrapped = \"one\\\ntwo\",\n            After = 1,\n",
+            )
+            .replace("                A = \"attack\",\n", "                A = \"attack\",\n                [\"Ctrl-B\"] = \"att\\400ack\", \n");
+        text
+    }
+
+    #[test]
+    fn an_unreadable_string_is_left_out_and_the_rest_is_kept() {
+        let text = with_odd_strings();
+        let line_of = |needle: &str| text.lines().position(|l| l.contains(needle)).unwrap() + 1;
+        // refused as before where nothing steps over (our own file)
+        let e = parse(text.as_bytes(), false).unwrap_err();
+        assert!(e.starts_with(&format!("line {}:", line_of("Broken"))) || e.starts_with(&format!("line {}:", line_of("Ctrl-B"))), "{}", e);
+        // the other client's file: the bad values are left out, their lines are said, everything else is read
+        let (t, unread) = parse_read(text.as_bytes(), true).unwrap();
+        // (the wrapped value holds a new line, so the lines after it are one further than a line count of the text says: the text's own count is right)
+        let mut want = vec![line_of("Ctrl-B"), line_of("Broken")];
+        want.sort();
+        assert_eq!(unread, want, "{:?}", unread);
+        let p = plan(&t, &names()).unwrap();
+        assert_eq!(p.keys.len(), 7, "the same keys as the file without the odd lines: {:?}", p.keys);
+        assert!(!p.keys.iter().any(|(k, _)| k == "Ctrl-B"), "the key whose action could not be read is the one left out");
+        assert_eq!(p.settings.len(), 6);
+        assert_eq!(p.key_map_name.as_deref(), Some("hotbuild"));
+        let Some(Val::Table(profile)) = get(&t, "profile") else { panic!() };
+        let Some(Val::Table(ps)) = get(profile, "profiles") else { panic!() };
+        let Some(Val::Table(me)) = get_idx(ps, 2) else { panic!() };
+        assert_eq!(get(me, "LastFolder"), Some(&Val::Str("C:DataPilotDocumentsMy Games".into())));
+        assert_eq!(get(me, "Wrapped"), Some(&Val::Str("one\ntwo".into())));
+        assert_eq!(get(me, "Broken"), None);
+        assert_eq!(get(me, "After"), Some(&Val::Num(1.0)), "what follows is read");
+        // the report says how many and where; the page shows it
+        let d = temp("oddstrings");
+        let mine = d.join("Game.prefs");
+        std::fs::write(&mine, ours()).unwrap();
+        let r = preview_at(Some(text.clone()), &d.join("none"), &mine, &names());
+        assert_eq!(r["ok"], true, "{}", r);
+        assert_eq!(r["unreadCount"], 2);
+        assert_eq!(r["unread"][0], line_of("Ctrl-B") as u64);
+        assert_eq!(r["keys"], 7);
+        // and the import writes what was read
+        let r = apply(text.as_bytes(), &mine, true, true, &names(), "20261221-120000").unwrap();
+        assert_eq!(r["unreadCount"], 2);
+        let now = std::fs::read_to_string(&mine).unwrap();
+        assert!(now.contains("A = \"attack\"") && now.contains("keyboard_pan_speed = 120") && !now.contains("Ctrl-B"), "{}", now);
+        // a string that is not closed, or code, stays a refusal, with its line
+        assert_eq!(preview_at(Some("profile = { x = \"open\n}\n".into()), &d.join("none"), &mine, &names())["code"], "refused");
+        let e = preview_at(Some(format!("{}\nx = os.execute('y')\n", text)), &d.join("none"), &mine, &names());
+        assert_eq!(e["code"], "refused");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

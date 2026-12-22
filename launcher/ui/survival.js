@@ -356,10 +356,14 @@ window.Survival = (() => {
       <div class="panel-body"><div class="rs-mode-head">${head}</div>${nums}${left}${line}${acts ? `<div class="rs-row">${acts}</div>` : ""}</div></div>`;
   }
 
+  // (server 0.8.4: the replay check. "verified" is true once the server's checker has played the run's replay and it holds; false while it has
+  // not been played (every run from before the check, and every new one until the checker has looked at it); an older server sends neither)
+  const checkTag = (e) => e.verified === true ? ` <span class="tag" title="${T("The replay of this run was played again by the server's checker and it holds.")}">${T("Checked")}</span>`
+    : e.verified === false ? ` <span class="tag faint" title="${T("This run's replay has not been played by the checker yet.")}">${T("Not checked yet")}</span>` : "";
   const entryHtml = (e) => {
     const own = e.name === me();
     const watch = e.replay || own ? `<button type="button" class="btn tiny" data-rs="watch" data-run="${esc(e.run)}" ${st.watching ? "disabled" : ""}>${T("Watch")}</button>` : "";
-    return `<tr class="${own ? "rs-own" : ""}" data-rs-row="${esc(e.rank)}"><td class="spot">${esc(e.rank)}</td><td><span data-no-i18n>${esc(e.name)}</span>${own ? ` <span class="tag mag">${T("You")}</span>` : ""}</td><td class="rs-r" data-no-i18n>${esc(e.rounds)}</td><td class="rs-r" data-no-i18n>${esc(fmtTime(e.seconds))}</td><td class="rs-r" data-no-i18n>${esc(e.score)}</td><td class="rs-r">${watch}</td></tr>`;
+    return `<tr class="${own ? "rs-own" : ""}" data-rs-row="${esc(e.rank)}"><td class="spot">${esc(e.rank)}</td><td><span data-no-i18n>${esc(e.name)}</span>${own ? ` <span class="tag mag">${T("You")}</span>` : ""}${checkTag(e)}</td><td class="rs-r" data-no-i18n>${esc(e.rounds)}</td><td class="rs-r" data-no-i18n>${esc(fmtTime(e.seconds))}</td><td class="rs-r" data-no-i18n>${esc(e.score)}</td><td class="rs-r">${watch}</td></tr>`;
   };
   function boardPanel() {
     const key = st.tab === "all" ? "all" : "week";

@@ -37,19 +37,25 @@ window.Loud = (() => {
     busy: "",           // "skirmish" | "menu" while a game is being started
     startError: "", pickError: "",
     fp: "",             // the fingerprint of the player's LOUD (names and sizes of its files)
+    maps: [],           // the maps of the player's LOUD folder (loudreal)
+    mapsLoaded: false,
     running: false,
   };
 
   const get = (k, d) => { try { const v = localStorage.getItem(KEY[k]); return v == null ? d : v; } catch { return d; } };
   const put = (k, v) => { try { localStorage.setItem(KEY[k], String(v)); } catch { /* private mode */ } };
   const faction = () => { const v = parseInt(get("faction", "0"), 10); return v >= 0 && v <= 4 ? v : 0; };
-  const opponents = () => { const v = parseInt(get("opp", "1"), 10); return OPPONENTS.includes(v) ? v : 1; };
-  // The maps this tab offers: the game's own (the ones LOUD's list of files reaches: the Forged Alliance folder's maps), not the player's own folder's
-  const maps = () => (H.S.maps || []).filter((m) => m.source !== "yours" && m.source !== "generated" && (m.players || 0) >= 2);
+  // (loudreal: no more AIs than the chosen scenario has places for; a 1v1 scenario has one: with more the game stops at "StartSpots")
+  const maxOpp = () => { const m = mapChoice(); const n = m && m.players ? m.players - 1 : 3; return Math.max(1, Math.min(3, n)); };
+  const opponents = () => { const v = parseInt(get("opp", "1"), 10); return Math.min(OPPONENTS.includes(v) ? v : 1, maxOpp()); };
+  // The maps this tab offers: the ones LOUD's own list of files reaches, which are the maps of LOUD's own folder (its `maps` and `usermaps`) and NOT the
+  // Forged Alliance folder's (loudreal, 2026-12-21: on a real LOUD install a map LOUD does not carry, SCMP_009 among them, made the game stop at
+  // "NoConfig" with a black screen). Asked of the launcher when LOUD is found (st.maps); before that answer, none.
+  const maps = () => (st.maps || []).filter((m) => (m.players || 0) >= 2);
   const mapChoice = () => {
     const list = maps();
     const want = get("map", "");
-    return list.find((m) => m.folder === want) || list.find((m) => /^SCMP_009$/i.test(m.folder)) || list[0] || null;
+    return list.find((m) => m.scenario === want) || list.find((m) => /^\/maps\/setons clutch\/2v2_scenario\.lua$/i.test(m.scenario)) || list[0] || null;
   };
   const engineOk = () => !!(H.S.engines || []).find((x) => x.id === ENGINE);
   const T = (s) => esc(s);   // (English written here; i18n.js translates it as the page is drawn)
@@ -66,7 +72,15 @@ window.Loud = (() => {
     if (st.s && st.s.found && H.Api.loudFingerprint) {
       try { const r = await H.Api.loudFingerprint(); st.fp = r && r.ok ? r.fingerprint : ""; } catch (e) { st.fp = ""; }
     } else st.fp = "";
+    if (!(st.s && st.s.found)) { st.maps = []; st.mapsLoaded = false; }
     if (H.S.view === "loud" && (!quiet || JSON.stringify(st.s) !== was)) H.render();
+    // (loudreal: LOUD's own maps, asked after the page is drawn: it reads every scenario of the maps folder)
+    if (st.s && st.s.found && H.Api.loudMaps) {
+      const before = JSON.stringify((st.maps || []).map((m) => m.scenario));
+      try { const r = await H.Api.loudMaps(); st.maps = r && r.ok ? r.maps.sort((a, b) => String(a.name).localeCompare(String(b.name))) : []; } catch (e) { st.maps = []; }
+      st.mapsLoaded = true;
+      if (H.S.view === "loud" && JSON.stringify(st.maps.map((m) => m.scenario)) !== before) H.render();
+    }
   }
   function enter() { if (H) load(false); }
 
@@ -93,8 +107,9 @@ window.Loud = (() => {
     if (kind === "menu") config = { engine: e.id, kind: "menu", fullscreen: H.S.fullscreen, size: H.S.size };
     else {
       const map = mapChoice();
-      if (!map) { st.busy = ""; st.startError = "No map is listed yet. Look for maps in Skirmish first."; return H.render(); }
+      if (!map) { st.busy = ""; st.startError = st.mapsLoaded ? "LOUD's own maps folder has no map for a battle. Run LOUD's updater to fill it." : "Reading LOUD's maps. Try again in a moment."; return H.render(); }
       const n = opponents();
+      if (window.MapScenarios) MapScenarios.note([map]);  // (the session names the scenario file as LOUD's own map folder has it)
       const colours = H.defaultColors || [1, 2, 3, 4];
       const slots = [{ spot: 1, kind: "human", ai: "easy", faction: faction(), team: 0, color: colours[0] }];
       for (let i = 0; i < n; i++) slots.push({ spot: 2 + i, kind: "ai", ai: "easy", faction: 0, team: 0, color: colours[(i + 1) % colours.length] });
@@ -148,11 +163,11 @@ window.Loud = (() => {
 
   // ---- drawing ----
   const factionSeg = () => `<div class="rs-fac"><span class="lbl">${T("Faction")}</span><div class="seg" id="loudFaction">${FACTIONS.map(([n, name]) => `<button type="button" data-loud="faction" data-n="${n}" class="${faction() === n ? "on" : ""}">${T(name)}</button>`).join("")}</div></div>`;
-  const oppSeg = () => `<div class="rs-fac"><span class="lbl">${T("LOUD AIs against you")}</span><div class="seg" id="loudOpp">${OPPONENTS.map((n) => `<button type="button" data-loud="opp" data-n="${n}" class="${opponents() === n ? "on" : ""}" data-no-i18n>${n}</button>`).join("")}</div></div>`;
+  const oppSeg = () => `<div class="rs-fac"><span class="lbl">${T("LOUD AIs against you")}</span><div class="seg" id="loudOpp">${OPPONENTS.map((n) => `<button type="button" data-loud="opp" data-n="${n}" class="${opponents() === n ? "on" : ""}" ${n > maxOpp() ? "disabled" : ""} data-no-i18n>${n}</button>`).join("")}</div></div>`;
   function mapSelect() {
     const list = maps(), cur = mapChoice();
-    if (!list.length) return note("No map is listed yet. Look for maps in Skirmish first.", "warn");
-    return `<div class="rs-fac"><span class="lbl">${T("Map")}</span><select id="loudMap" data-loud-change="map">${list.map((m) => `<option value="${esc(m.folder)}" ${cur && cur.folder === m.folder ? "selected" : ""} data-no-i18n>${esc(m.name || m.folder)} (${esc(m.players)})</option>`).join("")}</select></div>`;
+    if (!list.length) return note("LOUD's own maps folder has no map for a battle. Run LOUD's updater to fill it.", "warn");
+    return `<div class="rs-fac"><span class="lbl">${T("Map")}</span><select id="loudMap" data-loud-change="map">${list.map((m) => `<option value="${esc(m.scenario)}" ${cur && cur.scenario === m.scenario ? "selected" : ""} data-no-i18n>${esc(m.name || m.folder)} (${esc(m.players)})</option>`).join("")}</select></div>`;
   }
   function folderRow(withForget) {
     const s = st.s || {};
@@ -190,7 +205,7 @@ window.Loud = (() => {
     const why = blocked();
     return `<div class="panel" id="loudPlay"><div class="panel-head"><span class="panel-title">${T("Play")}</span></div><div class="panel-body">
       <div class="rs-mode"><div class="rs-mode-head"><b>${T("Skirmish against LOUD's AI")}</b></div>
-        <p class="muted">${T("A battle against LOUD's own AI on one of the game's maps, started here with LOUD's rules and units.")}</p>
+        <p class="muted">${T("A battle against LOUD's own AI on one of LOUD's own maps, started here with LOUD's rules and units.")}</p>
         ${mapSelect()}${oppSeg()}${factionSeg()}
         <div class="rs-row"><button type="button" class="btn primary big" data-loud="play" data-kind="skirmish" ${why || st.busy || !mapChoice() ? "disabled" : ""}>${T(st.busy === "skirmish" ? "Starting…" : "Start skirmish")}</button></div></div>
       <div class="rs-mode"><div class="rs-mode-head"><b>${T("LOUD's own menus")}</b></div>
@@ -249,10 +264,10 @@ window.Loud = (() => {
     "LOUD has its own AI, units and rules. Reforged can start your own install of it on its 64-bit engine. Install LOUD from its own download first: the launcher never downloads it for you.",
     "Open LOUD's download page", "Installed already, in another folder?", "The folder LOUD is in", "Browse…", "Use this folder", "Find it again",
     "The folder you chose isn't there any more.", "The folder you chose doesn't look like LOUD's.",
-    "Play", "Skirmish against LOUD's AI", "A battle against LOUD's own AI on one of the game's maps, started here with LOUD's rules and units.",
+    "Play", "Skirmish against LOUD's AI", "A battle against LOUD's own AI on one of LOUD's own maps, started here with LOUD's rules and units.",
     "Map", "LOUD AIs against you", "Faction", "Random", "UEF", "Aeon", "Cybran", "Seraphim", "Start skirmish", "Starting…",
     "LOUD's own menus", "Opens LOUD's own main menu and lobby, with everything LOUD has: its own skirmish screen, options and mods.", "Open LOUD",
-    "No map is listed yet. Look for maps in Skirmish first.",
+    "LOUD's own maps folder has no map for a battle. Run LOUD's updater to fill it.", "Reading LOUD's maps. Try again in a moment.",
     "Skirmish only for now: Reforged's online games and its server are not used in LOUD mode. LOUD keeps its own game profile, so your Reforged settings stay as they are.",
     "About LOUD", "LOUD is a complete reworking of Forged Alliance by the LOUD Project: its own AI, units and rules, played here on Reforged's 64-bit engine.",
     "It runs from your own LOUD install. Reforged does not host, copy or change any of LOUD, and charges nothing for it.",

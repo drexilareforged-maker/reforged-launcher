@@ -1427,8 +1427,10 @@ fn game_args(base: &Base) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|l| l.iter().filter_map(Value::as_str).map(|s| s.trim().replace(',', "")).filter(|s| !s.is_empty() && !s.contains(' ')).collect())
         .unwrap_or_default();
+    // (fix-surv2) this week's seed from the server, for the game's own lobby; what survival.js read last, while its week lasts
+    let week_seed = survival::week_seed_arg(&base.root);
     let mut out = Vec::new();
-    if ui.is_empty() && muted.is_empty() {
+    if ui.is_empty() && muted.is_empty() && week_seed.is_none() {
         return out;
     }
     out.push("--".to_string());
@@ -1439,6 +1441,10 @@ fn game_args(base: &Base) -> Vec<String> {
     if !muted.is_empty() {
         out.push("/reforgedmuted".to_string());
         out.push(muted.join(","));
+    }
+    if let Some(w) = week_seed {
+        out.push("/reforgedweekseed".to_string());
+        out.push(w);
     }
     out
 }
@@ -1622,7 +1628,7 @@ fn maps(app: tauri::State<'_, App>) -> Value {
     list.retain(|m| m.get("players").and_then(Value::as_u64).unwrap_or(0) >= 2);
     for m in list.iter_mut() {
         if let Some(p) = m.get("preview").and_then(Value::as_str).map(str::to_string) {
-            m["preview"] = json!(format!("http://{}.localhost/{}", CACHE_SCHEME, p));
+            m["preview"] = json!(cache_url(&p));
         }
     }
     Value::Array(list)
@@ -1858,6 +1864,8 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
+    // (fix-launcher2, item 28: a generated map made as this game build's marker rule says, as it is for every player; mapgen.rs)
+    mapgen::apply_marker_rule(&root, str_of(&config, "map"));
     let exe = engine_vars(&base, &m).ok().and_then(|v| v.s.get("exe").cloned()).unwrap_or_default();
     if !Path::new(&exe).is_file() {
         return fail(format!("RF-501|{} is not installed: {}", name, exe));
@@ -1979,13 +1987,26 @@ fn maps_seen(maps: &Path) -> String {
 // [B1] (0.18.5) The page asks when it comes back to the front, opens Maps or Skirmish, and once at its start: has the
 // player's maps folder changed since the catalog was made? Then the catalog is made again (the folder put in order
 // first). { ok, changed, said?, notes, problems }: the problems always (the page shows them on the Maps page).
+// (fix-launcher2, item 25) `settle`: an open lobby page looks every few seconds for a map that was copied in. A change is then
+// acted on only when two looks in a row saw the folder the same (`MAPS_LOOK`): a map still being copied in is not moved or
+// read half done. The page's own looks (focus, opening a page) have no `settle`, as before.
+static MAPS_LOOK: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 #[tauri::command]
-async fn maps_check(app: tauri::State<'_, App>) -> Result<Value, String> {
+async fn maps_check(app: tauri::State<'_, App>, settle: Option<bool>) -> Result<Value, String> {
     let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
     let cache = root.join("launcher").join("cache");
     let seen_now = documents_dir().map(|d| maps_seen(&vault_dir(&d).join("maps"))).unwrap_or_default();
     let seen_then = fs::read_to_string(cache.join("maps-seen.txt")).unwrap_or_default();
-    if seen_now == seen_then && cache.join("maps-data.js").is_file() {
+    let unchanged = seen_now == seen_then && cache.join("maps-data.js").is_file();
+    if settle == Some(true) && !unchanged {
+        let before = std::mem::replace(&mut *MAPS_LOOK.lock().unwrap_or_else(|p| p.into_inner()), seen_now.clone());
+        if before != seen_now {
+            let problems: Value = fs::read_to_string(cache.join("maps-problems.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!([]));
+            return Ok(json!({ "ok": true, "changed": false, "waiting": true, "notes": [], "problems": problems }));
+        }
+    }
+    if unchanged {
         let problems: Value = fs::read_to_string(cache.join("maps-problems.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!([]));
         return Ok(json!({ "ok": true, "changed": false, "notes": [], "problems": problems }));
     }
@@ -2855,6 +2876,22 @@ fn open_link(app: tauri::State<'_, App>, which: String) -> Value {
 
 // --- the map previews: http://sc64cache.localhost/<path> from launcher/cache ---
 
+// (fix-launcher2, item 17) A cache file's address, each byte but a letter, digit, - . _ ~ and the / between parts written as %XX:
+// a map's folder is the picture's name, and a folder may be called "Map #1" or "100%" (a # started a page fragment: the
+// picture was never asked for). The page's own addresses for letters outside ASCII were encoded by the browser; these are
+// the same bytes (UTF-8), so nothing that worked changes.
+fn cache_url(path: &str) -> String {
+    let mut out = format!("http://{}.localhost/", CACHE_SCHEME);
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
 fn percent_decode(s: &str) -> String {
     let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let b = s.as_bytes();
@@ -2880,7 +2917,8 @@ fn serve_cache(root: Option<&Path>, path: &str) -> tauri::http::Response<Cow<'st
     };
     let Some(root) = root else { return missing() };
     let rel = percent_decode(path.trim_start_matches('/'));
-    if rel.is_empty() || rel.contains("..") || rel.contains('\\') || rel.contains(':') {
+    // (a part that is ".." is a way up; "Map..2" is a name, and its picture is served)
+    if rel.is_empty() || rel.split('/').any(|c| c == "..") || rel.contains('\\') || rel.contains(':') {
         return missing();
     }
     let kind = match rel.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
@@ -2925,7 +2963,7 @@ fn main() {
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
                                                  online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
                                                  online::online_change, online::online_chat, online::online_launch, online::online_kick, online::online_draw,
-                                                 online::online_resume, loudmode::loud_status, loudmode::loud_set_dir, loudmode::loud_browse, loudmode::loud_fingerprint,
+                                                 online::online_resume, loudmode::loud_status, loudmode::loud_set_dir, loudmode::loud_browse, loudmode::loud_fingerprint, loudmode::loud_maps,
                                                  online::update_check, online::update_install,
                                                  extras::online_me, extras::online_players, extras::online_player, extras::online_games,
                                                  extras::online_replay_search, extras::online_settings, extras::online_settings_set, extras::online_report, extras::online_admin, extras::online_notice,
@@ -3179,6 +3217,17 @@ mod tests {
         assert_eq!(got("/C:/Windows/win.ini").status(), 404, "a drive");
         assert_eq!(got("/secret.txt").status(), 404, "not an image or script");
         assert_eq!(got("/maps/B.png").status(), 404, "missing");
+        // (fix-launcher2, item 17) a map folder with odd characters: its picture's address, as the page sends it, is served
+        for folder in ["\u{41a}\u{430}\u{440}\u{442}\u{430} (1)", "Seton's Clutch", "Map #1", "100% [v2] & ^ ! $ + , ; = @", "Map..2", "a b\u{2019}s", "\u{65e5}\u{672c}\u{8a9e}\u{1f600}"] {
+            fs::write(dir.join("maps").join(format!("{}.png", folder)), folder.as_bytes()).unwrap();
+            let url = cache_url(&format!("maps/{}.png", folder));
+            assert!(url.starts_with("http://sc64cache.localhost/maps/") && url.is_ascii() && !url.contains(' ') && !url.contains('#'), "{}", url);
+            let path = url.trim_start_matches("http://sc64cache.localhost");
+            assert_eq!(got(path).status(), 200, "{}", folder);
+            assert_eq!(got(path).body().as_ref(), folder.as_bytes());
+        }
+        assert_eq!(got("/maps/%2E%2E/secret.txt").status(), 404, "still");
+        assert_eq!(got("/maps/..%2Fsecret.txt").status(), 404, "a way up in one part");
         let _ = fs::remove_dir_all(&dir);
     }
 

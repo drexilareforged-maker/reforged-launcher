@@ -209,7 +209,42 @@ pub fn survival_get(app: tauri::State<'_, App>, what: String, scope: Option<Stri
         }
         _ => return fail("Not something this tab asks for."),
     };
-    get(&root, &path)
+    let answer = get(&root, &path);
+    if what == "seed" {
+        keep_week_seed(&root, &answer);
+    }
+    answer
+}
+
+// (fix-surv2, 2026-12-21) The seed the server gave for this week is kept, so that the game's own lobby ("This Week's Seed") offers exactly the
+// seed Ranked plays on, not one worked out from the PC's clock: every game the launcher starts is given it as `/reforgedweekseed <week>:<seed>`
+// (main.rs game_args) for as long as that week lasts. Kept when the seed is read (the tab opened, signed in).
+fn week_seed_file(root: &Path) -> PathBuf {
+    root.join("launcher").join("state").join("weekseed.json")
+}
+
+fn keep_week_seed(root: &Path, answer: &Value) {
+    let (Some(week), Some(seed), Some(ends)) = (answer["week"].as_i64(), answer["seed"].as_i64(), answer["ends"].as_i64()) else { return };
+    if answer["ok"].as_bool() != Some(true) || week < 0 || seed < 1 || ends <= 0 {
+        return;
+    }
+    let f = week_seed_file(root);
+    if let Some(d) = f.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let _ = fs::write(&f, serde_json::to_string(&json!({ "week": week, "seed": seed, "ends": ends })).unwrap_or_default());
+}
+
+/// "<week>:<seed>" of the week the server's seed counts for at `now` (seconds, Unix time), or None (nothing kept, or its week is over)
+fn week_seed_at(root: &Path, now: i64) -> Option<String> {
+    let v: Value = serde_json::from_str(&fs::read_to_string(week_seed_file(root)).ok()?).ok()?;
+    let (week, seed, ends) = (v["week"].as_i64()?, v["seed"].as_i64()?, v["ends"].as_i64()?);
+    (week >= 0 && (1..=999_999_999).contains(&seed) && now < ends).then(|| format!("{}:{}", week, seed))
+}
+
+/// What the game is told of this week's seed (None: nothing kept for this week)
+pub(crate) fn week_seed_arg(root: &Path) -> Option<String> {
+    week_seed_at(root, (now_ms() / 1000) as i64)
 }
 
 /// A game was started from the tab (`log`: the game's log file, from the launch's answer)
@@ -412,6 +447,27 @@ mod tests {
         assert_eq!(load(&root).len(), 1);
         assert!(!copies_dir(&root).join("a.SCFAReplay").exists());
         assert!(copies_dir(&root).join("b.SCFAReplay").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_servers_seed_is_kept_for_its_week_and_handed_to_the_game() {
+        let root = scratch("weekseed");
+        // nothing kept: nothing handed over
+        assert_eq!(week_seed_at(&root, 1_000), None);
+        // a refused answer, or one without a seed, keeps nothing
+        keep_week_seed(&root, &json!({ "ok": false, "error": "no" }));
+        keep_week_seed(&root, &json!({ "ok": true, "week": 2960 }));
+        assert_eq!(week_seed_at(&root, 1_000), None);
+        // the server's answer as it comes ({ ok, week, seed, starts, ends, now, previous_open })
+        keep_week_seed(&root, &json!({ "ok": true, "week": 2960, "seed": 8123456, "starts": 1_000, "ends": 1_000 + 604_800, "now": 1_100, "previous_open": false }));
+        assert_eq!(week_seed_at(&root, 1_100).as_deref(), Some("2960:8123456"));
+        // the last second of the week it is still that seed; at the week's end it is not (the next one is read when the tab opens)
+        assert_eq!(week_seed_at(&root, 1_000 + 604_800 - 1).as_deref(), Some("2960:8123456"));
+        assert_eq!(week_seed_at(&root, 1_000 + 604_800), None);
+        // a damaged file hands over nothing
+        fs::write(week_seed_file(&root), "{ not json").unwrap();
+        assert_eq!(week_seed_at(&root, 1_100), None);
         let _ = fs::remove_dir_all(&root);
     }
 }

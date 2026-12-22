@@ -84,7 +84,8 @@ window.Api = (() => {
     engines: () => invoke("engines"),
     maps: () => invoke("maps").then((l) => MapScenarios.note(blind(l))),
     // ([B1] 0.18.5) the player's maps folder looked at again; the catalog made again when it changed
-    mapsCheck: () => invoke("maps_check"),
+    // (fix-launcher2) `settle`: a change is acted on only when two looks, a few seconds apart, saw the same folder (a map still being copied in)
+    mapsCheck: (settle) => invoke("maps_check", { settle: !!settle }),
     // (the bundled list: the mods our fork brings and uses by itself (the fixes); then the player's
     // own, from their mods folder, each a sim mod they turn on here or a UI mod the game's Mods menu turns on)
     // (the bundled list's "Game" entries are the original game's own mods, which the app now reads from its mods.scd)
@@ -122,6 +123,7 @@ window.Api = (() => {
     loudSetDir: (dir) => invoke("loud_set_dir", { dir }),
     loudBrowse: () => invoke("loud_browse"),
     loudFingerprint: () => invoke("loud_fingerprint"),
+    loudMaps: () => invoke("loud_maps"),   // (loudreal: the maps LOUD's own install carries, not the Forged Alliance folder's)
     // (a log's start: the launch's stamp in its name, YYYYMMDD-HHMMSS; its file's time is when it was last written)
     logs: () => invoke("logs").then((list) => dated(list).map((l) => {
       const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/.exec(l.stamp || "");

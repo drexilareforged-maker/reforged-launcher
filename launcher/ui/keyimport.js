@@ -61,6 +61,7 @@ window.KeyImport = (() => {
     "{#n} set up",
     "{#n} more not listed",
     "{#n} of that file's other settings are not taken",
+    "Left out because they could not be read: {#n} (the first at line {#m})",
   ];
 
   const newState = () => ({ phase: "idle", text: null, report: null, error: null, keys: true, settings: true, result: null });
@@ -109,6 +110,7 @@ window.KeyImport = (() => {
       ${refused.length ? `<p class="faint ki-note">Not changed: a value out of range or of the wrong kind <span data-no-i18n>(${esc(refused.map((x) => x.key).join(", "))})</span></p>` : ""}
       ${r.ignored ? `<p class="faint ki-note">${esc(`${r.ignored} of that file's other settings are not taken`)}</p>` : ""}
       ${r.ownActions ? `<p class="faint ki-note">Your own key actions in that file are never imported.</p>` : ""}
+      ${r.unreadCount ? `<p class="faint ki-note" data-unread>${esc(`Left out because they could not be read: ${r.unreadCount} (the first at line ${(r.unread || [])[0]})`)}</p>` : ""}
       ${r.ready === false ? `<p class="ki-err">Your game has no settings file yet. Start it once, then import.</p>` : ""}
       <div class="ki-actions"><button type="button" class="btn primary" id="kiApply" ${r.ready === false || (!st.keys && !st.settings) || (!keyTotal && !(r.settings || []).length) ? "disabled" : ""}>Import</button>
         <button type="button" class="btn ghost" id="kiCancel">Cancel</button></div>`;

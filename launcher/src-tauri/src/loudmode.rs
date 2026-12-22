@@ -215,6 +215,34 @@ pub fn loud_fingerprint(app: tauri::State<'_, crate::App>) -> Value {
     }
 }
 
+// [loudreal, 2026-12-21] The maps LOUD mode can play: those LOUD's own list of files reaches (see catalog::list_maps). The live install has its
+// own `maps` (and `usermaps`) folder inside the LOUD folder; the loose development layout (Git-LOUD) takes them from the LOUD folder beside it.
+// { ok, dir, maps: [catalog entries] }
+pub(crate) fn loud_maps_of(dir: &Path, game_dir: Option<&Path>) -> Vec<Value> {
+    let own = [dir.join("maps"), dir.join("usermaps")];
+    let bases: Vec<PathBuf> = if own[0].is_dir() || own[1].is_dir() {
+        own.to_vec()
+    } else if let Some(g) = game_dir {
+        vec![g.join("LOUD").join("maps"), g.join("LOUD").join("usermaps")]
+    } else {
+        Vec::new()
+    };
+    let refs: Vec<&Path> = bases.iter().map(PathBuf::as_path).filter(|b| b.is_dir()).collect();
+    crate::catalog::list_maps(&refs)
+}
+
+#[tauri::command(async)]
+pub fn loud_maps(app: tauri::State<'_, crate::App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return crate::fail("The project folder was not found.") };
+    let game = crate::find_game(Some(root)).map(|(d, _)| d);
+    let i = loud_info(root, game.clone());
+    if i["found"] != true {
+        return crate::fail("LOUD isn't found.");
+    }
+    let dir = PathBuf::from(i["dir"].as_str().unwrap_or(""));
+    json!({ "ok": true, "dir": i["dir"], "maps": loud_maps_of(&dir, game.as_deref()) })
+}
+
 // The Windows "Open" window, to point at LOUD's own init file (LoudDataPath.lua or SupComDataPath.lua in LOUD's bin folder); the path
 // chosen, or "" for Cancel. Tests only: SC64_PICK_FILE holds the path ("-" stands for Cancel).
 #[tauri::command(async)]
@@ -510,5 +538,43 @@ mod tests {
         assert_eq!(set_dir(&root, "")["ok"], true);
         find_by_itself(&root, Some(&game));
         assert_eq!(loud_info(&root, Some(game))["how"], "found");
+    }
+
+    // [loudreal] LOUD mode lists the maps of LOUD's own folder, one entry per scenario file (the live install's Seton's Clutch has three), and
+    // not the Forged Alliance folder's: LOUD's list of files does not mount that one
+    #[test]
+    fn loud_maps_are_those_of_louds_own_folder() {
+        let (game, loud) = game_with_loud("maps-game", "LoudDataPath.lua");
+        let scen = |name: &str, armies: &str| format!("version = 3\nScenarioInfo = {{\n    name = \"{}\",\n    type = 'skirmish',\n    size = {{1024, 1024}},\n    Configurations = {{ ['standard'] = {{ teams = {{ {{ name = 'FFA', armies = {{{}}} }}, }}, }}, }},\n}}\n", name, armies);
+        let seton = loud.join("maps").join("Setons Clutch");
+        fs::create_dir_all(&seton).unwrap();
+        fs::write(seton.join("1v1_scenario.lua"), scen("Seton's Clutch (1v1)", "'ARMY_1', 'ARMY_2'")).unwrap();
+        fs::write(seton.join("2v2_scenario.lua"), scen("Seton's Clutch (2v2)", "'ARMY_1', 'ARMY_2', 'ARMY_3', 'ARMY_4'")).unwrap();
+        let mine = loud.join("usermaps").join("Mine");
+        fs::create_dir_all(&mine).unwrap();
+        fs::write(mine.join("mine_scenario.lua"), scen("Mine", "'ARMY_1', 'ARMY_2', 'ARMY_3'")).unwrap();
+        // a campaign scenario is not listed
+        let camp = loud.join("maps").join("Camp");
+        fs::create_dir_all(&camp).unwrap();
+        fs::write(camp.join("camp_scenario.lua"), scen("Camp", "'ARMY_1'").replace("'skirmish'", "'campaign'")).unwrap();
+        // the Forged Alliance folder's own maps are not LOUD's
+        let own = game.join("maps").join("SCMP_009");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("SCMP_009_scenario.lua"), scen("Seton's Clutch", "'ARMY_1', 'ARMY_2'")).unwrap();
+        let list = loud_maps_of(&loud, Some(&game));
+        let got: Vec<(String, String, u64)> = list.iter().map(|m| (m["folder"].as_str().unwrap().to_string(), m["scenario"].as_str().unwrap().to_string(), m["players"].as_u64().unwrap())).collect();
+        // (LOUD's `maps` first, then its `usermaps`; each folder's scenarios by file name)
+        assert_eq!(got, vec![
+            ("Setons Clutch".to_string(), "/maps/Setons Clutch/1v1_scenario.lua".to_string(), 2),
+            ("Setons Clutch".to_string(), "/maps/Setons Clutch/2v2_scenario.lua".to_string(), 4),
+            ("Mine".to_string(), "/maps/Mine/mine_scenario.lua".to_string(), 3),
+        ]);
+        assert_eq!(list[0]["name"], "Seton's Clutch (1v1)");
+        assert_eq!(list[0]["source"], "loud");
+        // the development layout (no maps folder in the LOUD folder itself): the LOUD folder in the game's folder
+        let dev = scratch("maps-dev");
+        fs::create_dir_all(dev.join("Git-LOUD").join("bin")).unwrap();
+        assert_eq!(loud_maps_of(&dev.join("Git-LOUD"), Some(&game)).len(), 3);
+        assert!(loud_maps_of(&dev.join("Git-LOUD"), None).is_empty());
     }
 }

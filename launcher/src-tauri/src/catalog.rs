@@ -696,6 +696,55 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
     Ok(Built { maps: catalog.len(), yours, previews: with_preview, problems })
 }
 
+// [loudreal, 2026-12-21] The maps a LOUD install's own list of files reaches: LOUD's own `maps` folder and its `usermaps` folder (LOUD's init file
+// mounts both as /maps; the original game's maps folder is NOT mounted, so a map of the Forged Alliance folder that LOUD does not carry cannot be
+// played in LOUD mode: "NoConfig"). LOUD's lobby lists every *_scenario.lua of a map folder as a map of its own (Seton's Clutch has 1v1, 2v2 and
+// 3v3 files in one folder), so does this: one entry per Skirmish scenario, the shape of the catalog's: folder, name, players, size, km, nodes,
+// scenario (the session's ScenarioFile, which is also the entry's key), source "loud". No pictures are made. A folder of `maps` hides a
+// same-named one of `usermaps`.
+pub(crate) fn list_maps(bases: &[&Path]) -> Vec<Value> {
+    let p = Patterns::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for base in bases {
+        let mut folders: Vec<String> = fs::read_dir(base).into_iter().flatten().flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        folders.sort();
+        for folder in folders {
+            if seen.contains(&folder.to_lowercase()) {
+                continue;
+            }
+            seen.insert(folder.to_lowercase());
+            let mut files: Vec<String> = fs::read_dir(base.join(&folder)).into_iter().flatten().flatten()
+                .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.to_ascii_lowercase().ends_with("_scenario.lua") && n.len() > "_scenario.lua".len() && !n.starts_with("._"))
+                .collect();
+            files.sort();
+            for file in files {
+                let Some(mut entry) = scenario_info(&p, &base.join(&folder).join(&file)) else { continue };
+                let kind = entry["type"].as_str().unwrap_or("").to_lowercase();
+                if !kind.is_empty() && kind != "skirmish" {
+                    continue;
+                }
+                let obj = entry.as_object_mut().unwrap();
+                obj.insert("folder".into(), json!(folder));
+                obj.insert("source".into(), json!("loud"));
+                obj.insert("scenario".into(), json!(format!("/maps/{}/{}", folder, file)));
+                if obj.get("name").and_then(Value::as_str).map_or(true, str::is_empty) {
+                    obj.insert("name".into(), json!(folder));
+                }
+                if let Some(w) = obj.get("size").and_then(|s| s.get(0)).and_then(Value::as_f64) {
+                    obj.insert("km".into(), json!((w / 51.2).round_ties_even() as i64));
+                }
+                out.push(entry);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
