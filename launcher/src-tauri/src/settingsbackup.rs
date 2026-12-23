@@ -4,7 +4,8 @@
 //
 // What the file holds (a plain JSON text, the player may read it; format "reforged-settings-backup", version 1):
 //   game      the current game profile of %LOCALAPPDATA%\FA Remastered\Game.prefs: its key bindings (UserKeyMap, UserDebugKeyMap,
-//             UserKeyMapName) and the options on keyimport.rs's WHITELIST (input, camera, interface, sound). Taken and put back
+//             UserKeyMapName), the hotkey preset in use and its build keys (fix-hotkeys, TODO 38, 2026-12-23: the game keeps them beside
+//             UserKeyMap; without them a restore gave every build key back as the preset has it) and the options on keyimport.rs's WHITELIST (input, camera, interface, sound). Taken and put back
 //             by the same code that imports the other client's file (keyimport.rs: its parser, its judging of every key action
 //             and every value, its writer and its copy-first, read-back and rename). Not taken: the graphics, the adapters,
 //             paths, the player's own console actions (UserKeyActions: they run commands, so no file brings them in).
@@ -183,6 +184,16 @@ fn game_part(plan: &Plan) -> Value {
     }
     g.insert("keys".into(), pairs_json(&plan.keys));
     g.insert("debugKeys".into(), pairs_json(&plan.debug_keys));
+    if let Some(l) = &plan.layout {
+        let mut o = Map::new();
+        o.insert("name".into(), json!(l.name));
+        for (n, keys) in [("build", &l.build), ("unit", &l.unit)] {
+            if let Some(k) = keys {
+                o.insert(n.into(), pairs_json(k));
+            }
+        }
+        g.insert("layout".into(), Value::Object(o));
+    }
     g.insert("options".into(), Value::Object(plan.settings.iter().map(|(k, v)| (k.clone(), val_json(v))).collect()));
     Value::Object(g)
 }
@@ -191,7 +202,9 @@ fn game_part(plan: &Plan) -> Value {
 pub fn game_now(prefs: &Path, names: &Names) -> Option<Plan> {
     let bytes = std::fs::read(prefs).ok()?;
     let top = ki::parse(&bytes, true).ok()?;
-    ki::plan(&top, names).ok()
+    let mut plan = ki::plan(&top, names).ok()?;
+    plan.layout = ki::layout_in(&top, names);
+    Some(plan)
 }
 
 fn launcher_now(root: &Path) -> Map<String, Value> {
@@ -266,6 +279,7 @@ pub struct GameFile {
     pub keys: Vec<(String, String)>,
     pub debug_keys: Vec<(String, String)>,
     pub options: Vec<(String, Val)>,
+    pub layout: Option<ki::Layout>,
     pub left_out: usize,
 }
 
@@ -314,8 +328,22 @@ fn read_game(v: &Value, names: &Names) -> Option<GameFile> {
     g.profile = o.get("profile").and_then(Value::as_str).map(ki::plain_name).unwrap_or_default();
     g.keys = read_keys(o.get("keys"), names, &mut g.left_out);
     g.debug_keys = read_keys(o.get("debugKeys"), names, &mut g.left_out);
+    if let Some(Value::Object(l)) = o.get("layout") {
+        match l.get("name").and_then(Value::as_str) {
+            Some(name) if ki::LAYOUTS.contains(&name) => {
+                let mut layer = |n: &str| l.get(n).filter(|v| v.is_object()).map(|v| {
+                    let mut keys = read_keys(Some(v), names, &mut g.left_out);
+                    keys.retain(|(_, a)| ki::is_build_key(a));
+                    keys
+                });
+                let (build, unit) = (layer("build"), layer("unit"));
+                g.layout = Some(ki::Layout { name: name.to_string(), build, unit });
+            }
+            _ => g.left_out += 1,
+        }
+    }
     if let Some(s) = o.get("keyMapName").and_then(Value::as_str) {
-        if !s.is_empty() && s.len() <= 40 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b' ' || c == b'-') {
+        if ki::map_name_ok(s) {
             g.key_map_name = Some(s.to_string());
         } else {
             g.left_out += 1;
@@ -410,7 +438,7 @@ pub fn read(text: &str, names: &Names) -> Result<Parsed, CE> {
     };
     p.game = o.get("game").and_then(|g| read_game(g, names));
     p.launcher = o.get("settings").and_then(read_launcher);
-    let has_game = p.game.as_ref().map_or(false, |g| !g.keys.is_empty() || !g.debug_keys.is_empty() || !g.options.is_empty());
+    let has_game = p.game.as_ref().map_or(false, |g| !g.keys.is_empty() || !g.debug_keys.is_empty() || !g.options.is_empty() || g.layout.is_some());
     let has_launcher = p
         .launcher
         .as_ref()
@@ -489,7 +517,9 @@ pub fn preview(p: &Parsed, root: &Path, prefs: &Path, names: &Names, page_now: &
                 changed.push(json!({ "key": k, "now": cur.map_or(Value::Null, val_json), "will": val_json(v) }));
             }
         }
+        let build_keys = g.layout.as_ref().map_or(0, |l| l.build.as_ref().map_or(0, Vec::len) + l.unit.as_ref().map_or(0, Vec::len));
         r["game"] = json!({
+            "layout": g.layout.as_ref().map(|l| l.name.clone()), "buildKeys": build_keys,
             "profile": g.profile, "nowProfile": now.profile, "keyMapName": g.key_map_name, "nowKeyMapName": now.key_map_name,
             "keys": keys_report(&now.keys, &g.keys), "debugKeys": keys_report(&now.debug_keys, &g.debug_keys),
             "settings": { "file": g.options.len(), "same": same, "changedN": changed.len(), "changed": changed.into_iter().take(LISTED).collect::<Vec<_>>() },
@@ -552,6 +582,7 @@ pub fn apply(text: &str, root: &Path, prefs: &Path, parts: Parts, names: &Names,
             debug_keys: g.debug_keys.clone(),
             key_map_name: g.key_map_name.clone(),
             settings: g.options.clone(),
+            layout: g.layout.clone(),
             ..Plan::default()
         };
         let top = ki::merged(&mine, &plan, parts.keys, parts.settings).map_err(|e| ce("no_ours", e))?;
@@ -559,7 +590,7 @@ pub fn apply(text: &str, root: &Path, prefs: &Path, parts: Parts, names: &Names,
         if ki::parse(out.as_bytes(), false).map(|t| ki::write(&t)).as_deref() != Ok(out.as_str()) {
             return Err(ce("write", "the new file did not read back the same"));
         }
-        result["wroteKeys"] = json!(parts.keys && !(g.keys.is_empty() && g.debug_keys.is_empty()));
+        result["wroteKeys"] = json!(parts.keys && !(g.keys.is_empty() && g.debug_keys.is_empty() && g.layout.is_none()));
         result["wroteSettings"] = json!(parts.settings && !g.options.is_empty());
         game_text = Some(out);
     }
@@ -1216,5 +1247,47 @@ version = {
         let doc = json!({ "type": FORMAT, "version": 1, "game": { "keys": { "A": "attack" } } });
         assert!(n.len() > 100);
         assert_eq!(read(&doc.to_string(), &n).unwrap().game.unwrap().keys, vec![("A".to_string(), "attack".to_string())]);
+    }
+
+    // (fix-hotkeys, TODO 38) the hotkey preset and the player's own build keys go with the backup and come back; the preset in use on the other PC
+    // keeps its own keys aside; a backup made before this restores as it did
+    #[test]
+    fn the_hotkey_preset_and_its_build_keys_travel() {
+        let n = Names::bundled();
+        let d = dir("layout");
+        let (a, b) = (d.join("a.prefs"), d.join("b.prefs"));
+        std::fs::write(&a, "profile = { profiles = { { Name = 'One', UserKeyMap = { E = 'reclaim' }, options = { reforged_hotkeys = 'hotbuild' }, ReforgedHotkeys = { presets = {\
+                            hotbuild = { build = { A = 'reforged_hb_intel', Z = 'reclaim' }, unit = { A = 'reforged_hu_t1_scout' } } } } } } }\n").unwrap();
+        let theirs = "profile = { profiles = { { Name = 'Two', UserKeyMap = { E = 'attack' }, UserKeyMapRemasterActions = { 'remaster_stats' }, options = { reforged_hotkeys = 'alt', master_volume = 5 },\
+                      ReforgedHotkeys = { current = 'alt', presets = { alt = { build = { R = 'reforged_hb_power' } }, hotbuild = { orders = { E = 'move' }, unit = { Q = 'reforged_hu_t1_tank' } } } } } } }\n";
+        std::fs::write(&b, theirs).unwrap();
+        let text = collect(&d, &a, &n, &json!({}), "now", "x").to_string();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["game"]["layout"], json!({ "name": "hotbuild", "build": { "A": "reforged_hb_intel" }, "unit": { "A": "reforged_hu_t1_scout" } }), "only build keys");
+        let p = read(&text, &n).unwrap();
+        let r = preview(&p, &d, &b, &n, &json!({}));
+        assert_eq!((&r["game"]["layout"], &r["game"]["buildKeys"]), (&json!("hotbuild"), &json!(2)));
+        let parts = Parts { keys: true, settings: false, launcher: false };
+        assert_eq!(apply(&text, &d, &b, parts, &n, "t1").unwrap()["wroteKeys"], true);
+        let now = game_now(&b, &n).unwrap();
+        assert_eq!(now.layout, game_now(&a, &n).unwrap().layout);
+        assert_eq!(now.keys, vec![("E".to_string(), "reclaim".to_string())]);
+        let out = std::fs::read_to_string(&b).unwrap();
+        assert!(out.contains("master_volume = 5") && out.contains("reforged_hotkeys = \"hotbuild\"") && out.contains("current = \"hotbuild\""), "{}", out);
+        assert!(out.contains("E = \"attack\"") && out.contains("R = \"reforged_hb_power\"") && out.contains("seen = {"), "the preset that was in use is kept aside: {}", out);
+        assert!(!out.contains("\"move\"") && !out.contains("reforged_hu_t1_tank"), "{}", out);
+        // a backup without the layout (made before this), and one with a layout this game has not
+        for change in [None, Some("no_such")] {
+            let mut old = v.clone();
+            match change {
+                None => { old["game"].as_object_mut().unwrap().remove("layout"); }
+                Some(x) => old["game"]["layout"]["name"] = json!(x),
+            }
+            std::fs::write(&b, theirs).unwrap();
+            apply(&old.to_string(), &d, &b, parts, &n, "t2").unwrap();
+            let out = std::fs::read_to_string(&b).unwrap();
+            assert!(out.contains("reforged_hotkeys = \"alt\"") && out.contains("E = \"reclaim\"") && out.contains("R = \"reforged_hb_power\""), "{}", out);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

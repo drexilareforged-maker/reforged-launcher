@@ -114,6 +114,12 @@ impl Server {
 
     /// The game's connection, within `timeout`; then its messages go to `to` (and `on_close` when it ends).
     pub fn accept<T: Send + 'static>(&self, timeout: Duration, to: Sender<T>, wrap: fn(Option<Message>) -> T) -> io::Result<Conn> {
+        self.accept_while(timeout, to, wrap, &mut || true)
+    }
+
+    /// As accept, but only while `alive` says so (the game still runs): a game that ended will never connect, and the other
+    /// players waited out the whole time for it (90 s)
+    pub fn accept_while<T: Send + 'static>(&self, timeout: Duration, to: Sender<T>, wrap: fn(Option<Message>) -> T, alive: &mut dyn FnMut() -> bool) -> io::Result<Conn> {
         self.listener.set_nonblocking(true)?;
         let until = Instant::now() + timeout;
         let stream = loop {
@@ -123,6 +129,9 @@ impl Server {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     if Instant::now() >= until {
                         return Err(io::Error::new(io::ErrorKind::TimedOut, "the game didn't connect"));
+                    }
+                    if !alive() {
+                        return Err(io::Error::new(io::ErrorKind::NotConnected, "the game ended before it connected"));
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }

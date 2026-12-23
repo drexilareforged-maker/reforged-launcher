@@ -59,6 +59,7 @@ window.KeyImport = (() => {
     "{#n} to import, {#m} left out",
     "{#n} to import, {#m} not taken",
     "{#n} set up",
+    "{#n} saved build templates come over too, added to your own",
     "{#n} more not listed",
     "{#n} of that file's other settings are not taken",
     "Left out because they could not be read: {#n} (the first at line {#m})",
@@ -97,6 +98,7 @@ window.KeyImport = (() => {
     const skipped = r.skipped || [];
     const refused = r.refused || [];
     const keyTotal = (r.keys || 0) + (r.debugKeys || 0);
+    const setTotal = (r.settings || []).length + (r.templates || 0);
     const rows = skipped.slice(0, 40).map((s) => `<tr><td data-no-i18n>${esc(s.key)}</td><td data-no-i18n>${esc(s.action)}</td><td>${esc(REASON[s.why] || REASON.unknown)}</td></tr>`).join("");
     const settingsRows = (r.settings || []).slice(0, 60).map((s) => `<span class="tag" data-no-i18n>${esc(s.key)} = ${esc(String(s.value))}</span>`).join(" ");
     return `<dl class="kv ki-kv"><dt>Profile</dt><dd data-no-i18n>${esc(r.profile || "?")}</dd></dl>
@@ -104,15 +106,16 @@ window.KeyImport = (() => {
         <span class="faint ki-count">${esc(countLine(keyTotal, skipped.length))}</span></div>
       ${skipped.length ? `<details class="ki-more"><summary>Left out</summary><table class="slots"><thead><tr><th>Key</th><th>Action</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table>
         ${skipped.length > 40 ? `<p class="faint">${esc(`${skipped.length - 40} more not listed`)}</p>` : ""}</details>` : ""}
-      <div class="ki-part"><label class="ki-check"><input type="checkbox" id="kiSettings" ${st.settings ? "checked" : ""} ${(r.settings || []).length ? "" : "disabled"}> <b>Settings</b></label>
+      <div class="ki-part"><label class="ki-check"><input type="checkbox" id="kiSettings" ${st.settings ? "checked" : ""} ${setTotal ? "" : "disabled"}> <b>Settings</b></label>
         <span class="faint ki-count">${esc(countLine((r.settings || []).length, refused.length, "not taken"))}</span></div>
       ${settingsRows ? `<div class="ki-tags">${settingsRows}</div>` : ""}
       ${refused.length ? `<p class="faint ki-note">Not changed: a value out of range or of the wrong kind <span data-no-i18n>(${esc(refused.map((x) => x.key).join(", "))})</span></p>` : ""}
+      ${r.templates ? `<p class="faint ki-note">${esc(`${r.templates} saved build templates come over too, added to your own`)}</p>` : ""}
       ${r.ignored ? `<p class="faint ki-note">${esc(`${r.ignored} of that file's other settings are not taken`)}</p>` : ""}
       ${r.ownActions ? `<p class="faint ki-note">Your own key actions in that file are never imported.</p>` : ""}
       ${r.unreadCount ? `<p class="faint ki-note" data-unread>${esc(`Left out because they could not be read: ${r.unreadCount} (the first at line ${(r.unread || [])[0]})`)}</p>` : ""}
       ${r.ready === false ? `<p class="ki-err">Your game has no settings file yet. Start it once, then import.</p>` : ""}
-      <div class="ki-actions"><button type="button" class="btn primary" id="kiApply" ${r.ready === false || (!st.keys && !st.settings) || (!keyTotal && !(r.settings || []).length) ? "disabled" : ""}>Import</button>
+      <div class="ki-actions"><button type="button" class="btn primary" id="kiApply" ${r.ready === false || (!st.keys && !st.settings) || (!keyTotal && !setTotal) ? "disabled" : ""}>Import</button>
         <button type="button" class="btn ghost" id="kiCancel">Cancel</button></div>`;
   }
 

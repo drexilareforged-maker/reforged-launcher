@@ -19,7 +19,7 @@
 // shows.
 use crate::{engine_manifests, engine_vars, fail, fill, find_engine, hidden, inside, plan, session_ok, sha256_hex, str_of, App, Base};
 use sc64_online::session::{self, DirectRole};
-use sc64_online::{update, Api};
+use sc64_online::{place, update, Api};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,6 +35,8 @@ struct Inner {
     running: bool,
     stop: Option<Arc<AtomicBool>>,
     progress: String, // (an update's download: "12 of 15 MB")
+    /// (fix-install) What an update does after its download: placegame.rs's "unpack", "scanner", "held", "copy"
+    phase: String,
     member: Option<Member>,
     /// The lobby's chat and what happened in it: { kind: "chat" | "info" | "warn", name, text }
     chat: Vec<Value>,
@@ -372,7 +374,7 @@ pub fn online_info(app: tauri::State<'_, App>, online: tauri::State<'_, Online>)
     let s = online.inner.lock().unwrap();
     json!({
         "ok": true, "configured": !c.server.is_empty(), "server": c.server, "user": account(&root).map(|a| a.0),
-        "lobby": s.lobby, "lines": s.lines, "running": s.running, "progress": s.progress,
+        "lobby": s.lobby, "lines": s.lines, "running": s.running, "progress": s.progress, "phase": s.phase,
         "dev": dev_checkout(&root), "game": game_version(&root), "launcher": env!("CARGO_PKG_VERSION"),
         "member": s.member.is_some(), "me": s.member.as_ref().map(|m| m.me["id"].clone()), "chat": s.chat, "notice": s.notice, "fetched": s.fetched,
     })
@@ -745,11 +747,6 @@ pub(crate) fn cpu_score() -> u32 {
     }
     let _ = h.finalize();
     (n as f64 / start.elapsed().as_secs_f64()).round() as u32
-}
-
-/// The relay's address, as the server names its port
-pub(crate) fn relay_addr(root: &Path) -> Result<std::net::SocketAddr, String> {
-    Ok(relay_targets(root)?.0)
 }
 
 /// (next launcher) The main relay's address and the remote relays the server offers now (server 0.9.0 and later, in /api/v1/info:
@@ -1280,7 +1277,15 @@ pub async fn update_check(app: tauri::State<'_, App>) -> Result<Value, String> {
     off(move || update_check_now(&root)).await?
 }
 
+/// (fix-install) An install of the game that was cut short put right (placegame.rs), said in the log
+pub(crate) fn recover_install(root: &Path) {
+    if let Some(said) = crate::placegame::recover(root) {
+        crate::diag::log(root, &crate::diag::mask(&said));
+    }
+}
+
 fn update_check_now(root: &Path) -> Result<Value, String> {
+    recover_install(root);
     let c = config(root);
     if c.server.is_empty() {
         return Ok(json!({ "ok": true, "configured": false }));
@@ -1322,6 +1327,8 @@ fn download_checked(root: &Path, online: &Online, routes: &[crate::diag::Route],
         inner.lock().unwrap().progress = format!("{:.0} of {:.0} MB", done as f64 / 1048576.0, total as f64 / 1048576.0);
     })?;
     online.inner.lock().unwrap().progress.clear();
+    // (fix-install: a virus scanner may have the file just written open: a file that can't be read isn't a wrong one)
+    let _ = place::patient(place::SHORT, &mut || {}, || fs::File::open(&to));
     let got = fs::metadata(&to).map(|m| m.len()).unwrap_or(0);
     if sha256_hex(&to).as_deref() != Some(e.sha256.as_str()) || got != e.bytes {
         let _ = fs::remove_file(&to);
@@ -1335,15 +1342,28 @@ fn download_checked(root: &Path, online: &Online, routes: &[crate::diag::Route],
 // build-ui/dxcompiler.dll, our build of Microsoft's open-source DirectX Shader Compiler: it is kept. Only a build
 // without one (ui-55 and older, whose compiler each PC fetched from Microsoft's GitHub) gets the one of the build before.
 // (0.18.3: each failure coded; after a good install, the install marker.)
-fn install_game(root: &Path, zip: &Path, e: &update::Entry) -> Result<String, String> {
+// (fix-install: the swap itself is placegame.rs's, which waits for a virus scanner; `say` is told what is going on)
+pub(crate) fn install_game(root: &Path, zip: &Path, e: &update::Entry, waits: &[u64], say: &mut dyn FnMut(&str)) -> Result<String, String> {
     use sc64_online::api::write_code;
     let releases = root.join("releases");
-    let (play, new, previous) = (releases.join("play"), releases.join("play.new"), releases.join("play-previous"));
-    let _ = fs::remove_dir_all(&new);
+    fs::create_dir_all(&releases).map_err(|e| format!("{}|Could not make {}: {}", write_code(&e), releases.display(), e))?;
+    recover_install(root);
+    let mut note = place::patient(place::SHORT, &mut || {}, || crate::placegame::Note::open(&releases))
+        .map_err(|e| if place::held(&e) { format!("RF-403|Another launcher window is installing the game ({}).", e) } else { format!("{}|{}: {}", write_code(&e), releases.display(), e) })?;
+    if note.old_game_aside(&releases) {
+        return Err("RF-403|The game from before an install that was cut short could not be put back yet: a file of it is open.".into());
+    }
+    let play = releases.join("play");
+    let new = crate::placegame::free_name(&releases, "play.new", say)?;
+    say(crate::placegame::UNPACKING);
     fs::create_dir_all(&new).map_err(|e| format!("{}|Could not make {}: {}", write_code(&e), new.display(), e))?;
-    if let Err(err) = crate::diag::untar(zip, &new) {
-        let _ = fs::remove_dir_all(&new);
-        return Err(err.replacen('|', "|The update could not be unpacked: ", 1));
+    match crate::diag::untar(zip, &new) {
+        Ok(said) if !said.is_empty() => crate::diag::log(root, &format!("the launcher unpacked the game itself: {}", crate::diag::mask(&said))),
+        Ok(_) => {}
+        Err(err) => {
+            let _ = fs::remove_dir_all(&new);
+            return Err(err.replacen('|', "|The update could not be unpacked: ", 1));
+        }
     }
     let exe = new.join("build-ui").join("moho64ui.exe");
     let version: Value = fs::read_to_string(new.join("VERSION.json")).ok().and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or(Value::Null);
@@ -1357,13 +1377,9 @@ fn install_game(root: &Path, zip: &Path, e: &update::Entry) -> Result<String, St
     if dxc.is_file() && !own.is_file() {
         let _ = fs::copy(&dxc, &own);
     }
-    if play.exists() {
-        let _ = fs::remove_dir_all(&previous);
-        fs::rename(&play, &previous).map_err(|e| format!("RF-403|The game build in use could not be moved aside (is the game running?): {}", e))?;
-    }
-    if let Err(e) = fs::rename(&new, &play) {
-        let _ = fs::rename(&previous, &play); // (back as it was)
-        return Err(format!("RF-403|The new game build could not be put in place: {}", e));
+    let said = crate::placegame::put(&releases, &new, &e.version, note, waits, say)?;
+    if !said.is_empty() {
+        crate::diag::log(root, &format!("game build {}: {}", e.version, crate::diag::mask(&said)));
     }
     crate::diag::write_marker(root, &e.version, "installed");
     crate::diag::log(root, &format!("game build {} installed", e.version));
@@ -1401,10 +1417,19 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
             return Err("RF-900|The download landed outside this copy's folder.".into());
         }
         if kind == "game" {
-            return Ok(json!({ "said": install_game(&root, &file, &e)?, "version": e.version }));
+            let inner = online.inner.clone();
+            let said = install_game(&root, &file, &e, place::LONG, &mut |p| {
+                let mut s = inner.lock().unwrap();
+                if s.phase != p {
+                    s.phase = p.to_string();
+                }
+            });
+            online.inner.lock().unwrap().phase.clear();
+            return Ok(json!({ "said": said?, "version": e.version }));
         }
         // the launcher: its own installer, passive (a progress bar, no questions), and it opens the new launcher
-        Command::new(&file).args(["/P", "/R"]).spawn().map_err(|e| format!("{}|The installer could not be started: {}", if e.raw_os_error() == Some(225) || e.raw_os_error() == Some(5) { "RF-304" } else { "RF-900" }, e))?;
+        // (fix-install: a virus scanner may have the installer just written open)
+        place::patient(place::SHORT, &mut || {}, || Command::new(&file).args(["/P", "/R"]).spawn()).map_err(|e| format!("{}|The installer could not be started: {}", if e.raw_os_error() == Some(225) || e.raw_os_error() == Some(5) { "RF-304" } else { "RF-900" }, e))?;
         crate::diag::log(&root, &format!("launcher {} installer started", e.version));
         let h = handle.clone();
         std::thread::spawn(move || {

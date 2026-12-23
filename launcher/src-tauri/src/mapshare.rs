@@ -214,7 +214,7 @@ pub fn fetch(host: SocketAddr, folder: &str, maps: &Path) -> Result<(usize, u64)
             }
             fs::write(part.join(name), &bytes).map_err(|e| e.to_string())?;
         }
-        fs::rename(&part, &to).map_err(|e| e.to_string())
+        sc64_online::place::rename(&part, &to).map_err(|e| e.to_string())
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&part);

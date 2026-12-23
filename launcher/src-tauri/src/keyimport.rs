@@ -13,6 +13,12 @@
 // ui/tests/keyaction_names.lua), or when an alias names the one of ours it stands for ("aliases" in that file: the other
 // client's name -> ours; empty until a clean-room reader gives the pairs). The others are listed as skipped, with the key.
 //
+// (fix-hotkeys, TODO 58, 2026-12-23) Build keys: the game keeps them beside UserKeyMap, in the layout's record (ReforgedHotkeys); it moves the
+// imported ones there itself (hotkeys.lua TakeImported) unless the layout has build keys of the player's own. An import is the player's
+// choice to replace those, so they are taken out here (the copy of the file has them). The keys left out are noted in the
+// profile (ReforgedImportNote): the game tells the player once. And the saved build templates come over (`build_templates`, in the original
+// game's own form: numbers and blueprint names, each checked), added to the player's own.
+//
 // Our file is read with the same parser and written back in the engine's own format (ui/user/prefs.cpp: array part first,
 // then the other keys sorted, four spaces a level, integers as %d and others as %.9g), after a copy of it is put beside it
 // (Game.prefs.before-import-<time>), through <file>.tmp, read back, and renamed over it. Never while a game runs.
@@ -749,6 +755,81 @@ pub struct Skip {
     pub why: &'static str, // not_an_action | unknown | key_invalid | too_many
 }
 
+/// (fix-hotkeys, TODO 38) The hotkey preset a profile's keys belong to and its build keys of the player's own (hotkeys.lua: ReforgedHotkeys,
+/// beside UserKeyMap); None: the preset's as it gives them. For the settings backup; the other client has none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    pub name: String,
+    pub build: Option<Vec<(String, String)>>,
+    pub unit: Option<Vec<(String, String)>>,
+}
+
+pub(crate) const LAYOUTS: [&str; 7] = ["original", "community", "alt", "single", "hotbuild", "alternative", "wasd"];
+
+/// The layout of a settings file's current profile (our own file's)
+pub fn layout_in(top: &[(Key, Val)], names: &Names) -> Option<Layout> {
+    let Some(Val::Table(profile)) = get(top, "profile") else { return None };
+    let current = match get(profile, "current") {
+        Some(Val::Num(n)) if *n >= 1.0 && *n == n.floor() => *n as usize,
+        _ => 1,
+    };
+    let Some(Val::Table(profiles)) = get(profile, "profiles") else { return None };
+    let Some(Val::Table(p)) = get_idx(profiles, current) else { return None };
+    let name = layout_of(p);
+    if !LAYOUTS.contains(&name.as_str()) {
+        return None;
+    }
+    let mut l = Layout { name: name.clone(), ..Layout::default() };
+    if let Some(Val::Table(r)) = get(p, "ReforgedHotkeys") {
+        if let Some(Val::Table(presets)) = get(r, "presets") {
+            if let Some(Val::Table(one)) = get(presets, &name) {
+                let layer = |n: &str| get(one, n).map(|v| read_map(Some(v), names, &mut Plan::default()).into_iter().filter(|(_, a)| is_build_key(a)).collect());
+                l.build = layer("build");
+                l.unit = layer("unit");
+            }
+        }
+    }
+    Some(l)
+}
+
+// A table in a table, made when it is not there
+fn sub<'a>(t: &'a mut Table, name: &str) -> &'a mut Table {
+    if !matches!(get(t, name), Some(Val::Table(_))) {
+        set_str(t, name, Val::Table(Vec::new()));
+    }
+    table_mut(t, &Key::Str(name.into())).expect("just made")
+}
+
+// The profile put on a layout with these build keys, as the game does it (hotkeys.lua Stash, Unstash): the keys of the layout in use go
+// aside under its name; the ones to restore are written after this.
+fn put_layout(p: &mut Table, l: &Layout) {
+    let before = layout_of(p);
+    let mut aside: Vec<(&str, Option<Val>)> = Vec::new();
+    if before != l.name {
+        for (from, to) in [("UserKeyMap", "orders"), ("UserDebugKeyMap", "debugOrders"), ("UserKeyMapRemasterActions", "seen")] {
+            aside.push((to, get(p, from).cloned()));
+            del(p, from);
+        }
+    }
+    set_str(sub(p, "options"), "reforged_hotkeys", Val::Str(l.name.clone()));
+    let r = sub(p, "ReforgedHotkeys");
+    set_str(r, "current", Val::Str(l.name.clone()));
+    let presets = sub(r, "presets");
+    for (to, v) in aside {
+        del(sub(presets, &l.name), to);
+        if let Some(v) = v {
+            set_str(sub(presets, &before), to, v);
+        }
+    }
+    let one = sub(presets, &l.name);
+    for (n, keys) in [("build", &l.build), ("unit", &l.unit)] {
+        match keys {
+            Some(k) => set_str(one, n, table_of(k)),
+            None => del(one, n),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub profile: String,
@@ -761,6 +842,8 @@ pub struct Plan {
     pub refused: Vec<(String, &'static str)>, // option, why: value
     pub ignored: usize,                       // options not on the list
     pub own_actions: usize,                   // UserKeyActions entries, never taken
+    pub templates: Vec<Val>,                  // the saved build templates, checked (fix-hotkeys)
+    pub layout: Option<Layout>,               // a settings backup's only
     pub unread: Vec<usize>,                   // lines of string values that could not be read and were left out (fix-launcher2)
 }
 
@@ -822,6 +905,67 @@ fn read_map(v: Option<&Val>, names: &Names, plan: &mut Plan) -> Vec<(String, Str
     out
 }
 
+/// A layout's file name, as the profile holds it ("hotbuildKeyMap.lua")
+pub(crate) fn map_name_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 40 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b' ' | b'-' | b'.'))
+}
+
+/// Whether an action of ours is a build key's (hotbuild.lua Families: a building family, a factory's units, one building or unit)
+pub(crate) fn is_build_key(action: &str) -> bool {
+    ["reforged_hotbuild_", "reforged_hotunit_", "reforged_hb_", "reforged_hu_", "reforged_ha_", "reforged_hau_", "reforged_one_"].iter().any(|p| action.starts_with(p))
+}
+
+const MAX_TEMPLATES: usize = 200;
+const MAX_TEMPLATE_PARTS: usize = 500;
+
+// One saved build template, in the original game's form (its /lua/ui/game/build_templates.lua): { templateData = { width, height,
+// { blueprint, order, x, z }, ... }, name, icon }. Made anew from the checked parts; None when it has any other form.
+fn clean_template(v: &Val) -> Option<Val> {
+    let id_ok = |s: &str| (3..=60).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
+    let Val::Table(t) = v else { return None };
+    let Some(Val::Table(data)) = get(t, "templateData") else { return None };
+    if data.len() < 3 || data.len() > MAX_TEMPLATE_PARTS + 2 {
+        return None;
+    }
+    let mut out: Table = Vec::new();
+    for i in 1..=data.len() {
+        let item = match (i, get_idx(data, i)?) {
+            (1 | 2, Val::Num(x)) => Val::Num(*x),
+            (3.., Val::Table(e)) if e.len() == 4 => {
+                let mut part: Table = Vec::new();
+                for j in 1..=4 {
+                    match (j, get_idx(e, j)?) {
+                        (1, Val::Str(id)) if id_ok(id) => part.push((Key::Num(1.0), Val::Str(id.clone()))),
+                        (2..=4, Val::Num(x)) => part.push((Key::Num(j as f64), Val::Num(*x))),
+                        _ => return None,
+                    }
+                }
+                Val::Table(part)
+            }
+            _ => return None,
+        };
+        out.push((Key::Num(i as f64), item));
+    }
+    let name = match get(t, "name") {
+        Some(Val::Str(s)) => s.chars().filter(|c| !c.is_control()).take(120).collect(),
+        _ => String::new(),
+    };
+    let icon = match get(t, "icon") {
+        Some(Val::Str(s)) if id_ok(s) => Val::Str(s.clone()),
+        _ => Val::Bool(false),
+    };
+    Some(Val::Table(vec![
+        (Key::Str("templateData".into()), Val::Table(out)),
+        (Key::Str("name".into()), Val::Str(if name.is_empty() { "Template".into() } else { name })),
+        (Key::Str("icon".into()), icon),
+    ]))
+}
+
+fn read_templates(v: Option<&Val>) -> Vec<Val> {
+    let Some(Val::Table(t)) = v else { return Vec::new() };
+    (1..=t.len().min(MAX_TEMPLATES)).filter_map(|i| get_idx(t, i)).filter_map(clean_template).collect()
+}
+
 /// What the file would give: its current profile's keys and options, judged. Nothing is written.
 pub fn plan(top: &[(Key, Val)], names: &Names) -> R<Plan> {
     let Some(Val::Table(profile)) = get(top, "profile") else { return Err("it has no profile (this is not a Game.prefs file)".into()) };
@@ -835,13 +979,14 @@ pub fn plan(top: &[(Key, Val)], names: &Names) -> R<Plan> {
     plan.keys = read_map(get(p, "UserKeyMap"), names, &mut plan);
     plan.debug_keys = read_map(get(p, "UserDebugKeyMap"), names, &mut plan);
     if let Some(Val::Str(s)) = get(p, "UserKeyMapName") {
-        if !s.is_empty() && s.len() <= 40 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b' ' || c == b'-') {
+        if map_name_ok(s) {
             plan.key_map_name = Some(s.clone());
         }
     }
     if let Some(Val::Table(t)) = get(p, "UserKeyActions") {
         plan.own_actions = t.len();
     }
+    plan.templates = read_templates(get(p, "build_templates"));
     if let Some(Val::Table(opts)) = get(p, "options") {
         let mut listed = 0usize;
         for (name, spec) in WHITELIST {
@@ -879,6 +1024,7 @@ impl Plan {
             "skipped": self.skipped.iter().map(|s| json!({ "key": s.key, "action": s.action, "why": s.why })).collect::<Vec<_>>(),
             "settings": self.settings.iter().map(|(k, v)| json!({ "key": k, "value": val_json(v) })).collect::<Vec<_>>(),
             "refused": self.refused.iter().map(|(k, w)| json!({ "key": k, "why": w })).collect::<Vec<_>>(),
+            "templates": self.templates.len(),
             "ignored": self.ignored,
             "ownActions": self.own_actions,
             "unreadCount": self.unread.len(),
@@ -905,6 +1051,9 @@ pub fn merged(ours: &[(Key, Val)], plan: &Plan, keys: bool, settings: bool) -> R
     let profiles = table_mut(profile, &Key::Str("profiles".into())).ok_or(missing)?;
     let p = table_mut(profiles, &Key::Num(cur as f64)).ok_or(missing)?;
     if keys {
+        if let Some(l) = &plan.layout {
+            put_layout(p, l);
+        }
         // (a map whose every key was skipped leaves the player's own alone)
         if !plan.keys.is_empty() {
             set_str(p, "UserKeyMap", table_of(&plan.keys));
@@ -913,6 +1062,18 @@ pub fn merged(ours: &[(Key, Val)], plan: &Plan, keys: bool, settings: bool) -> R
             }
             // (the note of the own actions the saved map has seen starts again: the game puts its own keys where free)
             del(p, "UserKeyMapRemasterActions");
+            if plan.layout.is_none() && plan.keys.iter().any(|(_, a)| is_build_key(a)) {
+                clear_layers(p);
+            }
+            // (told once by the game: the keys whose action has no match here)
+            let left: Table = plan.skipped.iter().filter(|s| s.why == "unknown").take(100).enumerate().map(|(i, s)| {
+                (Key::Num((i + 1) as f64), Val::Table(vec![(Key::Num(1.0), Val::Str(s.key.clone())), (Key::Num(2.0), Val::Str(s.action.clone()))]))
+            }).collect();
+            if left.is_empty() {
+                del(p, "ReforgedImportNote");
+            } else {
+                set_str(p, "ReforgedImportNote", Val::Table(vec![(Key::Str("left".into()), Val::Table(left))]));
+            }
         }
         if !plan.debug_keys.is_empty() {
             set_str(p, "UserDebugKeyMap", table_of(&plan.debug_keys));
@@ -928,7 +1089,57 @@ pub fn merged(ours: &[(Key, Val)], plan: &Plan, keys: bool, settings: bool) -> R
         }
         set_str(p, "options", Val::Table(opts));
     }
+    if settings && !plan.templates.is_empty() {
+        // (after the player's own; one they have already is not added again)
+        let mut mine: Table = match get(p, "build_templates") {
+            Some(Val::Table(t)) => t.clone(),
+            _ => Vec::new(),
+        };
+        let data = |v: &Val| if let Val::Table(t) = v { get(t, "templateData").map(value_text) } else { None };
+        let mut have: HashSet<Option<String>> = mine.iter().map(|(_, v)| data(v)).collect();
+        let mut n = (1..).take_while(|i| get_idx(&mine, *i).is_some()).count();
+        for t in &plan.templates {
+            if have.insert(data(t)) {
+                n += 1;
+                set(&mut mine, Key::Num(n as f64), t.clone());
+            }
+        }
+        set_str(p, "build_templates", Val::Table(mine));
+    }
     Ok(top)
+}
+
+fn value_text(v: &Val) -> String {
+    let mut out = String::new();
+    write_value(v, 0, &mut out);
+    out
+}
+
+/// The layout the profile's UserKeyMap belongs to (hotkeys.lua Preset)
+fn layout_of(p: &[(Key, Val)]) -> String {
+    if let Some(Val::Table(r)) = get(p, "ReforgedHotkeys") {
+        if let Some(Val::Str(s)) = get(r, "current") {
+            return s.clone();
+        }
+    }
+    match get(p, "options") {
+        Some(Val::Table(o)) => match get(o, "reforged_hotkeys") {
+            Some(Val::Str(s)) => s.clone(),
+            _ => "alt".into(),
+        },
+        _ => "alt".into(),
+    }
+}
+
+// That layout's build keys of the player's own taken out of its record (the game puts the imported ones there)
+fn clear_layers(p: &mut Table) {
+    let name = layout_of(p);
+    let Some(r) = table_mut(p, &Key::Str("ReforgedHotkeys".into())) else { return };
+    let Some(presets) = table_mut(r, &Key::Str("presets".into())) else { return };
+    if let Some(one) = table_mut(presets, &Key::Str(name)) {
+        del(one, "build");
+        del(one, "unit");
+    }
 }
 
 pub(crate) fn write_whole(path: &Path, text: &str) -> R<()> {
@@ -941,7 +1152,7 @@ pub(crate) fn write_whole(path: &Path, text: &str) -> R<()> {
             return Err("the new file could not be written whole; yours is untouched".into());
         }
     }
-    std::fs::rename(&tmp, path).map_err(|e| {
+    sc64_online::place::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{}: {}", path.display(), e)
     })
@@ -970,7 +1181,7 @@ pub fn apply(source: &[u8], ours: &Path, keys: bool, settings: bool, names: &Nam
     let mut r = plan.report();
     r["backup"] = json!(backup.display().to_string());
     r["wroteKeys"] = json!(keys && !plan.keys.is_empty());
-    r["wroteSettings"] = json!(settings && !plan.settings.is_empty());
+    r["wroteSettings"] = json!(settings && !(plan.settings.is_empty() && plan.templates.is_empty()));
     Ok(r)
 }
 
@@ -1554,7 +1765,9 @@ profile = {
         assert_eq!(r["wroteKeys"], true);
         let out = std::fs::read_to_string(&mine).unwrap();
         assert!(out.contains("reforged_camera_save_1") && out.contains("reforged_hb_factory"), "{}", out);
-        assert!(!out.contains("SaveCameraPosition1") && !out.contains("toggle_ai_screen"), "{}", out);
+        // (the other client's names only in the note of the keys left out: fix-hotkeys)
+        let keys = out.split("UserKeyMap").nth(1).unwrap();
+        assert!(!out.contains("SaveCameraPosition1") && !keys.contains("toggle_ai_screen"), "{}", out);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1656,5 +1869,68 @@ profile = {
         let e = preview_at(Some(format!("{}\nx = os.execute('y')\n", text)), &d.join("none"), &mine, &names());
         assert_eq!(e["code"], "refused");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // (fix-hotkeys, TODO 58) the build keys go where the game takes them from: the layout's own ones out of the way, the layout's name kept,
+    // the keys without a match noted, and nothing of the record touched by an import without build keys
+    #[test]
+    fn imported_build_keys_replace_the_layouts_own() {
+        let n = Names::bundled();
+        let theirs = "profile = { current = 1, profiles = { { Name = 'x', UserKeyMapName = 'hotbuildKeyMap.lua', UserKeyMap = { A = 'sensors', E = 'reclaim', ['3'] = 'Engies' } } } }\n";
+        let mine = "profile = { current = 1, profiles = { { Name = 'me', options = { reforged_hotkeys = 'alt' }, ReforgedHotkeys = { current = 'hotbuild', presets = {\
+                    alt = { build = { Q = 'reforged_hb_power' } }, hotbuild = { build = { E = 'reforged_hb_intel' }, unit = { E = 'reforged_hu_t1_scout' }, seenOrders = { 'reclaim' } } } } } } }\n";
+        let p = plan(&parse(theirs.as_bytes(), true).unwrap(), &n).unwrap();
+        assert_eq!(p.key_map_name.as_deref(), Some("hotbuildKeyMap.lua"));
+        let out = write(&merged(&parse(mine.as_bytes(), false).unwrap(), &p, true, false).unwrap());
+        assert!(out.contains("A = \"reforged_hb_intel\"") && out.contains("E = \"reclaim\""), "{}", out);
+        assert!(!out.contains("E = \"reforged_hb_intel\"") && !out.contains("reforged_hu_t1_scout"), "that layout's own are out: {}", out);
+        assert!(out.contains("Q = \"reforged_hb_power\"") && out.contains("seenOrders"), "the other layout's stay: {}", out);
+        assert!(out.contains("ReforgedImportNote") && out.contains("\"Engies\""), "{}", out);
+        // no build keys in the import: the player's own stay, and no old note is left
+        let plain = "profile = { profiles = { { UserKeyMap = { E = 'reclaim' } } } }\n";
+        let p = plan(&parse(plain.as_bytes(), true).unwrap(), &n).unwrap();
+        let again = write(&merged(&parse(out.replace("Q = ", "R = ").as_bytes(), false).unwrap(), &p, true, false).unwrap());
+        assert!(again.contains("R = \"reforged_hb_power\"") && !again.contains("ReforgedImportNote"), "{}", again);
+        let p = plan(&parse(plain.as_bytes(), true).unwrap(), &n).unwrap();
+        let kept = write(&merged(&parse(mine.as_bytes(), false).unwrap(), &p, true, false).unwrap());
+        assert!(kept.contains("reforged_hu_t1_scout"), "{}", kept);
+        // every build key of the game is known as one, and no order is
+        assert!(["reforged_hotbuild_upgrade", "reforged_hau_navy", "reforged_one_wall"].iter().all(|a| n.known.contains(*a) && is_build_key(a)));
+        assert!(!is_build_key("reclaim") && !is_build_key("reforged_repeat_build") && !is_build_key("reforged_cycle_templates"));
+    }
+
+    // the saved build templates: the original game's form, checked, added once to the player's own
+    #[test]
+    fn build_templates_come_over() {
+        let n = names();
+        let t = |id: &str, x: f64| format!("{{ templateData = {{ 6, 4, {{ '{}', 12, {}, 0 }}, {{ 'ueb1101', 15, 2, -0.5 }} }}, name = '<LOC ueb1101_desc>Power', icon = 'ueb1101', key = 'E' }}", id, x);
+        let bad = "{ templateData = { 6, 4, { 'x y;', 12, 0, 0 } }, name = 'bad' }, { templateData = { 6, 4 } }, 7, { name = 'none' }, { templateData = { 1, 2, { 'ueb1101', 'a', 0, 0 } } }";
+        let theirs = format!("profile = {{ profiles = {{ {{ build_templates = {{ {}, {}, {} }} }} }} }}\n", t("ueb1101", 0.5), bad, t("ueb2101", 1.0));
+        let p = plan(&parse(theirs.as_bytes(), true).unwrap(), &n).unwrap();
+        assert_eq!(p.templates.len(), 2);
+        assert_eq!(p.report()["templates"], 2);
+        // ours has none (the game writes false after a reset), then has them: not twice; and only with the settings ticked
+        let mine = parse(b"profile = { profiles = { { Name = 'me', build_templates = false } } }\n", false).unwrap();
+        assert!(!write(&merged(&mine, &p, true, false).unwrap()).contains("ueb1101"));
+        let once = merged(&mine, &p, false, true).unwrap();
+        let text = write(&once);
+        assert_eq!(text.matches("templateData").count(), 2, "{}", text);
+        assert!(text.contains("\"<LOC ueb1101_desc>Power\"") && text.contains("-0.5") && !text.contains("key ="), "{}", text);
+        assert_eq!(write(&merged(&once, &p, false, true).unwrap()), text);
+        let own = parse(format!("profile = {{ profiles = {{ {{ build_templates = {{ {} }} }} }} }}\n", t("uab1101", 3.0)).as_bytes(), false).unwrap();
+        let both = write(&merged(&own, &p, false, true).unwrap());
+        assert_eq!(both.matches("templateData").count(), 3);
+        assert!(both.find("uab1101").unwrap() < both.find("ueb2101").unwrap() && both.contains("key = \"E\""), "the player's own first, as they were");
+    }
+
+    // the player's report as a file without a name in it (community/reports/2026-12-23/hotkeys-import-case.prefs): written by hand to look at
+    #[test]
+    #[ignore]
+    fn the_reported_file() {
+        let n = Names::bundled();
+        let p = plan(&parse(&std::fs::read(std::env::var("HK_CASE").unwrap()).unwrap(), true).unwrap(), &n).unwrap();
+        assert_eq!((p.keys.len(), p.skipped.len()), (140, 5));
+        let mine = parse(&std::fs::read(std::env::var("HK_OURS").unwrap()).unwrap(), false).unwrap();
+        std::fs::write(std::env::var("HK_OUT").unwrap(), write(&merged(&mine, &p, true, true).unwrap())).unwrap();
     }
 }

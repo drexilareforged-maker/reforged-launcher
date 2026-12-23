@@ -59,6 +59,7 @@ window.SettingsBackup = (() => {
     "Changed",
     "Not set",
     "Nothing is changed until you press Restore. A copy of what it replaces is kept first, beside the original.",
+    "The hotkey preset and your own build keys are put back too.",
     "Only keys that this game has an action for are put back, and only values in their range. Your own key actions (console commands) are never restored.",
     "Restore",
     "Cancel",
@@ -131,12 +132,13 @@ window.SettingsBackup = (() => {
     parts.push(`<dl class="kv ki-kv"><dt>Made</dt><dd data-no-i18n>${esc(r.made || "?")}</dd>${r.launcherVersion ? `<dt>Launcher</dt><dd data-no-i18n>${esc(r.launcherVersion)}</dd>` : ""}${g && g.profile ? `<dt>Game profile in the file</dt><dd data-no-i18n>${esc(g.profile)}</dd>` : ""}</dl>`);
     let anyWrite = false;
     if (g) {
-      const keyN = ((g.keys && g.keys.file) || 0) + ((g.debugKeys && g.debugKeys.file) || 0);
+      const keyN = ((g.keys && g.keys.file) || 0) + ((g.debugKeys && g.debugKeys.file) || 0) + (g.layout ? 1 : 0);
       const noGame = r.ready === false || g.hasFile === false;
       const keysOn = st.keys && keyN > 0 && !noGame;
       const setOn = st.settings && g.settings.file > 0 && !noGame;
       anyWrite = anyWrite || keysOn || setOn;
       parts.push(keysBlock(g.keys, "Key bindings", "sbKeys", st.keys, keyN === 0 || noGame));
+      if (g.layout) parts.push(`<p class="faint ki-note">The hotkey preset and your own build keys are put back too.</p>`);
       if (g.debugKeys && g.debugKeys.file) parts.push(`<p class="faint ki-note">Debug key bindings are put back too.</p>`);
       parts.push(`<div class="ki-part"><label class="ki-check"><input type="checkbox" id="sbSettings" ${st.settings ? "checked" : ""} ${g.settings.file === 0 || noGame ? "disabled" : ""}> <b>Game settings</b></label>
         <span class="faint ki-count">${esc(`${g.settings.file} settings, ${g.settings.changedN} different`)}</span></div>

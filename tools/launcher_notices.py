@@ -15,6 +15,14 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# (2026-12-23: the copy that is being built, when this is run inside one: Tauri runs it in that copy's launcher folder. Before, a
+#  build in a scratch copy wrote the list here and packed its own old one: 0.23.7's installer had 264 of the 272 crates)
+_d = os.getcwd()
+while _d != os.path.dirname(_d):
+    if os.path.isfile(os.path.join(_d, 'launcher', 'src-tauri', 'Cargo.toml')):
+        ROOT = _d
+        break
+    _d = os.path.dirname(_d)
 MANIFEST = os.path.join(ROOT, 'launcher', 'src-tauri', 'Cargo.toml')
 OUT = os.path.join(ROOT, 'launcher', 'licenses', 'THIRD-PARTY-NOTICES.txt')
 TARGET = 'x86_64-pc-windows-msvc'

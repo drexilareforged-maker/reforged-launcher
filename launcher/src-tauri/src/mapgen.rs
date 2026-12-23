@@ -781,7 +781,7 @@ pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
             }
             let to = dir.join(&name);
             let _ = fs::remove_dir_all(&to);
-            fs::rename(&from, &to).map_err(|e| format!("Could not put the map in {}: {}", dir.display(), e))?;
+            sc64_online::place::rename(&from, &to).map_err(|e| format!("Could not put the map in {}: {}", dir.display(), e))?;
             kept.push(name);
         }
     }

@@ -161,7 +161,16 @@ fn zip_central(path: &Path, cp: u32) -> Result<Vec<Cen>, String> {
         if size == 0xFFFF_FFFF || csize == 0xFFFF_FFFF || at == 0xFFFF_FFFF {
             return Err("it is a ZIP64 archive, which the launcher doesn't unpack".into());
         }
-        let name = zip_name(&d[p + 46..p + 46 + n], flags, cp);
+        let mut name = zip_name(&d[p + 46..p + 46 + n], flags, cp);
+        // (fix-install: a zip of "." names all in it "./..." (the game's own package); the folder itself is no entry)
+        let whole = name.len();
+        while let Some(r) = name.strip_prefix("./") {
+            name = r.to_string();
+        }
+        if name.is_empty() && whole > 0 {
+            p += 46 + n + extra + comment;
+            continue;
+        }
         let link = (attrs >> 16) & 0o170000 == 0o120000;
         out.push(Cen { name, size, csize, method, flags, crc, at, link });
         p += 46 + n + extra + comment;
@@ -202,8 +211,77 @@ pub fn unzip_exact(zip: &Path, into: &Path) -> Result<(), Unzip> {
     unzip_with(zip, into, oem_codepage())
 }
 
-fn unzip_with(zip: &Path, into: &Path, cp: u32) -> Result<(), Unzip> {
+// One entry's bytes, its size and CRC checked
+fn entry_data(f: &mut fs::File, e: &Cen) -> Result<Vec<u8>, String> {
     use std::io::{Read, Seek, SeekFrom};
+    let mut head = [0u8; 30];
+    f.seek(SeekFrom::Start(e.at)).and_then(|_| f.read_exact(&mut head)).map_err(|x| x.to_string())?;
+    if &head[..4] != b"PK\x03\x04" {
+        return Err(format!("{}: the zip is damaged", e.name));
+    }
+    let skip = u16::from_le_bytes([head[26], head[27]]) as u64 + u16::from_le_bytes([head[28], head[29]]) as u64;
+    let mut packed = vec![0u8; e.csize as usize];
+    f.seek(SeekFrom::Start(e.at + 30 + skip)).and_then(|_| f.read_exact(&mut packed)).map_err(|x| x.to_string())?;
+    let data = if e.method == 0 {
+        packed
+    } else {
+        miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, e.size as usize + 1).map_err(|_| format!("{}: the zip is damaged", e.name))?
+    };
+    if data.len() as u64 != e.size || crc32(&data) != e.crc {
+        return Err(format!("{}: the zip is damaged (its size or checksum is wrong)", e.name));
+    }
+    Ok(data)
+}
+
+/// (fix-install) A package's entries and bytes unpacked at most (the game build ui-86: 1,332 and 146 MB; the largest mod of the
+/// vault: 720 MB)
+const PACKAGE_FILES: usize = 50_000;
+const PACKAGE_BYTES: u64 = 4 << 30;
+
+// A package's entries, the whole list checked before anything is written: each a path that stays in its folder as Windows
+// writes it, no link, no file twice, no more than the limits
+fn package_entries(zip: &Path) -> Result<Vec<Cen>, String> {
+    let entries = zip_central(zip, oem_codepage())?;
+    let mut seen = std::collections::HashSet::new();
+    for e in &entries {
+        if !entry_ok(&e.name) || e.link {
+            return Err(format!("{} is not a path the launcher unpacks", e.name));
+        }
+        let name = e.name.replace('\\', "/").to_lowercase();
+        if !name.ends_with('/') && !seen.insert(name) {
+            return Err(format!("{} is in it twice", e.name));
+        }
+    }
+    if entries.len() > PACKAGE_FILES || entries.iter().fold(0u64, |a, e| a.saturating_add(e.size)) > PACKAGE_BYTES {
+        return Err("it holds more than the launcher unpacks".into());
+    }
+    Ok(entries)
+}
+
+/// (fix-install, a player's report under Wine: no tar.exe there) A package (the game build, a content's archive, a vault map or
+/// mod) unpacked by the launcher itself, when Windows' tar.exe is missing or fails
+pub fn unzip_package(zip: &Path, into: &Path) -> Result<(), String> {
+    package_entries(zip)?;
+    unzip_exact(zip, into).map_err(|e| match e {
+        Unzip::Other(e) | Unzip::Bad(e) => e,
+    })
+}
+
+/// The names in a zip, as tar.exe -tf lists them ("/" between the parts)
+pub fn package_names(zip: &Path) -> Result<Vec<String>, String> {
+    package_entries(zip).map(|v| v.into_iter().map(|e| e.name.replace('\\', "/")).collect())
+}
+
+/// One file of a zip, read in place (at most 16 MB)
+pub fn package_file(zip: &Path, name: &str) -> Option<Vec<u8>> {
+    let e = package_entries(zip).ok()?.into_iter().find(|e| e.name.replace('\\', "/") == name)?;
+    if e.flags & 1 != 0 || !matches!(e.method, 0 | 8) || e.size.max(e.csize) > 16 << 20 {
+        return None;
+    }
+    entry_data(&mut fs::File::open(zip).ok()?, &e).ok()
+}
+
+fn unzip_with(zip: &Path, into: &Path, cp: u32) -> Result<(), Unzip> {
     let entries = zip_central(zip, cp).map_err(Unzip::Other)?;
     let mut f = fs::File::open(zip).map_err(|e| Unzip::Bad(e.to_string()))?;
     fs::create_dir_all(into).map_err(|e| Unzip::Bad(format!("{}: {}", into.display(), e)))?;
@@ -220,22 +298,7 @@ fn unzip_with(zip: &Path, into: &Path, cp: u32) -> Result<(), Unzip> {
             fs::create_dir_all(&to).map_err(|x| Unzip::Bad(format!("{}: {}", to.display(), x)))?;
             continue;
         }
-        let mut head = [0u8; 30];
-        f.seek(SeekFrom::Start(e.at)).and_then(|_| f.read_exact(&mut head)).map_err(|x| Unzip::Bad(x.to_string()))?;
-        if &head[..4] != b"PK\x03\x04" {
-            return Err(Unzip::Bad(format!("{}: the zip is damaged", e.name)));
-        }
-        let skip = u16::from_le_bytes([head[26], head[27]]) as u64 + u16::from_le_bytes([head[28], head[29]]) as u64;
-        let mut packed = vec![0u8; e.csize as usize];
-        f.seek(SeekFrom::Start(e.at + 30 + skip)).and_then(|_| f.read_exact(&mut packed)).map_err(|x| Unzip::Bad(x.to_string()))?;
-        let data = if e.method == 0 {
-            packed
-        } else {
-            miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, e.size as usize + 1).map_err(|_| Unzip::Bad(format!("{}: the zip is damaged", e.name)))?
-        };
-        if data.len() as u64 != e.size || crc32(&data) != e.crc {
-            return Err(Unzip::Bad(format!("{}: the zip is damaged (its size or checksum is wrong)", e.name)));
-        }
+        let data = entry_data(&mut f, e).map_err(Unzip::Bad)?;
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(|x| Unzip::Bad(format!("{}: {}", parent.display(), x)))?;
         }
@@ -819,6 +882,41 @@ mod tests {
         assert!(!root.join("x.txt").exists());
         zip_raw(&bad, &[(b"m/x.txt", b"hello", 1, false)]);
         assert!(matches!(unzip_with(&bad, &root.join("o3"), 437), Err(Unzip::Other(_))), "an encrypted entry");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // (fix-install) A package unpacked without tar.exe: names beginning "./" as the releases have them; the whole list checked
+    // before anything is written
+    #[test]
+    fn a_package_without_tar() {
+        let root = tmp("package");
+        let zip = root.join("p.zip");
+        zip_raw(&zip, &[(b"./", b"", 0, false), (b"./VERSION.json", b"{}", 0, false), (b"./build-ui/", b"", 0, false), (b"./build-ui/a.exe", &[7u8; 5000], 0, true)]);
+        let into = root.join("out");
+        unzip_package(&zip, &into).unwrap();
+        assert_eq!(fs::read(into.join("build-ui").join("a.exe")).unwrap(), vec![7u8; 5000]);
+        assert_eq!(fs::read(into.join("VERSION.json")).unwrap(), b"{}");
+        assert_eq!(package_names(&zip).unwrap(), ["VERSION.json", "build-ui/", "build-ui/a.exe"]);
+        assert_eq!(package_file(&zip, "VERSION.json").unwrap(), b"{}");
+        assert!(package_file(&zip, "none").is_none());
+        for bad in [&b"../x.txt"[..], b"a/../../x.txt", b"./../x.txt", b"/x.txt", b"\\x.txt", b"C:/x.txt", b"C:x.txt", b"a\\..\\..\\x.txt", b"NUL", b"a/con.txt", b"a:b", b"GOOD.txt", b"a./x.txt"] {
+            zip_raw(&zip, &[(b"good.txt", b"g", 0, false), (bad, b"evil", 0, false)]);
+            let into = root.join("bad");
+            assert!(unzip_package(&zip, &into).is_err(), "{}", String::from_utf8_lossy(bad));
+            assert!(!into.exists() && !root.join("x.txt").exists() && !root.parent().unwrap().join("x.txt").exists(), "nothing written for {}", String::from_utf8_lossy(bad));
+        }
+        // a link (its Unix mode in the directory), and a size that isn't true
+        zip_raw(&zip, &[(b"l", b"target", 0, false)]);
+        let good = fs::read(&zip).unwrap();
+        let dir = good.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        let mut b = good.clone();
+        b[dir + 40..dir + 42].copy_from_slice(&0o120777u16.to_le_bytes());
+        fs::write(&zip, &b).unwrap();
+        assert!(unzip_package(&zip, &root.join("bad")).unwrap_err().contains("not a path"));
+        let mut b = good.clone();
+        b[dir + 24..dir + 28].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        fs::write(&zip, &b).unwrap();
+        assert!(unzip_package(&zip, &root.join("bad")).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

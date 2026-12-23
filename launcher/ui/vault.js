@@ -183,7 +183,7 @@ window.CVault = (() => {
             ${reportButton(v)}
             ${s.vaultAdmin && v.status === "pending" ? `<button type="button" class="btn" data-cv="approve" data-id="${v.id}" data-status="approved">Approve</button><button type="button" class="btn ghost" data-cv="approve" data-id="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     return `${tabs}<p class="ph-note">${introMods()}</p>
-      <div class="filters"><input type="search" id="cvModSearch" placeholder="Search the vault" value="${esc(st.modSearch)}"></div>
+      <div class="filters"><input type="search" autocomplete="off" id="cvModSearch" placeholder="Search the vault" value="${esc(st.modSearch)}"></div>
       ${panels("mod")}
       ${exCards || (list && list.length) ? `<div class="vault-grid">${exCards}${list ? list.map(card).join("") : ""}</div>` : ""}
       ${!list ? (st.modsError ? `<p class="gen-hint bad" style="color:var(--warn)">${esc(modsErrorText(st.modsError))}</p>` : `<p class="faint">Looking in the mod vault…</p>`)

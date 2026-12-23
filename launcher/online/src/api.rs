@@ -722,8 +722,8 @@ impl Api {
                 return Err(coded("RF-301", format!("the download broke off ({} of {} bytes)", done, t)));
             }
         }
-        let _ = std::fs::remove_file(to);
-        std::fs::rename(&part, to).map_err(|e| coded(write_code(&e), format!("{}: {}", to.display(), e)))?;
+        // (fix-install: a virus scanner may have the file just written open)
+        crate::place::replace_file(&part, to).map_err(|e| coded(write_code(&e), format!("{}: {}", to.display(), e)))?;
         Ok(sha.finalize().into())
     }
 }

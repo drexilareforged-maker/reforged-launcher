@@ -335,6 +335,31 @@ window.LAUNCHER_DATA = {
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
+    // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-23", title: "Launcher 0.23.8 · server 0.9.1", items: [
+      "Installing and updating the game no longer needs Windows' own unpacking tool, and an antivirus that holds a folder for a moment no longer breaks it.",
+      "The Connection test tries every game relay, Moscow included, and judges by the best one.",
+      "The lobby says which player has an old launcher, before the game starts.",
+      "When a start fails, the launcher says whose game closed and why, or which files differ and what to do.",
+      "Hotkeys imported from another client get their building keys back with the next game update (ui-87). If any are still missing after it, import once more.",
+    ] },
+    { date: "2026-12-23", title: "Game ui-86 · launcher 0.23.7", items: [
+      "When the main server can't be reached, the launcher connects through Moscow by itself. Settings, Server connection, has the choice.",
+      "Online games can go through a relay nearer to the players, and their data is encrypted between the launchers.",
+      "The clear look of mass marks keeps one size at every zoom.",
+      "A game started from the launcher closes when you leave it, without the original game's menu.",
+      "The mod vault has 36 mods now: interface mods, gameplay mods, BrewLAN and unit packs.",
+    ] },
+    { date: "2026-12-22", title: "Game ui-84 and ui-85", items: [
+      "Jumping back in a replay is much faster: the game keeps a save point every 5 minutes.",
+      "Fewer lag spikes on big maps with the Reforged AI.",
+      "AI: LOUD, by Sprouto and the LOUD team, plays on any map and online, and really moves its units.",
+      "Clearer mass point marks and planned buildings, as options.",
+    ] },
+    { date: "2026-12-21", title: "Reforged Survival and the Survival Playground", items: [
+      "Reforged Survival: hold the dome alone against waves that grow every round, with a weekly Ranked board.",
+      "Nine more survival maps are built into the game, to play alone or with others.",
+    ] },
     // (2026-12-10: game ui-55 and launcher 0.18.2, fixes from players' reports)
     { date: "2026-12-10", title: "Game ui-55 · launcher 0.18.2", items: [
       "Cheats in Skirmish: a Game option, Off by default. Alt+F2 opens the game's create-unit menu, and the game's other cheat keys work. Online games never have cheats.",
@@ -392,7 +417,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.18.2",  // (2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.8",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -435,10 +460,12 @@ window.LAUNCHER_DATA = {
       ["Chat tools", "/mute, /unmute, /report and /help in the game's chat; nobody can flood it (5 lines in 10 seconds, a taunt in 15)."],
     ] },
     { area: "AI", who: "Ours", items: [
+      ["AI: LOUD", "The AI from LOUD, by Sprouto and the LOUD team, used with their permission. On any map, in Skirmish and online, with its own strength setting."],
       ["Reforged AI", "Our own AI, in four levels: Novice, Apprentice, Intermediate and Advanced, beside the original game's AIs. It also takes over a player who leaves an online game."],
       ["Advanced", "Reclaims whole fields of wrecks, rocks and trees with crews of engineers and sends a few after the big wrecks; takes every mass point on its half of the map and guards the outer ones; sends its commander forward with an escort against the engineers and extractors that come onto its side; flies bombers behind its scouts over your outer mass points, away from your main base; builds shields and experimentals, and goes for your commander once it is far ahead."],
     ] },
     { area: "Multiplayer", who: "Ours", items: [
+      ["Two ways to the server", "When the main server can't be reached, the launcher connects through Moscow by itself, and games can go through a relay nearer to the players. Their data is encrypted between the launchers."],
       ["Online play", "Make an account and host a lobby open to everyone or locked with a code. No port forwarding: games connect through the game server."],
       ["The lobby in the launcher", "Set up an online game like a skirmish: map, options, AIs, every player's start, faction, team and colour, with chat and Ready. The battle starts straight away."],
       ["A player who leaves", "A player who quits or loses their connection no longer stops the game for the others. An AI or a teammate takes over their army until they rejoin (a lobby option), or their army is defeated by the game's own rule, and with the Share on defeat option their units go to a teammate."],
@@ -464,6 +491,7 @@ window.LAUNCHER_DATA = {
       ["In-battle notices", "The server's warning before maintenance shows in a running game too."],
     ] },
     { area: "Launcher", who: "Ours", items: [
+      ["Reforged Survival", "One player against waves that grow every round, with a weekly board of checked runs, and nine more survival maps in the Survival Playground."],
       ["Reforged", "Finds your game, sets up and updates the engine, and keeps itself up to date (every update signed)."],
       ["Skirmish setup", "Every option, factions, teams and colours, quick battles, and spectating, before the game starts."],
       ["Faction logos", "Each faction's own logo as a hologram on its button, lit in the faction's colour when picked. The logos come from your own game."],

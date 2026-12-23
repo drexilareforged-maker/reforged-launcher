@@ -914,7 +914,7 @@ pub fn save(d: &Dirs, req: &Value) -> Result<Value, String> {
     if replace.is_some() {
         let _ = fs::remove_dir_all(&dest);
     }
-    let put = fs::rename(&staging, &dest).or_else(|_| crate::extras::copy_dir(&staging, &dest).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e)).map(|_| { let _ = fs::remove_dir_all(&staging); }));
+    let put = sc64_online::place::rename(&staging, &dest).or_else(|_| crate::extras::copy_dir(&staging, &dest).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e)).map(|_| { let _ = fs::remove_dir_all(&staging); }));
     if let Err(e) = put {
         let _ = fs::remove_dir_all(&staging);
         return Err(format!("The map couldn't be put in {}: {}", dest.display(), e));

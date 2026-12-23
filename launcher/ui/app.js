@@ -290,6 +290,12 @@
   // first time when it answers the player's own click; a server out of reach is RF-2xx or RF-601)
   const coded = (why) => /^RF-\d{3}\|/.test(String(why || ""));
   const isNetError = (why) => /^RF-(2\d\d|601)\|/.test(String(why || "")) || /can't be reached|cannot be reached|error sending request|connection refused|connection reset|timed out|timeout|dns|tcp connect|os error|failed to fetch|network|unreachable|no answer|could not connect/i.test(String(why || ""));
+  // (0.23.8, TODO 53: the version check's words come from the host's game in English and Russian, "[en / ru]" and "en. / ru.":
+  // the reader's language only. Their square brackets made plainError drop the whole message: "Try again.")
+  const DIFFERS = /game differs from (the host's|everyone else's): /;
+  const oneLanguage = (s, ru = !!(window.I18N && window.I18N.lang === "ru")) => s
+    .replace(/\[([^\]]*?) \/ ([^\]]*?)\]/g, (m, en, r) => `[${ru ? r : en}]`)
+    .replace(/(\. )((?:(?! \/ [А-ЯЁ])[^])*) \/ ([А-ЯЁ][^]*?)(?= [^.]*'s game differs from |$)/g, (m, dot, en, r) => dot + (ru ? r : en));
   const plainError = (why, fallback = "That didn't work.") => {
     const s = String(why || "");
     if (!s) return fallback;
@@ -298,6 +304,7 @@
       if (window.Problems) Problems.raise(s, S.view, { auto: true });
       return `${p.code} · ${RF.title(p.code)}. ${RF.tryit(p.code, RF.facts(p.code, p.detail, window.Problems && Problems.factsNow()))}`;
     }
+    if (DIFFERS.test(s)) return oneLanguage(s);
     if (isNetError(s)) return UNREACHABLE + ". Try again in a moment.";
     if (/^[\w:]+Error\b|panicked|invalid type|expected .* at line|\bat line \d+ column\b|unknown variant|missing field|\bHTTP\b|status code|answered \d{3}|^\d{3}\b|[{}[\]]/i.test(s)) return fallback;
     return s;
@@ -482,7 +489,7 @@
         <div class="panel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="row" style="gap:10px">${genButton("play")}<span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></span></div>
           <div class="panel-body">
             <div class="filters">
-              <input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
+              <input type="search" autocomplete="off" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
               <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
               ${mapFilterHtml()}
             </div>
@@ -552,7 +559,7 @@
         <div class="play">
           <div style="display:grid; gap:16px; align-content:start">${friendsHtml()}
           <div class="panel"><div class="panel-head"><span class="panel-title">${S.playerSearch ? "Found" : "Leaderboard"}</span>${S.me && S.me.rated ? `<span class="faint" style="font-size:12px">You: ${S.me.rating}</span>` : ""}</div>
-            <div class="panel-body" id="plBoard"><div class="filters"><input type="search" id="plSearch" placeholder="Find a player" value="${esc(S.playerSearch)}"></div>${board}</div></div>
+            <div class="panel-body" id="plBoard"><div class="filters"><input type="search" autocomplete="off" id="plSearch" placeholder="Find a player" value="${esc(S.playerSearch)}"></div>${board}</div></div>
           </div>
           <div style="display:grid; gap:16px; align-content:start">${profileHtml()}${adminHtml()}</div>
         </div>`;
@@ -640,7 +647,7 @@
       const list = own.filter((m) => !q || m.name.toLowerCase().includes(q) || m.folder.toLowerCase().includes(q));
       return `${tabs}${bar}<p class="ph-note">${vaultOk ? "The maps in your maps folder: those you got from the vault and those you put there yourself. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)." : "The maps in your maps folder. Sign in on the Multiplayer page to see the Map Vault. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
         ${mapProblemsHtml()}${shareFormHtml()}${S.share ? "" : ownMapsHtml()}
-        <div class="filters"><input type="search" id="mapSearch" placeholder="Search ${own.length} maps" value="${esc(S.filter.q)}"></div>
+        <div class="filters"><input type="search" autocomplete="off" id="mapSearch" placeholder="Search ${own.length} maps" value="${esc(S.filter.q)}"></div>
         <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${list.map(installedMapCard).join("") || (own.length ? noMapHtml() : listState("empty", "No maps installed yet", vaultOk ? "Get one in the Map vault tab, or put a map's folder in your maps folder." : "Put a map's folder in your maps folder, then press Look for new maps."))}</div>`;
     },
 
@@ -2197,6 +2204,11 @@
     lobbyModNotes().filter((d) => m && d.id === m.id).forEach((d) => out.push({ kind: "modver", text: d.newer ? "Newer mod" : "Mod out of date", tip: d.text }));
     return out;
   }
+  // (0.23.8, TODO 51: a launcher before 0.23.7 in the lobby keeps the whole game on the main relay; whose it is, as the server says)
+  function oldLaunchersHtml(l) {
+    const names = l.members.filter((m) => m.old_launcher).map((m) => m.name);
+    return names.length ? `<span class="faint">${esc(`Old launcher: ${names.join(", ")}. The game can't use the nearest relay until they update.`)}</span>` : "";
+  }
   function lobbyProblems(l) {
     const st = l.setup;
     const out = [];
@@ -2262,10 +2274,10 @@
         <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}${startsHtml(st)}` : ""}
           <button type="button" class="btn ${host && !starting ? "" : "ghost"}" id="openMods" data-for="lobby" title="${host && !starting ? "The mods in this battle: you pick, every player needs them" : "The mods the host picked"}">Mods${modsN ? ` · ${modsN} on` : ""}</button>
           ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
-        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
+        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${oldLaunchersHtml(l)}${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
       </div>`;
     const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="row" style="gap:10px">${genButton("lobby")}<span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></span></div>
-        <div class="panel-body"><div class="filters"><input type="search" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
+        <div class="panel-body"><div class="filters"><input type="search" autocomplete="off" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
           <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
               ${mapFilterHtml()}</div>
           <div class="map-grid lobby-map-grid">${maps.map((x) => mapCard(x, st.map, "data-lmap")).join("") || noMapHtml()}</div>${typeNotes()}</div></div>` : "";
@@ -2756,7 +2768,7 @@
   function mpToolbarHtml() {
     const on = (key) => (key === "hideModded" ? S.hideModded : S.mp[key]);
     return `<div class="mp-toolbar">
-        <input type="search" id="mpSearch" placeholder="Search by name, map or host" value="${esc(S.mp.q)}" aria-label="Search the games">
+        <input type="search" autocomplete="off" id="mpSearch" placeholder="Search by name, map or host" value="${esc(S.mp.q)}" aria-label="Search the games">
         <div class="mp-filters" role="group" aria-label="Filters">${MP_FILTERS.map(([k, id, t]) => `<label class="check mp-filter"><input type="checkbox" id="${id}" ${on(k) ? "checked" : ""}> ${t}</label>`).join("")}</div>
         <label class="mp-sort"><span class="faint">Sort</span><select id="mpSort" aria-label="Sort the games">${MP_SORTS.map(([v, t]) => `<option value="${v}" ${S.mp.sort === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <div class="seg mp-layout" role="group" aria-label="Show as">${[["grid", "Cards", ICON_GRID], ["list", "List", ICON_LIST]].map(([v, t, ic]) => `<button type="button" data-mplayout="${v}" class="${(S.mp.layout === "list" ? "list" : "grid") === v ? "on" : ""}" title="${t}" aria-label="${t}" aria-pressed="${(S.mp.layout === "list" ? "list" : "grid") === v}">${ic}</button>`).join("")}</div>
@@ -2975,7 +2987,7 @@
   function hostMapsHtml() {
     if (!S.hostMaps) return "";
     const all = filteredMaps(), shown = all.slice(0, 60);
-    return `<div class="host-maps" id="hostMapsList"><input type="search" id="hostMapSearch" placeholder="Search maps" value="${esc(S.filter.q)}" aria-label="Search maps">
+    return `<div class="host-maps" id="hostMapsList"><input type="search" autocomplete="off" id="hostMapSearch" placeholder="Search maps" value="${esc(S.filter.q)}" aria-label="Search maps">
       <div class="map-grid lobby-map-grid">${shown.map((x) => mapCard(x, S.map, "data-hmap")).join("") || noMapHtml()}</div>${typeNotes()}
       ${all.length > shown.length ? `<div class="faint" style="font-size:12px">${shown.length} of ${all.length} maps: search to narrow them.</div>` : ""}</div>`;
   }
@@ -3322,9 +3334,9 @@
           <td style="white-space:nowrap">${esc(when(r.created))}</td>
           <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-vaultrehost="${r.id}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}<button class="btn primary" data-vault="${r.id}">Watch</button> <button class="btn ghost tiny" data-copyreplay="${r.id}" title="Copy its number, to share">#${r.id}</button></td></tr>`; }).join("")}</tbody></table>${all && !S.vaultOld ? vaultPager(list.length) : ""}`;
     const search = Api.onlineReplaySearch ? `<div class="filters vault-filters">
-        <input type="search" id="vfQ" placeholder="Words in its name" value="${esc(f.q)}">
-        <input type="search" id="vfPlayer" placeholder="A player" value="${esc(f.player)}">
-        <input type="search" id="vfMap" placeholder="A map" value="${esc(f.map)}">
+        <input type="search" autocomplete="off" id="vfQ" placeholder="Words in its name" value="${esc(f.q)}">
+        <input type="search" autocomplete="off" id="vfPlayer" placeholder="A player" value="${esc(f.player)}">
+        <input type="search" autocomplete="off" id="vfMap" placeholder="A map" value="${esc(f.map)}">
         <select id="vfDays">${[[0, "Any time"], [1, "Today"], [7, "This week"], [30, "This month"]].map(([v, t]) => `<option value="${v}" ${+f.days === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <select id="vfMin">${[[0, "Any length"], [5, "5 minutes or more"], [15, "15 minutes or more"], [30, "30 minutes or more"]].map(([v, t]) => `<option value="${v}" ${+f.min_minutes === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <input type="date" id="vfFrom" value="${esc(f.from || "")}" title="Played on or after this day"><input type="date" id="vfTo" value="${esc(f.to || "")}" title="Played on or before this day">
@@ -3524,13 +3536,16 @@
   }
 
   // The connection test: the server's API timed, twenty trips to the relay (round trips, losses), a verdict and advice
+  // (0.23.8, TODO 52: every relay's result beside the best one's)
+  const relayName = (id) => id === "" ? tr("Main relay (USA)") : id === "moscow" ? tr("Moscow relay") : id;
   function netCardHtml() {
     if (!Api.netTest) return "";
     const n = S.netCheck;
     const st = S.status && S.status.ok ? S.status : null;
-    const result = !n ? `<span class="faint">Test it before you host: twenty trips to the game's relay.</span>` : n.busy ? `<span class="faint">Testing…</span>` : !n.ok ? `<span class="tag warn">Failed</span> <span class="faint">${esc(plainError(n.error, "The test could not be run. Try again in a moment."))}</span>`
+    const result = !n ? `<span class="faint">Test it before you host: twenty trips to each of the game's relays.</span>` : n.busy ? `<span class="faint">Testing…</span>` : !n.ok ? `<span class="tag warn">Failed</span> <span class="faint">${esc(plainError(n.error, "The test could not be run. Try again in a moment."))}</span>`
       : `<span class="tag ${n.verdict === "good" ? "accent" : n.verdict === "fair" ? "gold" : "warn"}">${n.verdict === "good" ? "Good" : n.verdict === "fair" ? "Fair" : "Poor"}</span>
          <span class="muted" style="font-size:13px">${n.relay.back ? `${n.relay.median} ms to the relay · ${Math.round(n.relay.loss)}% lost · ${n.relay.jitter} ms jitter` : "the relay didn't answer"}</span>
+         ${(n.relays || []).length > 1 ? n.relays.map((x) => `<div class="faint" style="font-size:12.5px; margin-top:4px">${esc(relayName(x.id))}: <span>${x.back ? `${x.median} ms · ${Math.round(x.loss)}% lost` : "no answer"}</span></div>`).join("") + `<div class="faint" style="font-size:12.5px; margin-top:4px">A game goes over the relay that suits all its players best.</div>` : ""}
          ${(n.advice || []).map((a) => `<div class="faint" style="font-size:12.5px; margin-top:4px">${esc(a)}</div>`).join("")}`;
     return `<div class="net-card"><div class="row" style="justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:flex-start"><div style="flex:1; min-width:240px"><div class="lbl">Your connection</div>${result}</div>
       <div class="row" style="gap:8px">${S.hostCheck ? `<button type="button" class="btn mag" id="onHostAnyway">Host anyway</button>` : ""}<button type="button" class="btn" id="netTest" ${n && n.busy ? "disabled" : ""}>Test my connection</button></div></div>
@@ -3667,7 +3682,7 @@
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     };
     return `${tabs}<p class="ph-note">${CVault.introMaps()}</p>
-      <div class="filters"><input type="search" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}"></div>
+      <div class="filters"><input type="search" autocomplete="off" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}"></div>
       ${CVault.panels("map")}
       ${!list ? (S.vaultMapsError ? failState(S.vaultMapsError, "The vault's maps", "vaultmaps") : listState("loading", "Looking in the map vault…"))
         : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", CVault.canShare() ? "Share a map you made, or one whose author allows it, from the Installed tab." : "Maps will show here once the Reforged team has added some."))
@@ -5520,6 +5535,13 @@
     if (S.engines.length && !installed(e) && coded(e.error)) return Problems.raise(e.error, "game", { retry: recheckAll });
     Problems.clear("game");
   }
+  // (fix-install) What the game's install does after the download (placegame.rs)
+  const UPDATE_PHASE = {
+    unpack: "Unpacking the game…",
+    scanner: "Waiting for the virus scanner: it is checking the new files…",
+    held: "Waiting: a file of the installed game is open…",
+    copy: "Copying the game into place…",
+  };
   async function installUpdate(kind) {
     if (S.updating) return;
     S.updating = kind;
@@ -5527,7 +5549,8 @@
     const tick = setInterval(async () => {
       const o = await Api.onlineInfo();
       const el = $("#updateProgress");
-      if (el && o.progress) el.textContent = `Downloading… ${o.progress}`;
+      if (el && UPDATE_PHASE[o.phase]) el.textContent = UPDATE_PHASE[o.phase];
+      else if (el && o.progress) el.textContent = `Downloading… ${o.progress}`;
     }, 700);
     const r = await Api.updateInstall(kind).catch((e) => ({ ok: false, error: String(e) }));
     clearInterval(tick);

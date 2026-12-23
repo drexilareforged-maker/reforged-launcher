@@ -537,9 +537,31 @@ pub fn run(c: &mut Command) -> Result<(Option<i32>, String, String), std::io::Er
 }
 
 /// tar.exe unpacking `zip` into `into`: RF-401 when it can't run or fails (its own words kept), RF-303 when the disk
-/// filled up
-pub fn untar(zip: &Path, into: &Path) -> Result<(), String> {
-    untar_by(&tar_exe(), zip, into)
+/// filled up.
+/// (fix-install, a player's report under Wine: "tar.exe could not be run: program not found") When tar.exe can't do it, the
+/// launcher's own reader does (mapfix::unzip_package). Ok: what tar.exe said then, for the log; "" when it did it.
+pub fn untar(zip: &Path, into: &Path) -> Result<String, String> {
+    untar_or_own(&tar_exe(), zip, into)
+}
+
+pub(crate) fn untar_or_own(tar: &Path, zip: &Path, into: &Path) -> Result<String, String> {
+    let Err(e) = untar_by(tar, zip, into) else { return Ok(String::new()) };
+    if code_of(&e) == Some("RF-303") {
+        return Err(e);
+    }
+    let said = e.split_once('|').map(|x| x.1).unwrap_or(&e).to_string();
+    match crate::mapfix::unzip_package(zip, into) {
+        Ok(()) => Ok(said),
+        Err(own) => {
+            let full = own.contains("(os error 112)") || own.contains("(os error 39)");
+            Err(coded(if full { "RF-303" } else { "RF-401" }, format!("{}. The launcher's own reader: {}", said, own)))
+        }
+    }
+}
+
+/// tar.exe was there and started (an exit code below 0 is Windows' own: a program that could not start)
+pub fn tar_ran(o: &std::io::Result<std::process::Output>) -> bool {
+    matches!(o, Ok(o) if o.status.code().map_or(false, |c| c >= 0))
 }
 
 /// [fixlaunch] (0.23.3) A path as Windows' tar.exe can be given it. tar.exe reads its command line in the PC's ANSI code page, so
@@ -1643,6 +1665,11 @@ tar.exe: Error exit delayed
         assert!(e.starts_with("RF-401|tar.exe ended with 1: ") && e.len() > "RF-401|tar.exe ended with 1: ".len() + 5, "tar's own words: {}", e);
         let e = untar_by(Path::new(r"C:\no\such\tar.exe"), &missing, &into).unwrap_err();
         assert!(e.starts_with("RF-401|Windows' tar.exe (C:\\no\\such\\tar.exe) could not be run"), "{}", e);
+        // (fix-install) neither can: both say why; a zip the launcher reads itself when tar.exe isn't there
+        let e = untar_or_own(Path::new(r"C:\no\such\tar.exe"), &missing, &into).unwrap_err();
+        assert!(e.starts_with("RF-401|Windows' tar.exe (C:\\no\\such\\tar.exe) could not be run") && e.contains("The launcher's own reader: "), "{}", e);
+        assert!(!tar_ran(&Command::new(r"C:\no\such\tar.exe").output()));
+        assert!(tar_ran(&Command::new(tar_exe()).arg("--version").output()));
         let _ = fs::remove_dir_all(&into);
         // "Ошибка" in CP866 and in CP1251: each read in its own page, whichever is tried first
         let cp866 = [0x8E, 0xE8, 0xA8, 0xA1, 0xAA, 0xA0];

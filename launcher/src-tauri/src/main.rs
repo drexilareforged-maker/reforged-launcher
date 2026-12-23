@@ -37,6 +37,7 @@ mod mapgen;
 mod mapmaker;
 mod mapshare;
 mod online;
+mod placegame;
 mod units;
 mod upnp;
 mod vaultmods;
@@ -2231,8 +2232,7 @@ fn fetch_and_unpack(name: &str, src: &Source, code: &str) -> Result<bool, String
             let _ = fs::remove_file(&partial);
             return Err(format!("RF-302|{}'s download doesn't match its manifest (SHA-256 {}, {} bytes): it was deleted, nothing was unpacked.", name, hash, got));
         }
-        let _ = fs::remove_file(&src.archive);
-        fs::rename(&partial, &src.archive).map_err(|e| format!("{}|Could not keep the download: {}", write_code(&e), e))?;
+        sc64_online::place::replace_file(&partial, &src.archive).map_err(|e| format!("{}|Could not keep the download: {}", write_code(&e), e))?;
         // (the digest written beside it, as every download in engines/ has: SHA256.txt)
         let line = format!("{}  {}  (matched its manifest's SHA-256 when the launcher downloaded it, {})\n", src.sha256,
                            src.archive.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), stamp());
@@ -2250,9 +2250,10 @@ fn fetch_and_unpack(name: &str, src: &Source, code: &str) -> Result<bool, String
         return Err(e.replacen('|', &format!("|{}'s archive could not be unpacked: ", name), 1));
     }
     if src.unpacked.exists() {
-        fs::remove_dir_all(&src.unpacked).map_err(|e| format!("RF-403|Could not replace {}: {}", src.unpacked.display(), e))?;
+        // (fix-install: files a virus scanner has open are waited for, here and below)
+        sc64_online::place::remove_dir(&src.unpacked, sc64_online::place::SHORT).map_err(|e| format!("RF-403|Could not replace {}: {}", src.unpacked.display(), e))?;
     }
-    fs::rename(&partial, &src.unpacked).map_err(|e| format!("RF-403|Could not put {} in place: {}", src.unpacked.display(), e))?;
+    sc64_online::place::rename(&partial, &src.unpacked).map_err(|e| format!("RF-403|Could not put {} in place: {}", src.unpacked.display(), e))?;
     Ok(downloaded)
 }
 
@@ -2627,8 +2628,14 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                 let inside = str_of(&c, "inside").trim_matches('/').to_string();
                 let mut list = Command::new(diag::tar_exe());
                 list.arg("-tf").arg(diag::tar_path(Path::new(&archive)));
-                let Ok(o) = hidden(&mut list).output() else { continue };
-                let mut entries: Vec<String> = String::from_utf8_lossy(&o.stdout)
+                let o = hidden(&mut list).output();
+                // (fix-install: no tar.exe, as under Wine: the launcher's own reader)
+                let own = !diag::tar_ran(&o);
+                let names = match o {
+                    Ok(o) if !own => String::from_utf8_lossy(&o.stdout).into_owned(),
+                    _ => mapfix::package_names(Path::new(&archive)).unwrap_or_default().join("\n"),
+                };
+                let mut entries: Vec<String> = names
                     .lines()
                     .map(|l| l.trim().replace('\\', "/"))
                     .filter(|l| {
@@ -2639,6 +2646,13 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                     .collect();
                 entries.sort();
                 for e in entries {
+                    if own {
+                        if let Some(b) = mapfix::package_file(Path::new(&archive), &e) {
+                            let folder = e.split('/').nth(1).unwrap_or("").to_string();
+                            found.push((folder, format!("{} ({})", archive, e), String::from_utf8_lossy(&b).into_owned()));
+                        }
+                        continue;
+                    }
                     let mut read = Command::new(diag::tar_exe());
                     read.arg("-xOf").arg(diag::tar_path(Path::new(&archive))).arg(&e);
                     if let Ok(r) = hidden(&mut read).output() {
@@ -2950,6 +2964,9 @@ fn main() {
     }
     let root = find_project();
     let cache = root.as_ref().map(|r| r.join("launcher").join("cache"));
+    if let Some(r) = &root {
+        online::recover_install(r); // (fix-install: an install of the game that was cut short)
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(App { root })

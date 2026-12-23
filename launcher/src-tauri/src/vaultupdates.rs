@@ -224,7 +224,7 @@ fn take_out(dir: &Path, folder: &str, staging: &Path) -> Result<(), String> {
     fs::create_dir_all(staging).map_err(|e| format!("{}: {}", staging.display(), e))?;
     let gone = staging.join(format!("{}.removed", folder));
     let _ = fs::remove_dir_all(&gone);
-    fs::rename(&target, &gone).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
+    sc64_online::place::rename(&target, &gone).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
     fs::remove_dir_all(&gone).map_err(|e| format!("{}: {}", gone.display(), e))?;
     let _ = fs::remove_dir(staging);
     Ok(())
@@ -290,9 +290,9 @@ fn put_map(root: &Path, item: &Value, old: &str) -> Result<(), String> {
         }
         // (the swap: the old folder moved out, the new one in; the old put back if the new can't go in)
         let old_to = staging.join("old");
-        fs::rename(maps.join(old), &old_to).map_err(|e| format!("Your copy of {} couldn't be moved (is the game running?): {}", old, e))?;
-        if let Err(e) = fs::rename(&unpacked, maps.join(&folder)) {
-            let _ = fs::rename(&old_to, maps.join(old));
+        sc64_online::place::rename(&maps.join(old), &old_to).map_err(|e| format!("Your copy of {} couldn't be moved (is the game running?): {}", old, e))?;
+        if let Err(e) = sc64_online::place::rename(&unpacked, &maps.join(&folder)) {
+            let _ = sc64_online::place::rename(&old_to, &maps.join(old));
             return Err(format!("{} couldn't be put in your maps folder: {}", folder, e));
         }
         Ok(())

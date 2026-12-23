@@ -606,9 +606,17 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
     }
     let host_name = members.get(&host_id).cloned().unwrap_or_else(|| lobby["host"].as_str().unwrap_or("Host").to_string());
     let is_host = matches!(role, DirectRole::Host { .. });
-    let cancel = |why: &str| {
-        let _ = api.call("POST", &format!("/api/v1/lobbies/{}/cancel", lobby_id), Some(token), Some(&serde_json::json!({ "why": why })));
+    let cancel_with = |body: Value| {
+        let _ = api.call("POST", &format!("/api/v1/lobbies/{}/cancel", lobby_id), Some(token), Some(&body));
     };
+    let cancel = |why: &str| cancel_with(serde_json::json!({ "why": why }));
+    // (fix-online3, TODO 70: a launch and its end read from the server at once, as after a pause of the connection: a game
+    // started for it would wait for players who are gone, and its end would call off the lobby's next start)
+    if !matches!(role, DirectRole::Rejoin { .. }) && lobby["starting"].as_bool() == Some(false) && lobby["in_game"].as_bool() != Some(true) {
+        let why = "The start was called off before this game was started.".to_string();
+        say(&why);
+        return Ok(DirectOutcome { launched: false, replay_id: None, exit_code: None, cancelled: Some(why) });
+    }
 
     // (lobby8: the server's start check is tried again when the connection fails; a start that still cannot get through is
     // called off for everyone, in words: the players had only "tls connection init failed: unexpected end of file")
@@ -678,11 +686,24 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
         why
     })?;
     say("The game is starting");
-    let conn = match server.accept(Duration::from_secs(90), tx.clone(), gpg_wrap) {
+    let game_from = Instant::now();
+    let conn = match server.accept_while(Duration::from_secs(90), tx.clone(), gpg_wrap, &mut || matches!(child.try_wait(), Ok(None))) {
         Ok(c) => c,
         Err(e) => {
+            // (fix-online3, TODO 70: a game that ended on its own says why at once; one that runs on without connecting is
+            // ended here, as before)
+            let ended = child.try_wait().ok().flatten();
             let _ = child.kill();
             link.stop();
+            follow_stop.store(true, Ordering::Relaxed);
+            if let Some(status) = ended {
+                let closed = crate::closed::of_run(&plan.args, status.code());
+                let why = format!("{}'s game closed before the battle. {}", me_name, closed.sentence());
+                if !rejoining {
+                    cancel_with(closed.json(&why, game_from.elapsed().as_secs()));
+                }
+                return Ok(DirectOutcome { launched: false, replay_id: None, exit_code: status.code(), cancelled: Some(why) });
+            }
             let why = format!("{}'s game didn't connect to its launcher.", me_name);
             cancel(&why);
             return Err(format!("the game didn't connect to the launcher: {}", e));
@@ -811,8 +832,9 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                                 let port = match link.peer_port(host_id) {
                                     Ok(p) => p,
                                     Err(e) => {
-                                        say(&format!("The link to the host could not be made: {}", e));
-                                        kill(pid);
+                                        let why = format!("{}'s launcher couldn't reach the host: {}", me_name, e);
+                                        cancel(&why);
+                                        close(why, &format!("The link to the host could not be made: {}", e), &mut close_at);
                                         continue;
                                     }
                                 };
@@ -950,8 +972,17 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
     // (closed before the battle, and not because the start was called off: this member's game is gone, so the
     // others' can't start; said to them)
     if !launched && cancelled.is_none() {
-        let why = if stop.load(Ordering::Relaxed) { format!("{} left the start.", me_name) } else { format!("{}'s game closed before the battle.", me_name) };
-        cancel(&why);
+        let why = if stop.load(Ordering::Relaxed) {
+            let why = format!("{} left the start.", me_name);
+            cancel(&why);
+            why
+        } else {
+            // (fix-online3, TODO 70) whose game, and why it closed (closed.rs)
+            let closed = crate::closed::of_run(&plan.args, exit_code);
+            let why = format!("{}'s game closed before the battle. {}", me_name, closed.sentence());
+            cancel_with(closed.json(&why, game_from.elapsed().as_secs()));
+            why
+        };
         cancelled = Some(why);
     }
 

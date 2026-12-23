@@ -14,7 +14,6 @@ use crate::online::{api, ok, online_engine, root_of, signed_call, token};
 use crate::{fill, find_game, hidden, make_catalog, player_maps, sha256_hex, str_of, App, Base};
 use serde_json::{json, Value};
 use std::fs;
-use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -217,7 +216,66 @@ pub fn online_live_stop() -> Value {
 
 // --- the connection test, before hosting ---
 
-/// The server's API answered three times (its time), the relay pinged twenty times (round trips and losses), a UDP
+/// Twenty trips to one relay (id "": the main one)
+#[derive(Clone, Debug)]
+struct Trips {
+    id: String,
+    back: usize,
+    loss: f64,
+    median: f64,
+    worst: f64,
+    jitter: f64,
+}
+
+const TRIPS: usize = 20;
+
+impl Trips {
+    fn of(id: String, mut rtts: Vec<f64>) -> Trips {
+        rtts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let back = rtts.len().min(TRIPS);
+        Trips {
+            id,
+            back,
+            loss: (TRIPS - back) as f64 * 100.0 / TRIPS as f64,
+            median: rtts.get(back / 2).copied().unwrap_or(0.0).round(),
+            worst: rtts.last().copied().unwrap_or(0.0).round(),
+            jitter: if back > 1 { (rtts[back * 9 / 10] - rtts[back / 10]).round() } else { 0.0 },
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({ "id": self.id, "sent": TRIPS, "back": self.back, "loss": self.loss, "median": self.median, "worst": self.worst, "jitter": self.jitter })
+    }
+}
+
+fn relay_trips(id: String, addr: std::net::SocketAddr) -> Result<Trips, String> {
+    Ok(Trips::of(id, sc64_online::extra::relay_ping(addr, TRIPS, Duration::from_millis(50))?))
+}
+
+/// The relay a game of this PC's would do best on: one that answers, by its trip and its losses (1% lost as bad as 5 ms more)
+fn best_trips(trips: &[Trips]) -> Option<usize> {
+    let cost = |t: &Trips| if t.back == 0 { f64::MAX } else { t.median + 5.0 * t.loss };
+    (0..trips.len()).min_by(|a, b| cost(&trips[*a]).partial_cmp(&cost(&trips[*b])).unwrap())
+}
+
+#[cfg(test)]
+mod trips_tests {
+    use super::*;
+
+    #[test]
+    fn the_best_relay_counts() {
+        let t = |id: &str, ms: f64, n: usize| Trips::of(id.into(), vec![ms; n]);
+        let main = t("", 180.0, 10);
+        assert_eq!((main.back, main.loss, main.median, main.jitter), (10, 50.0, 180.0, 0.0));
+        assert_eq!(best_trips(&[main.clone(), t("moscow", 20.0, 20)]), Some(1), "half lost to the main one, the near one clean");
+        assert_eq!(best_trips(&[t("", 60.0, 20), t("moscow", 150.0, 20)]), Some(0));
+        assert_eq!(best_trips(&[t("", 0.0, 0), t("moscow", 400.0, 12)]), Some(1), "one that answers");
+        assert_eq!(best_trips(&[t("", 0.0, 0)]), Some(0));
+        assert_eq!(best_trips(&[]), None);
+    }
+}
+
+/// The server's API answered three times (its time), every relay pinged twenty times (round trips and losses), a UDP
 /// port of this PC's own: a verdict (good, fair, poor) with what to do about it.
 #[tauri::command]
 pub async fn net_test(app: tauri::State<'_, App>) -> Result<Value, String> {
@@ -231,16 +289,13 @@ pub async fn net_test(app: tauri::State<'_, App>) -> Result<Value, String> {
             info = api.call("GET", "/api/v1/info", None, None).map_err(|e| format!("The game's server didn't answer: {}", e))?;
             api_ms.push((t.elapsed().as_secs_f64() * 1000.0).round());
         }
-        let relay_port = info["relay_port"].as_u64().ok_or("The server names no relay port.")? as u16;
-        let relay = (api.host().as_str(), relay_port).to_socket_addrs().map_err(|e| format!("The relay's address: {}", e))?.find(|a| a.is_ipv4()).ok_or("The relay has no IPv4 address.")?;
-        let sent = 20;
-        let mut rtts = sc64_online::extra::relay_ping(relay, sent, Duration::from_millis(50))?;
-        rtts.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let back = rtts.len();
-        let loss = (sent - back) as f64 * 100.0 / sent as f64;
-        let median = rtts.get(back / 2).copied().unwrap_or(0.0).round();
-        let worst = rtts.last().copied().unwrap_or(0.0).round();
-        let jitter = if back > 1 { (rtts[back * 9 / 10] - rtts[back / 10]).round() } else { 0.0 };
+        // (0.23.8, TODO 52: every relay a game can use, each on its own thread; the best one counts. Until 0.23.7 only the main
+        // one was tested, also for a player whose games go over another.)
+        let (main, others) = crate::online::relay_targets(&root)?;
+        let threads: Vec<_> = std::iter::once((String::new(), main)).chain(others).map(|(id, addr)| std::thread::spawn(move || relay_trips(id, addr))).collect();
+        let trips = threads.into_iter().filter_map(|t| t.join().ok()).collect::<Result<Vec<Trips>, String>>()?;
+        let best = best_trips(&trips).ok_or("The relays could not be tested.")?;
+        let Trips { back, loss, median, jitter, .. } = trips[best];
         let local_udp = std::net::UdpSocket::bind("0.0.0.0:0").is_ok();
         let mut advice = Vec::new();
         let verdict = if back == 0 {
@@ -267,7 +322,7 @@ pub async fn net_test(app: tauri::State<'_, App>) -> Result<Value, String> {
             advice.push(format!("The trips' times vary by {} ms: another program may be using the connection.", jitter));
         }
         Ok(json!({
-            "verdict": verdict, "api_ms": api_ms, "relay": { "sent": sent, "back": back, "loss": loss, "median": median, "worst": worst, "jitter": jitter },
+            "verdict": verdict, "api_ms": api_ms, "relay": trips[best].json(), "relays": trips.iter().map(Trips::json).collect::<Vec<_>>(), "best": best,
             "local_udp": local_udp, "server": info["version"], "advice": advice,
         }))
     })()))
@@ -285,7 +340,11 @@ pub async fn vault_maps(app: tauri::State<'_, App>, search: String) -> Result<Va
 pub(crate) fn zip_names(zip: &Path) -> Result<Vec<String>, String> {
     let mut c = Command::new(crate::diag::tar_exe());
     c.arg("-tf").arg(crate::diag::tar_path(zip));
-    let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
+    let o = hidden(&mut c).output();
+    if !crate::diag::tar_ran(&o) {
+        return crate::mapfix::package_names(zip); // (fix-install: no tar.exe, as under Wine)
+    }
+    let o = o.map_err(|e| format!("tar.exe: {}", e))?;
     if !o.status.success() {
         return Err("That zip can't be read.".into());
     }
@@ -300,7 +359,11 @@ pub(crate) fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
     fs::create_dir_all(into).map_err(|e| format!("{}: {}", into.display(), e))?;
     let mut c = Command::new(crate::diag::tar_exe());
     c.arg("-xf").arg(crate::diag::tar_path(zip)).arg("-C").arg(crate::diag::tar_path(into));
-    let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
+    let o = hidden(&mut c).output();
+    if !crate::diag::tar_ran(&o) {
+        return crate::mapfix::unzip_package(zip, into).map_err(|e| format!("The zip couldn't be unpacked: {}", e));
+    }
+    let o = o.map_err(|e| format!("tar.exe: {}", e))?;
     if !o.status.success() {
         return Err(format!("The zip couldn't be unpacked: {}", crate::diag::text_of(&o.stderr).trim()));
     }
@@ -571,7 +634,7 @@ pub async fn mod_remove(app: tauri::State<'_, App>, uid: String) -> Result<Value
         let aside = mods.parent().unwrap().join("mods-removed");
         fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
         let to = aside.join(format!("{}-{}", folder.file_name().unwrap().to_string_lossy(), crate::stamp()));
-        fs::rename(&folder, &to).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
+        sc64_online::place::rename(&folder, &to).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
         // (and off: out of the launcher's list of the player's sim mods)
         let mut s = crate::read_settings(&root);
         if let Some(list) = s.get_mut("mods").and_then(Value::as_array_mut) {

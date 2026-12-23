@@ -265,8 +265,7 @@ pub fn fetch(url: &str, bytes: u64, to: &Path, progress: &mut dyn FnMut(u64, u64
     if done != bytes {
         return Err(format!("the download broke off ({} of {} bytes; it is taken up from there next time)", done, bytes));
     }
-    let _ = fs::remove_file(to);
-    fs::rename(&part, to).map_err(|e| format!("{}: {}", to.display(), e))
+    crate::place::replace_file(&part, to).map_err(|e| format!("{}: {}", to.display(), e))
 }
 
 pub fn sha256_file(path: &Path) -> Option<String> {
@@ -530,11 +529,12 @@ pub fn unpack(zip: &Path, m: &Mod, mods: &Path, staging: &Path, progress: &mut d
     }
     let had = target.exists();
     if had {
-        fs::rename(&target, &old).map_err(|e| format!("Your copy of {} couldn't be moved (is the game running?): {}", m.folder, e))?;
+        // (fix-install: files a virus scanner has open are waited for, here and below)
+        crate::place::rename(&target, &old).map_err(|e| format!("Your copy of {} couldn't be moved (is the game running?): {}", m.folder, e))?;
     }
-    if let Err(e) = fs::rename(&work, &target) {
+    if let Err(e) = crate::place::rename(&work, &target) {
         if had {
-            let _ = fs::rename(&old, &target);
+            let _ = crate::place::rename(&old, &target);
         }
         let _ = fs::remove_dir_all(&work);
         return Err(format!("{} couldn't be put in your mods folder: {}", m.folder, e));
@@ -561,7 +561,7 @@ pub fn remove(mods: &Path, folder: &str, staging: &Path) -> Result<(), String> {
     if gone.exists() {
         let _ = fs::remove_dir_all(&gone);
     }
-    fs::rename(&target, &gone).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
+    crate::place::rename(&target, &gone).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
     fs::remove_dir_all(&gone).map_err(|e| format!("{}: {}", gone.display(), e))?;
     let _ = fs::remove_dir(staging);
     Ok(())
