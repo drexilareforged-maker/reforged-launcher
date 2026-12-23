@@ -3,6 +3,7 @@ pub mod api;
 pub mod extra;
 pub mod gpgnet;
 pub mod link;
+pub mod seal;
 pub mod session;
 pub mod update;
 pub mod vault;

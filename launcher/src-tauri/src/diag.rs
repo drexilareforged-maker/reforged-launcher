@@ -287,10 +287,10 @@ pub fn update_routes(root: &Path) -> (Vec<Route>, Vec<(String, String)>) {
 /// The same with the connect and read timeouts given (launcher 0.20.4, PR-79: the check made at start and by the Check for
 /// updates button gives each route a few seconds, not the downloads' 10 and 45)
 pub fn update_routes_timed(root: &Path, connect: Duration, read: Duration) -> (Vec<Route>, Vec<(String, String)>) {
-    let c = config(root);
     let mut out = Vec::new();
     let mut skipped = Vec::new();
-    match Api::with(&c.server, &c.pin, connect, read) {
+    // (relay3) our server on the route in use: the main address, or the mirror chosen when it cannot be reached
+    match crate::online::api_timed(root, connect, read) {
         Ok(a) => out.push(Route { name: "16500", api: a, github: false }),
         Err(e) => skipped.push(("16500".to_string(), e)),
     }
@@ -952,6 +952,17 @@ fn network_tests(root: &Path) -> (Vec<String>, Option<i64>) {
                 Err(e) => (format!("failed after {} ms: {}", ms_since(t), e.replace('|', " ")), None),
             }
         }))));
+        // (relay3) the route check on the main address and on each mirror (32 KiB within a few seconds: a route that stalls a
+        // bigger answer shows here, where a small one passes)
+        for (i, b) in std::iter::once(server.clone()).chain(c.mirrors.iter().cloned()).enumerate() {
+            let pin3 = c.pin.clone();
+            jobs.push((if i == 0 { "The route check on our server (32 KiB)".to_string() } else { format!("The route check through mirror {} (32 KiB)", i) }, spawn(Box::new(move || {
+                match Api::with(&b, &pin3, api::CHECK_CONNECT, api::CHECK_READ).and_then(|a| a.route_check()) {
+                    Ok(ms) => (format!("ok, {} ms", ms), None),
+                    Err(e) => (format!("failed: {}", e.replace('|', " ")), None),
+                }
+            }))));
+        }
     }
     let public = |label: String, base: String, method: &'static str, path: &'static str, proxy: Option<String>| -> (String, std::thread::JoinHandle<Option<(String, Option<i64>)>>) {
         (label, std::thread::spawn(move || timed(move || {
@@ -1295,9 +1306,9 @@ pub async fn report_send(app: tauri::State<'_, App>, report: Value) -> Result<Va
     if body.to_string().len() > 512 * 1024 {
         return Ok(fail("RF-900|the report is bigger than 512 KB: untick the logs and send again"));
     }
-    let c = config(&root);
     let mut tries = Vec::new();
-    let mut routes: Vec<(&str, Result<Api, String>)> = vec![("16500", Api::new(&c.server, &c.pin))];
+    // (relay3) our server on the route in use (the main address or a mirror)
+    let mut routes: Vec<(&str, Result<Api, String>)> = vec![("16500", crate::online::api(&root))];
     let site = site_base(&root);
     if !site.eq_ignore_ascii_case("off") {
         routes.push(("site", Api::public(&site, system_proxy().as_deref(), Duration::from_secs(10), Duration::from_secs(30))));

@@ -6,12 +6,19 @@
 // that can't be made comes back as "RF-NNN|detail" (RF-201 no name lookup, RF-202 out of reach, RF-203 a certificate
 // other than ours or a public one: the connection is intercepted, RF-204 another secure-connection failure, RF-205 the
 // server busy), so the launcher's page never guesses from the words. See launcher/ui/errors.js for the codes.
+// (relay3, next launcher) An API mirror: the same server reached at another address (a remote relay that passes the
+// connection on untouched: server/src/relayapi.rs), with the SAME pin: `Api::new(mirror, pin).via(main)` keeps the main
+// server's host for the game relay's address. `watch` gives a flag that is set when a call fails for its route (no connection,
+// cut, a certificate not ours, a TLS failure), so that the launcher tries its routes again (src-tauri online.rs `api`).
+// `route_check`: the launcher's check of a route at its start (GET /api/v1/probe, 32 KiB, within a few seconds), which finds
+// a route that is blocked, and one that lets a small answer through and stalls a bigger one, as some networks do.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct Api {
@@ -19,6 +26,24 @@ pub struct Api {
     agent: ureq::Agent,
     /// (0.23.3) the pauses before each further try of a request whose secure start was cut (see `retry_tls_start`)
     start_waits: Vec<Duration>,
+    /// (relay3) the main server's host when `base` is a mirror: the game relay is at the main server, not at the mirror
+    relay_host: Option<String>,
+    /// (relay3) set when a call fails for its route (RF-201 to RF-204)
+    route_failed: Option<Arc<AtomicBool>>,
+}
+
+/// (relay3) A route's check: connect within this, and each part of the answer within this
+pub const CHECK_CONNECT: Duration = Duration::from_secs(4);
+pub const CHECK_READ: Duration = Duration::from_secs(4);
+/// ... and the whole answer within this
+pub const CHECK_TOTAL: Duration = Duration::from_secs(6);
+/// The size of the check's answer (server/src/api.rs PROBE_BYTES)
+pub const CHECK_BYTES: usize = 32 * 1024;
+
+/// (relay3) Whether a failure is the route's (no name lookup, out of reach or cut, a certificate not ours, a TLS failure), so
+/// that another route may do better; not the server's own answers (busy, refused)
+pub fn route_fault(e: &str) -> bool {
+    matches!(code_of(e), Some("RF-201") | Some("RF-202") | Some("RF-203") | Some("RF-204"))
 }
 
 /// (0.23.3) The pauses before the 2nd and 3rd try of a request whose secure connection was cut before it was made.
@@ -108,8 +133,18 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-fn local(base: &str) -> bool {
-    ["http://127.0.0.1", "http://localhost"].iter().any(|p| base.starts_with(p))
+/// A server on this PC, the only one reached without TLS: "http://" and a loopback address (127.0.0.0/8, as the tests use for
+/// a second "machine"; relay3) or localhost, then nothing or ":port" or "/...". (Before relay3 a prefix test, which also let
+/// "http://127.0.0.1.example.com" through.)
+pub fn local(base: &str) -> bool {
+    let Some(rest) = base.strip_prefix("http://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()) => h,
+        Some(_) => return false,
+        None => host,
+    };
+    host == "localhost" || host.parse::<std::net::Ipv4Addr>().map_or(false, |ip| ip.is_loopback())
 }
 
 // --- what went wrong, as a code ---
@@ -413,7 +448,70 @@ impl Api {
         } else if !local(&base) {
             return Err("the server must be reached over HTTPS".into());
         }
-        Ok(Api { base, agent: b.build(), start_waits: START_WAITS.to_vec() })
+        Ok(Api { base, agent: b.build(), start_waits: START_WAITS.to_vec(), relay_host: None, route_failed: None })
+    }
+
+    /// (relay3) This Api is a mirror of the server at `main` ("https://host:port"): the game relay's host is main's
+    pub fn via(mut self, main: &str) -> Api {
+        let main = main.trim().trim_end_matches('/');
+        let rest = main.split("://").nth(1).unwrap_or("");
+        let hostport = rest.split('/').next().unwrap_or("");
+        let host = match hostport.rfind(':') {
+            Some(i) if !hostport.starts_with('[') => hostport[..i].to_string(),
+            _ => hostport.to_string(),
+        };
+        if !host.is_empty() {
+            self.relay_host = Some(host);
+        }
+        self
+    }
+
+    /// (relay3) `flag` is set when a call of this Api fails for its route
+    pub fn watch(mut self, flag: Arc<AtomicBool>) -> Api {
+        self.route_failed = Some(flag);
+        self
+    }
+
+    fn noted<T>(&self, r: Result<T, String>) -> Result<T, String> {
+        if let (Err(e), Some(f)) = (&r, &self.route_failed) {
+            if route_fault(e) {
+                f.store(true, Ordering::Relaxed);
+            }
+        }
+        r
+    }
+
+    /// (relay3) The route's check: GET /api/v1/probe whole within CHECK_TOTAL (an older server without it: its 404 within the
+    /// same time, then /api/v1/info). Ok(ms it took). Make the Api with CHECK_CONNECT and CHECK_READ.
+    pub fn route_check(&self) -> Result<u64, String> {
+        let t0 = Instant::now();
+        let over = |t0: Instant| t0.elapsed() > CHECK_TOTAL;
+        let r = match self.agent.get(&format!("{}/api/v1/probe", self.base)).call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(404, _)) => {
+                // (a server before 0.9.0: no probe; its info then, the small answer)
+                self.agent.get(&format!("{}/api/v1/info", self.base)).call().map_err(fail_text)?.into_string().map_err(|e| coded("RF-202", e))?;
+                return Ok(t0.elapsed().as_millis() as u64);
+            }
+            Err(e) => return Err(fail_text(e)),
+        };
+        let mut reader = r.into_reader().take(CHECK_BYTES as u64 * 2);
+        let mut buf = vec![0u8; 8192];
+        let mut got = 0usize;
+        loop {
+            if over(t0) {
+                return Err(coded("RF-202", format!("the route stalled: {} of {} bytes in {} ms", got, CHECK_BYTES, t0.elapsed().as_millis())));
+            }
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(e) => return Err(coded("RF-202", format!("the route stalled after {} of {} bytes: {}", got, CHECK_BYTES, e))),
+            }
+        }
+        if got < CHECK_BYTES || over(t0) {
+            return Err(coded("RF-202", format!("the route's answer was cut or slow: {} of {} bytes in {} ms", got, CHECK_BYTES, t0.elapsed().as_millis())));
+        }
+        Ok(t0.elapsed().as_millis() as u64)
     }
 
     /// (0.23.3) The same, with other pauses between the tries of a cut secure start (the tests'; none: one try)
@@ -435,7 +533,7 @@ impl Api {
                 b = b.proxy(p);
             }
         }
-        Ok(Api { base, agent: b.build(), start_waits: START_WAITS.to_vec() })
+        Ok(Api { base, agent: b.build(), start_waits: START_WAITS.to_vec(), relay_host: None, route_failed: None })
     }
 
     /// The same agent, not following redirects (the report's hops)
@@ -444,15 +542,18 @@ impl Api {
         if let Some(p) = proxy.and_then(|p| ureq::Proxy::new(p).ok()) {
             b = b.proxy(p);
         }
-        Api { base: self.base.clone(), agent: b.build(), start_waits: Vec::new() }
+        Api { base: self.base.clone(), agent: b.build(), start_waits: Vec::new(), relay_host: self.relay_host.clone(), route_failed: None }
     }
 
     pub fn base(&self) -> &str {
         &self.base
     }
 
-    /// The server's host, as the relay is reached at it.
+    /// The server's host, as the relay is reached at it (relay3: the main server's when this is a mirror).
     pub fn host(&self) -> String {
+        if let Some(h) = &self.relay_host {
+            return h.clone();
+        }
         let rest = self.base.split("://").nth(1).unwrap_or("");
         let hostport = rest.split('/').next().unwrap_or("");
         match hostport.rfind(':') {
@@ -478,13 +579,13 @@ impl Api {
 
     /// A JSON call: Ok(the answer), Err(the server's own reason, or why it couldn't be reached).
     pub fn call(&self, method: &str, path: &str, token: Option<&str>, body: Option<&Value>) -> Result<Value, String> {
-        Self::answer(retry_tls_start(&self.start_waits, || {
+        self.noted(Self::answer(retry_tls_start(&self.start_waits, || {
             let r = self.request(method, path, token);
             match body {
                 Some(b) => r.send_json(b.clone()),
                 None => r.call(),
             }
-        }))
+        })))
     }
 
     /// (lobby8) A JSON call that is tried again while the CONNECTION fails: a TLS handshake cut ("tls connection init
@@ -529,7 +630,7 @@ impl Api {
     }
 
     pub fn post_bytes(&self, path: &str, token: &str, bytes: &[u8]) -> Result<Value, String> {
-        Self::answer(retry_tls_start(&self.start_waits, || self.request("POST", path, Some(token)).set("Content-Type", "application/octet-stream").send_bytes(bytes)))
+        self.noted(Self::answer(retry_tls_start(&self.start_waits, || self.request("POST", path, Some(token)).set("Content-Type", "application/octet-stream").send_bytes(bytes))))
     }
 
     /// A GET of bytes (a live replay's part, a map's preview): the bytes and the answer's headers `want` (lower case).
@@ -537,7 +638,7 @@ impl Api {
         let r = retry_tls_start(&self.start_waits, || self.request("GET", path, token).call());
         let r = match r {
             Ok(r) => r,
-            Err(e) => return Err(fail_text(e)),
+            Err(e) => return self.noted(Err(fail_text(e))),
         };
         let heads = want.iter().map(|h| r.header(h).unwrap_or("").to_string()).collect();
         let mut out = Vec::new();
@@ -574,7 +675,7 @@ impl Api {
                 let v: Value = r.into_json().unwrap_or(Value::Null);
                 return Err(coded("RF-202", format!("the server has no such file ({}){}", code, v["error"].as_str().map(|e| format!(": {}", e)).unwrap_or_default())));
             }
-            Err(e) => return Err(fail_text(e)),
+            Err(e) => return self.noted(Err(fail_text(e))),
         };
         let appending = have > 0 && r.status() == 206;
         let left = r.header("Content-Length").and_then(|v| v.parse::<u64>().ok());
@@ -928,5 +1029,94 @@ mod tests {
         assert_eq!(code_of(&e), Some("RF-203"), "{}", e);
         let _ = std::net::TcpStream::connect(("127.0.0.1", port)).map(drop); // (lets the stand-in's one accept end if the client never came)
         let _ = t.join();
+    }
+
+    // (relay3) A route's check on this PC: a good server's 32 KiB in time; a refused port; a server that lets the first 16 KB
+    // through and stalls the rest (as some networks do to a foreign server); an older server without the probe (its 404, then
+    // its info). And a mirror keeps the main server's host for the game relay, and a watched Api marks its route's failures.
+    // (relay3) Plain HTTP only to this PC: any loopback address or localhost, with a port or not; nothing that merely begins so
+    #[test]
+    fn plain_http_only_to_this_pc() {
+        for ok in ["http://127.0.0.1", "http://127.0.0.1:16500", "http://127.0.0.9:16723/", "http://localhost:80", "http://127.255.0.1/api"] {
+            assert!(local(ok), "{}", ok);
+        }
+        for bad in ["https://127.0.0.1", "http://127.0.0.1.example.com", "http://127.0.0.1.example.com:80", "http://128.0.0.1:1", "http://10.0.0.1", "http://localhost.example.com", "http://127.0.0.1:x", "http://127.0.0.1@example.com", "http://[::1]:1", "http://"] {
+            assert!(!local(bad), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn a_routes_check() {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        // what a stand-in sends: the whole probe, 16 KB of it and then nothing, or 404 for the probe and info's answer
+        #[derive(Clone, Copy)]
+        enum Kind { Whole, Stall, Old }
+        fn stand_in(kind: Kind, conns: usize) -> u16 {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for _ in 0..conns {
+                    let Ok((mut s, _)) = l.accept() else { return };
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    let mut first = String::new();
+                    r.read_line(&mut first).unwrap();
+                    loop {
+                        let mut h = String::new();
+                        if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                            break;
+                        }
+                    }
+                    match (kind, first.contains("/api/v1/probe")) {
+                        (Kind::Old, true) => {
+                            let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                        }
+                        (Kind::Old, false) => {
+                            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}");
+                        }
+                        (k, _) => {
+                            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", CHECK_BYTES).as_bytes());
+                            let n = if matches!(k, Kind::Whole) { CHECK_BYTES } else { 16 * 1024 };
+                            let _ = s.write_all(&vec![0u8; n]);
+                            if matches!(k, Kind::Stall) {
+                                std::thread::sleep(Duration::from_secs(12));
+                            }
+                        }
+                    }
+                }
+            });
+            port
+        }
+        let api = |port: u16| Api::with(&format!("http://127.0.0.1:{}", port), "", CHECK_CONNECT, CHECK_READ).unwrap();
+        let ms = api(stand_in(Kind::Whole, 1)).route_check().unwrap();
+        assert!(ms < 2000, "{} ms", ms);
+        assert!(api(stand_in(Kind::Old, 2)).route_check().is_ok(), "an older server: its info");
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = free.local_addr().unwrap().port();
+        drop(free);
+        let t0 = Instant::now();
+        let e = api(dead).route_check().unwrap_err();
+        assert!(route_fault(&e) && t0.elapsed() < Duration::from_secs(3), "{} after {:?}", e, t0.elapsed());
+        let t0 = Instant::now();
+        let e = api(stand_in(Kind::Stall, 1)).route_check().unwrap_err();
+        let took = t0.elapsed();
+        assert!(route_fault(&e) && e.contains("stalled"), "{}", e);
+        assert!(took >= CHECK_READ && took < CHECK_TOTAL + CHECK_READ + Duration::from_secs(1), "a stall found in {:?}", took);
+        println!("(relay3) a route that stalls after 16 KB found in {} ms; a refused one at once", took.as_millis());
+        // a mirror: the relay's host stays the main server's
+        let m = Api::new("http://127.0.0.1:16510", "").unwrap().via("https://203.0.113.9:16500");
+        assert_eq!(m.base(), "http://127.0.0.1:16510");
+        assert_eq!(m.host(), "203.0.113.9");
+        assert_eq!(Api::new("http://127.0.0.1:16510", "").unwrap().host(), "127.0.0.1");
+        // a watched Api: a refused route sets the flag; a server's own refusal does not
+        let flag = Arc::new(AtomicBool::new(false));
+        let w = api(dead).watch(flag.clone());
+        assert!(w.call("GET", "/api/v1/info", None, None).is_err());
+        assert!(flag.load(Ordering::Relaxed));
+        let flag2 = Arc::new(AtomicBool::new(false));
+        let old = api(stand_in(Kind::Old, 1)).watch(flag2.clone());
+        assert!(old.call("GET", "/api/v1/probe", None, None).is_err(), "404");
+        assert!(!flag2.load(Ordering::Relaxed), "a 404 is the server's answer, not the route's");
+        assert!(!route_fault("Sign in first.") && !route_fault("RF-205|busy") && route_fault("RF-203|x"));
     }
 }

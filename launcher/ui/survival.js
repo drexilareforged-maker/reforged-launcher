@@ -404,8 +404,8 @@ window.Survival = (() => {
   function view() {
     const head = H.pageHead("Reforged Survival", T("Hold the dome against waves that grow every round. One player, one commander, no allies."));
     return `${head}<div class="rs-grid" data-rs-page>
-      <div class="rs-col">${playPanel()}${runPanel()}</div>
-      <div class="rs-col">${boardPanel()}${bestPanel()}</div></div>${window.Playground ? Playground.view() : ""}<div class="rs-grid rs-grid-end"><div class="rs-col">${rulesPanel()}</div></div>`;  // (0.23.3, pg-launcher: the survival playground under the page, playground.js)
+      <div class="rs-col">${playPanel()}${runPanel()}${rulesPanel()}</div>
+      <div class="rs-col">${boardPanel()}${bestPanel()}</div></div>${window.Playground ? Playground.view() : ""}`;  // (0.23.3, pg-launcher: the survival playground under the page, playground.js; 0.23.7: "How it plays" is Reforged Survival's, in its left column, not below the playground's list)
   }
 
   // ---- clicks ----

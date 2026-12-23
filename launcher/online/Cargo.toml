@@ -28,6 +28,9 @@ flate2 = "1"
 # the replay files (a game's length for its result; shared with the server)
 sc64-replay = { path = "../../shared/sc64-replay" }
 
+# (0.24.0) the game's traffic sealed between the launchers (src/seal.rs): ChaCha20-Poly1305 (MIT or Apache-2.0)
+chacha20poly1305 = "0.10"
+
 [profile.release]
 strip = true
 

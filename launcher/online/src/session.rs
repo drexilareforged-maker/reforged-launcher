@@ -11,7 +11,8 @@
 // Every player is reached through the relay: the game sees them at local ports (link.rs).
 use crate::api::Api;
 use crate::gpgnet::{self, Arg, Message};
-use crate::link::{self, Link};
+use crate::link::{self, Link, Route};
+use crate::seal::Seal;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::net::ToSocketAddrs;
@@ -126,6 +127,65 @@ pub(crate) fn start_check_waits(api: &Api, say: &(dyn Fn(&str) + Sync), waits: &
     api.call_retry("GET", "/api/v1/info", None, None, waits, &mut |k, n, _why| {
         say(&format!("The server did not answer the start check (try {} of {}): trying again…", k, n));
     })
+}
+
+/// (next launcher) What the server decided for this game's traffic (GET /api/v1/lobbies/{id}/relay): the relay to use first (a remote
+/// relay, with this member's own ticket there, and then the main relay to fall back to; or the main relay), and the keys when
+/// the traffic is sealed. An older server has no such route: the main relay and the plain format, as before.
+pub(crate) struct RelayPlan {
+    pub first: Route,
+    pub fallback: Option<Route>,
+    pub seal: Option<Arc<Seal>>,
+    /// for the page's log: which relay and whether sealed (no ticket or key in it)
+    pub label: String,
+    /// (relay3) a line for the page when the server says a member cannot reach this game's relay (this PC, or another)
+    pub warning: Option<String>,
+    /// (relay3) the server says the main relay is no fallback for this game (a member cannot reach it): the link sends through
+    /// both relays while the remote one is silent and goes back to it alone when it answers, instead of moving for good
+    pub hold: bool,
+}
+
+/// (relay3) The page's line when the server says members cannot reach the game's relay (no remote relay that every member
+/// reaches was up, and some member's network blocks the main relay): None when nobody is
+pub(crate) fn unreached_line(doc: &Value) -> Option<String> {
+    let n = doc["unreached"].as_u64().filter(|n| *n > 0)?;
+    Some(if doc["you_unreached"].as_bool() == Some(true) {
+        "This PC can't reach the game's relay (the main server's relay doesn't answer here, and no remote relay reaches every player): the game may not connect for you".to_string()
+    } else if n == 1 {
+        "A player can't reach the game's relay: the game may not connect for them".to_string()
+    } else {
+        format!("{} players can't reach the game's relay: the game may not connect for them", n)
+    })
+}
+
+pub(crate) fn relay_plan(api: &Api, token: &str, lobby_id: u64, me_id: i64, main: std::net::SocketAddr, ticket: [u8; 16], say: &(dyn Fn(&str) + Sync)) -> Result<RelayPlan, String> {
+    let main_route = Route { addr: main, ticket };
+    let doc = match api.call_retry("GET", &format!("/api/v1/lobbies/{}/relay", lobby_id), Some(token), None, &[Duration::from_secs(1), Duration::from_secs(2)], &mut |k, n, _| {
+        say(&format!("The server did not answer for the game's relay (try {} of {}): trying again…", k, n));
+    }) {
+        Ok(d) => d,
+        // (a server before 0.9.0 has no such route: the plain format through the main relay)
+        Err(e) if e == "the server answered 404" => return Ok(RelayPlan { first: main_route, fallback: None, seal: None, label: "the main server, plain (an older server)".into(), warning: None, hold: false }),
+        Err(e) => return Err(e),
+    };
+    let sealed = doc["sealed"].as_bool() == Some(true);
+    let seal = sealed.then(|| Arc::new(Seal::new(me_id, &doc)));
+    let remote = doc["relay"]["addr"].as_str().and_then(|a| a.parse::<std::net::SocketAddr>().ok()).zip(doc["relay"]["ticket"].as_str().and_then(crate::api::unhex).and_then(|t| <[u8; 16]>::try_from(t).ok()));
+    let hold = remote.is_some() && sealed && doc["relay"]["main_fallback"].as_bool() == Some(false);
+    let (first, fallback, which) = match remote {
+        // (a held game never moves to the main relay for good: it sends through both while the remote relay is silent)
+        Some((addr, t)) if sealed => (Route { addr, ticket: t }, Some(main_route), format!("the remote relay {} ({})", doc["relay"]["id"].as_str().unwrap_or("?"), if hold { "also the main server's relay while it is silent" } else { "the main server if it fails" })),
+        _ => (main_route, None, "the main server".to_string()),
+    };
+    Ok(RelayPlan { first, fallback, seal, label: format!("{}, {}", which, if sealed { "sealed" } else { "plain" }), warning: unreached_line(&doc), hold })
+}
+
+/// (next launcher) A player came back into a sealed game: the server made new keys for the pairs with them; take them
+fn refresh_seal(api: &Api, token: &str, lobby_id: u64, seal: &Seal, say: &(dyn Fn(&str) + Sync)) {
+    match api.call("GET", &format!("/api/v1/lobbies/{}/relay", lobby_id), Some(token), None) {
+        Ok(doc) => seal.update(&doc),
+        Err(e) => say(&format!("The game's new keys could not be fetched: {}", e)),
+    }
 }
 
 /// Runs the game to its end. `say` gets a line for each step (for the launcher's page and its log); `stop` set
@@ -559,7 +619,20 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
     let relay_port = info["relay_port"].as_u64().ok_or("the server names no relay port")? as u16;
     let relay_addr = (api.host().as_str(), relay_port).to_socket_addrs().map_err(|e| format!("the relay's address: {}", e))?.find(|a| a.is_ipv4()).ok_or("the relay has no IPv4 address")?;
     let game_port = link::free_udp_port().map_err(|e| e.to_string())?;
-    let link = Link::start(relay_addr, ticket, game_port).map_err(|e| format!("the relay link: {}", e))?;
+    // (next launcher) the server's choice of relay for this game, and the keys when its traffic is sealed
+    let rejoining_now = matches!(role, DirectRole::Rejoin { .. });
+    let relay_plan = relay_plan(api, token, lobby_id, me_id, relay_addr, ticket, say).map_err(|e| {
+        if !rejoining_now {
+            cancel(&format!("{}'s launcher could not get the game's relay and keys from the server: {}", me_name, e));
+        }
+        e
+    })?;
+    say(&format!("The relay: {}", relay_plan.label));
+    if let Some(w) = &relay_plan.warning {
+        say(w);
+    }
+    let seal = relay_plan.seal.clone();
+    let link = Link::start_held(relay_plan.first, relay_plan.fallback, relay_plan.seal, game_port, relay_plan.hold).map_err(|e| format!("the relay link: {}", e))?;
     for &id in members.keys() {
         if id != me_id {
             let _ = link.peer_port(id);
@@ -671,12 +744,15 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
             say("Closing the game");
             kill(pid);
         }
+        for n in link.take_notes() {
+            say(&n);
+        }
         let ev = match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(e) => e,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last_report.elapsed() > Duration::from_secs(60) {
                     let (o, i) = link.counts();
-                    say(&format!("The relay: {} packets out, {} in{}", o, i, if link.bound() { "" } else { " (the relay hasn't answered)" }));
+                    say(&format!("The relay: {} packets out, {} in{}{}", o, i, if link.bound() { "" } else { " (the relay hasn't answered)" }, if link.refused() > 0 { format!(", {} refused (did not open)", link.refused()) } else { String::new() }));
                     last_report = Instant::now();
                 }
                 continue;
@@ -831,6 +907,9 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                     if id >= 0 && id != me_id {
                         members.insert(id, name.clone());
                         gone.remove(&id);
+                        if let Some(s) = &seal {
+                            refresh_seal(api, token, lobby_id, s, say);
+                        }
                         match link.peer_port(id) {
                             Ok(port) => {
                                 say(&format!("{} is coming back into the battle ({} s after the game started)", name, started.elapsed().map(|d| d.as_secs()).unwrap_or(0)));
@@ -866,7 +945,7 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
     polling.store(false, Ordering::Relaxed);
     follow_stop.store(true, Ordering::Relaxed);
     let (o, i) = link.counts();
-    say(&format!("The game closed; the relay carried {} packets out and {} in", o, i));
+    say(&format!("The game closed; the relay carried {} packets out and {} in{}", o, i, if link.refused() > 0 { format!(" ({} refused: they did not open)", link.refused()) } else { String::new() }));
     link.stop();
     // (closed before the battle, and not because the start was called off: this member's game is gone, so the
     // others' can't start; said to them)
@@ -938,6 +1017,17 @@ fn kill(pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // (relay3) The server says members cannot reach the game's relay: this PC, another player, several; nobody: no line
+    #[test]
+    fn a_line_when_a_member_cannot_reach_the_games_relay() {
+        use serde_json::json;
+        assert_eq!(unreached_line(&json!({ "relay": null })), None);
+        assert_eq!(unreached_line(&json!({ "unreached": 0 })), None);
+        assert!(unreached_line(&json!({ "unreached": 1, "you_unreached": true })).unwrap().starts_with("This PC can't reach the game's relay"));
+        assert_eq!(unreached_line(&json!({ "unreached": 1, "you_unreached": false })).unwrap(), "A player can't reach the game's relay: the game may not connect for them");
+        assert_eq!(unreached_line(&json!({ "unreached": 2, "you_unreached": false })).unwrap(), "2 players can't reach the game's relay: the game may not connect for them");
+    }
 
     // (PR-21) A program the session starts has no console: it can't open CON. Before 0.20.2 the game inherited the
     // starter's console, or Windows made a window for one when the starter (the launcher) had none.

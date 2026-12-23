@@ -213,6 +213,7 @@ window.Loud = (() => {
         <div class="rs-row"><button type="button" class="btn" data-loud="play" data-kind="menu" ${why || st.busy ? "disabled" : ""}>${T(st.busy === "menu" ? "Starting…" : "Open LOUD")}</button></div></div>
       ${why && !st.busy ? note(why, "warn") : ""}${st.startError ? note(["Could not start LOUD: {x}", { x: st.startError }], "bad") : ""}
       <p class="faint rs-small">${T("Skirmish only for now: Reforged's online games and its server are not used in LOUD mode. LOUD keeps its own game profile, so your Reforged settings stay as they are.")}</p>
+      <p class="faint rs-small" data-loud-slow="1">${T("LOUD is a big game and starts slowly: after you press a button its window can stay dark for a minute or more. Wait for it, it has not crashed.")}</p>
     </div></div>`;
   }
   function aboutPanel() {
@@ -269,6 +270,7 @@ window.Loud = (() => {
     "LOUD's own menus", "Opens LOUD's own main menu and lobby, with everything LOUD has: its own skirmish screen, options and mods.", "Open LOUD",
     "LOUD's own maps folder has no map for a battle. Run LOUD's updater to fill it.", "Reading LOUD's maps. Try again in a moment.",
     "Skirmish only for now: Reforged's online games and its server are not used in LOUD mode. LOUD keeps its own game profile, so your Reforged settings stay as they are.",
+    "LOUD is a big game and starts slowly: after you press a button its window can stay dark for a minute or more. Wait for it, it has not crashed.",
     "About LOUD", "LOUD is a complete reworking of Forged Alliance by the LOUD Project: its own AI, units and rules, played here on Reforged's 64-bit engine.",
     "It runs from your own LOUD install. Reforged does not host, copy or change any of LOUD, and charges nothing for it.",
     CREDIT, "LOUD's own page",

@@ -2959,7 +2959,7 @@ fn main() {
                                                  mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, maps_check, faction_logos, unit_catalog,
                                                  mapgen::mapgen_info, mapgen::mapgen_lists, mapgen::mapgen_make, mapgen::mapgen_used, mapmaker::mapmaker_open, mapmaker::mapmaker_save, mapmaker::mapmaker_info, engine_install, engine_remove, content, content_install,
                                                  lan_info, lan_games, internet_info, internet_port, saves, map_share, map_fetch,
-                                                 online::online_info, online::online_signup, online::online_signin, online::online_signout,
+                                                 online::online_info, online::server_route, online::server_route_set, online::online_signup, online::online_signin, online::online_signout,
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
                                                  online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
                                                  online::online_change, online::online_chat, online::online_launch, online::online_kick, online::online_draw,

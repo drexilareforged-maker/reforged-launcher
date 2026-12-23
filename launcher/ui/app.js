@@ -675,6 +675,7 @@
         <div class="panel"><div class="panel-head"><span class="panel-title">Language</span></div><div class="panel-body">
           <div class="seg" id="langSeg" data-no-i18n>${[["en", "English"], ["ru", "Русский"]].map(([k, n]) => `<button type="button" data-setlang="${k}" lang="${k}" class="${(window.I18N ? window.I18N.lang : "en") === k ? "on" : ""}">${n}</button>`).join("")}</div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p></div></div>
+        ${serverRouteHtml()}
         <div class="panel"><div class="panel-head"><span class="panel-title">You</span></div><div class="panel-body">
           <label class="lbl" for="playerName">Name in skirmish and LAN games</label><div class="row" style="gap:8px; flex-wrap:wrap"><input type="text" id="playerName" value="${esc(S.playerName)}" maxlength="24" style="width:260px">
             ${o.user && S.playerName !== o.user ? `<button type="button" class="btn tiny" id="useAccountName">Use my account's name</button>` : ""}</div>
@@ -1482,7 +1483,7 @@
       S.onlineTimer = setInterval(refreshOnline, 1000);
     }
     if (view === "replays") loadVault();
-    if (view === "settings") loadShareSetting();
+    if (view === "settings") { loadShareSetting(); loadServerRoute(); }
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
     if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); if (window.VaultUpd) VaultUpd.check(true); }
     if (view === "mods") enterMods();
@@ -1708,6 +1709,7 @@
     if (t.id === "vaultModCancel" || t.dataset.vaultcancel) return Api.vaultModCancel ? Api.vaultModCancel() : null;
     if (t.id === "discordToggle") return toggleDiscord();
     if (t.id === "shareReplaysToggle") return toggleShareReplays();
+    if (t.dataset.route && t.closest("#routeSeg")) return setServerRoute(t.dataset.route);
     // (launcher 0.20.1, PR-15)
     if (t.id === "kiDefault") return keyImportLook(null);
     if (t.id === "kiChoose") { const f = $("#kiFile"); if (f) f.click(); return; }
@@ -3968,6 +3970,33 @@
     const r = await Api.keyImportApply(st.text, st.keys, st.settings);
     if (!r.ok) { Object.assign(st, { phase: "preview", error: KeyImport.errorOf(r) }); return render(); }
     Object.assign(st, { phase: "done", result: r, error: null, text: null });
+    render();
+  }
+  // (relay3) Settings, Server connection: Automatic (the main server; through Moscow when it can't be reached), Direct, Through
+  // Moscow. Shown when this copy's online.json lists a mirror, or when SC64_SERVER names the server (said, no choice then).
+  function serverRouteHtml() {
+    const r = S.serverRoute;
+    if (!Api.serverRoute || !r || !(r.mirrors > 0 || r.env)) return "";
+    const now = r.using === "mirror" ? "Now: through Moscow." : r.using === "direct" ? "Now: direct." : (r.checks || []).length ? "Now: neither route answered. The launcher tries again at its next call." : "";
+    return `<div class="panel"><div class="panel-head"><span class="panel-title">Server connection</span></div><div class="panel-body">
+      ${r.env ? `<p class="faint" style="font-size:12.5px; margin:0">This PC names its own server (the SC64_SERVER setting): the launcher uses that one.</p>`
+        : `<div class="seg" id="routeSeg">${[["auto", "Automatic"], ["direct", "Direct"], ["mirror", "Through Moscow"]].map(([k, n]) => `<button type="button" data-route="${k}" class="${r.mode === k ? "on" : ""}">${n}</button>`).join("")}</div>
+      <p class="faint" style="font-size:12.5px; margin:10px 0 0">Automatic: the main server, and through Moscow when the main server can't be reached from here. Your account, games and updates are the same either way.</p>
+      <p class="faint" style="font-size:12.5px; margin:6px 0 0">Direct: the main server only. Through Moscow: always through the relay in Moscow (for a network that slows the main server down).</p>
+      ${now ? `<p class="faint" style="font-size:12.5px; margin:6px 0 0">${now}</p>` : ""}`}</div></div>`;
+  }
+  async function loadServerRoute() {
+    if (!Api.serverRoute) return;
+    const r = await Api.serverRoute();
+    const was = JSON.stringify(S.serverRoute || null);
+    S.serverRoute = r && r.ok ? r : null;
+    if (was !== JSON.stringify(S.serverRoute) && S.view === "settings") render();
+  }
+  async function setServerRoute(mode) {
+    const r = await Api.serverRouteSet(mode);
+    if (!r.ok) return toast("That didn't change: " + plainError(r.error, "try again in a moment."), 5000);
+    toast("Server connection saved.", 3000);
+    await loadServerRoute();
     render();
   }
   // (replays1) The account's choice to share its online games' replays, and watching them live, with everyone signed in

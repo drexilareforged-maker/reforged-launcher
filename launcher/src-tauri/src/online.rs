@@ -2,6 +2,13 @@
 // game's link through the relay, a game's session) and the update of an installed copy.
 //   The server: launcher/online.json { "server": "https://host:16500", "pin": "<its certificate's SHA-256>",
 //   "update_key": "<the update key's public half>" } (SC64_SERVER, SC64_SERVER_PIN, SC64_UPDATE_KEY win: tests).
+//   (relay3, next launcher) "mirrors": ["https://<a remote relay>:16502", ...]: the same server's API reached through a
+//   remote relay (server/src/relayapi.rs: the connection passed on untouched, so the SAME pin holds). The launcher uses the
+//   main address and, when it cannot be reached (refused, cut, out of reach, a certificate not ours, a route that stalls a
+//   bigger answer: found within a few seconds by `route_check`), the first mirror that can, for the rest of this run (the main
+//   address is tried first again at the next start, and whenever the route in use fails). Settings, Server connection:
+//   Automatic (that), Direct (the main address only), Through Moscow (the mirrors only): launcher/settings.json
+//   "serverRoute" "auto" | "direct" | "mirror". SC64_SERVER set: that server only, no mirrors (tests, a switch file).
 //   The account: launcher/account.json { name, token } (the token only: never the password).
 // One lobby at a time, the launcher's own (task E; requested: the multiplayer lobby in the launcher, not in
 // the game, working as the Skirmish page does): `online_host` / `online_join` make or join it on the server;
@@ -109,20 +116,171 @@ pub(crate) struct Config {
     pub(crate) server: String,
     pub(crate) pin: String,
     pub(crate) update_key: String,
+    /// (relay3) the API mirrors ("https://host:port"), none when SC64_SERVER is set
+    pub(crate) mirrors: Vec<String>,
+    /// (relay3) SC64_SERVER names the server (it wins: no mirrors, no choice)
+    pub(crate) env_server: bool,
 }
 
 pub(crate) fn config(root: &Path) -> Config {
     let file: Value = fs::read_to_string(root.join("launcher").join("online.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let get = |key: &str, env: &str| std::env::var(env).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| str_of(&file, key).trim().to_string());
-    Config { server: get("server", "SC64_SERVER"), pin: get("pin", "SC64_SERVER_PIN"), update_key: get("update_key", "SC64_UPDATE_KEY") }
+    let env_server = std::env::var("SC64_SERVER").ok().map_or(false, |v| !v.is_empty());
+    // ("mirrors": ["https://..."] or [{ "url": "https://..." }]; at most 4, HTTPS or this PC's plain HTTP only (a loopback address))
+    let mirrors = if env_server {
+        Vec::new()
+    } else {
+        file["mirrors"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().or_else(|| m["url"].as_str())).map(|m| m.trim().trim_end_matches('/').to_string())
+            .filter(|m| m.starts_with("https://") || sc64_online::api::local(m)).take(4).collect()).unwrap_or_default()
+    };
+    Config { server: get("server", "SC64_SERVER"), pin: get("pin", "SC64_SERVER_PIN"), update_key: get("update_key", "SC64_UPDATE_KEY"), mirrors, env_server }
 }
 
 pub(crate) fn api(root: &Path) -> Result<Api, String> {
+    api_timed(root, Duration::from_secs(10), Duration::from_secs(45))
+}
+
+/// (relay3) The Api on the route in use (the main address or a mirror: `route`), with these timeouts
+pub(crate) fn api_timed(root: &Path, connect: Duration, read: Duration) -> Result<Api, String> {
     let c = config(root);
     if c.server.is_empty() {
         return Err("Online play isn't set up in this copy yet: it has no server's address.".into());
     }
-    Api::new(&c.server, &c.pin)
+    let (base, flag) = route(root, &c);
+    let mut a = Api::with(&base, &c.pin, connect, read)?;
+    if base != c.server {
+        a = a.via(&c.server);
+    }
+    Ok(match flag {
+        Some(f) => a.watch(f),
+        None => a,
+    })
+}
+
+/// (relay3) Settings, Server connection: "auto" (unless set), "direct", "mirror"
+pub(crate) fn route_mode(root: &Path) -> String {
+    match crate::read_settings(root).get("serverRoute").and_then(Value::as_str) {
+        Some(m @ ("direct" | "mirror")) => m.to_string(),
+        _ => "auto".to_string(),
+    }
+}
+
+/// (relay3) The routes to try, in order: Automatic the main address then the mirrors; Direct the main one; Through Moscow the
+/// mirrors (the main one when there are none)
+pub(crate) fn candidates(c: &Config, mode: &str) -> Vec<String> {
+    if c.env_server || c.mirrors.is_empty() {
+        return vec![c.server.clone()];
+    }
+    match mode {
+        "direct" => vec![c.server.clone()],
+        "mirror" => c.mirrors.clone(),
+        _ => std::iter::once(c.server.clone()).chain(c.mirrors.iter().cloned()).collect(),
+    }
+}
+
+/// (relay3) The route chosen for this run: the candidates it was chosen among, the one that works (None: none did), when that
+/// was found, and the flag the Apis on it set when one of their calls fails for the route
+struct Chosen {
+    key: String,
+    base: Option<String>,
+    /// when none worked: the route whose check failed the quickest (its calls fail at once too, so the page says the server
+    /// can't be reached without waiting on a route that stalls)
+    fallback: String,
+    at: std::time::Instant,
+    failed: Arc<AtomicBool>,
+    /// each route's last check, for Settings: (route, Ok(ms) or the error)
+    checks: Vec<(String, Result<u64, String>)>,
+}
+
+static CHOSEN: Mutex<Option<Chosen>> = Mutex::new(None);
+/// When no route answered: the main address is used without checking again for this long (a server restarting does not make
+/// every call wait for checks)
+const NONE_WORKED_WAIT: Duration = Duration::from_secs(20);
+
+/// (relay3) The route to use now, and the flag to watch it with (None: only one route, nothing to choose). The check runs only
+/// when there is a choice and no route is chosen yet, or the chosen one failed: calls made meanwhile wait for its answer.
+fn route(root: &Path, c: &Config) -> (String, Option<Arc<AtomicBool>>) {
+    let cands = candidates(c, &route_mode(root));
+    if cands.len() < 2 {
+        return (cands.into_iter().next().unwrap_or_default(), None);
+    }
+    let key = cands.join(" ");
+    let mut g = CHOSEN.lock().unwrap();
+    if let Some(ch) = g.as_ref().filter(|ch| ch.key == key && !ch.failed.load(Ordering::Relaxed)) {
+        match &ch.base {
+            Some(b) => return (b.clone(), Some(ch.failed.clone())),
+            None if ch.at.elapsed() < NONE_WORKED_WAIT => return (ch.fallback.clone(), None),
+            None => {}
+        }
+    }
+    let mut checks = Vec::new();
+    let mut found = None;
+    let mut quickest: Option<(Duration, String)> = None;
+    for b in &cands {
+        let t0 = std::time::Instant::now();
+        let r = Api::with(b, &c.pin, sc64_online::api::CHECK_CONNECT, sc64_online::api::CHECK_READ).and_then(|a| a.route_check());
+        let ok = r.is_ok();
+        checks.push((b.clone(), r));
+        if ok {
+            found = Some(b.clone());
+            break;
+        }
+        if quickest.as_ref().map_or(true, |(d, _)| t0.elapsed() < *d) {
+            quickest = Some((t0.elapsed(), b.clone()));
+        }
+    }
+    let fallback = quickest.map(|q| q.1).unwrap_or_else(|| cands[0].clone());
+    let failed = Arc::new(AtomicBool::new(false));
+    let first_was = g.as_ref().and_then(|ch| ch.base.clone());
+    if found.as_ref() != first_was.as_ref() {
+        crate::diag::log(root, &format!("server route: {} ({})", found.as_deref().map(|b| if *b == c.server { "the main address".to_string() } else { format!("the mirror {}", b) }).unwrap_or_else(|| "none answered".into()),
+            checks.iter().map(|(b, r)| format!("{}: {}", b, match r { Ok(ms) => format!("ok in {} ms", ms), Err(e) => e.replace('|', " ") })).collect::<Vec<_>>().join("; ")));
+    }
+    *g = Some(Chosen { key, base: found.clone(), fallback: fallback.clone(), at: std::time::Instant::now(), failed: failed.clone(), checks });
+    match found {
+        Some(b) => (b, Some(failed)),
+        None => (fallback, None),
+    }
+}
+
+/// (relay3) Settings, Server connection: the choice, the mirrors, the route in use (when one was chosen) and its checks
+#[tauri::command]
+pub fn server_route(app: tauri::State<'_, App>) -> Value {
+    let Ok(root) = root_of(&app) else { return fail("no project folder") };
+    let c = config(&root);
+    let mode = route_mode(&root);
+    let g = CHOSEN.lock().unwrap();
+    let ch = g.as_ref().filter(|ch| ch.key == candidates(&c, &mode).join(" "));
+    let using = match ch.and_then(|ch| ch.base.clone()) {
+        Some(b) if b == c.server => "direct",
+        Some(_) => "mirror",
+        None if candidates(&c, &mode).len() < 2 => if mode == "mirror" && !c.mirrors.is_empty() { "mirror" } else { "direct" },
+        None => "",
+    };
+    json!({ "ok": true, "mode": mode, "mirrors": c.mirrors.len(), "env": c.env_server, "using": using,
+            "checks": ch.map(|ch| ch.checks.iter().map(|(b, r)| json!({ "mirror": *b != c.server, "ok": r.is_ok(), "ms": r.as_ref().ok(), "error": r.as_ref().err() })).collect::<Vec<_>>()).unwrap_or_default() })
+}
+
+/// (relay3) Settings, Server connection: set; the route is chosen again at the next call
+#[tauri::command]
+pub fn server_route_set(app: tauri::State<'_, App>, mode: String) -> Value {
+    let Ok(root) = root_of(&app) else { return fail("no project folder") };
+    if !["auto", "direct", "mirror"].contains(&mode.as_str()) {
+        return fail("There is no such choice.");
+    }
+    let mut s = crate::read_settings(&root);
+    if mode == "auto" {
+        s.remove("serverRoute");
+    } else {
+        s.insert("serverRoute".into(), json!(mode));
+    }
+    match fs::write(crate::settings_file(&root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default()) {
+        Ok(()) => {
+            *CHOSEN.lock().unwrap() = None;
+            json!({ "ok": true })
+        }
+        Err(e) => fail(format!("Could not save the setting: {}", e)),
+    }
 }
 
 fn account_file(root: &Path) -> PathBuf {
@@ -591,30 +749,72 @@ pub(crate) fn cpu_score() -> u32 {
 
 /// The relay's address, as the server names its port
 pub(crate) fn relay_addr(root: &Path) -> Result<std::net::SocketAddr, String> {
+    Ok(relay_targets(root)?.0)
+}
+
+/// (next launcher) The main relay's address and the remote relays the server offers now (server 0.9.0 and later, in /api/v1/info:
+/// those that are up): (id, address)
+pub(crate) fn relay_targets(root: &Path) -> Result<(std::net::SocketAddr, Vec<(String, std::net::SocketAddr)>), String> {
     use std::net::ToSocketAddrs;
     let api = api(root)?;
     let info = api.call("GET", "/api/v1/info", None, None)?;
     let port = info["relay_port"].as_u64().ok_or("The server names no relay port.")? as u16;
-    (api.host().as_str(), port).to_socket_addrs().map_err(|e| e.to_string())?.find(|a| a.is_ipv4()).ok_or_else(|| "The relay has no IPv4 address.".to_string())
+    let main = (api.host().as_str(), port).to_socket_addrs().map_err(|e| e.to_string())?.find(|a| a.is_ipv4()).ok_or_else(|| "The relay has no IPv4 address.".to_string())?;
+    let remote = info["relays"].as_array().map(|a| a.iter().take(8).filter_map(|r| Some((r["id"].as_str()?.to_string(), r["addr"].as_str()?.parse::<std::net::SocketAddr>().ok()?))).collect()).unwrap_or_default();
+    Ok((main, remote))
+}
+
+/// The middle of eight trips to a relay, in ms. (relay3) Some(None): none of the eight came back (the relay does not answer
+/// this PC: a network that blocks it); None: not measured (no UDP port here)
+fn median_ping(addr: std::net::SocketAddr) -> Option<Option<u64>> {
+    let mut rtts = sc64_online::extra::relay_ping(addr, 8, Duration::from_millis(40)).ok()?;
+    rtts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    Some(rtts.get(rtts.len() / 2).map(|m| m.round() as u64))
+}
+
+/// (relay3) The lobby stats' pings: the main relay's trip as "ping", or "main_relay": "unreachable" when it did not answer
+/// at all (the server then puts the game on a remote relay that every member reaches); each remote relay's trip in
+/// "relay_pings", null for one that did not answer (a server reads only numbers there)
+fn add_pings(stats: &mut Value, main: Option<Option<u64>>, remote: Vec<(String, Option<Option<u64>>)>) {
+    match main {
+        Some(Some(m)) => stats["ping"] = json!(m),
+        Some(None) => stats["main_relay"] = json!("unreachable"),
+        None => {}
+    }
+    let mut pings = serde_json::Map::new();
+    for (id, p) in remote {
+        match p {
+            Some(Some(ms)) => {
+                pings.insert(id, json!(ms));
+            }
+            Some(None) => {
+                pings.insert(id, Value::Null);
+            }
+            None => {}
+        }
+    }
+    if !pings.is_empty() {
+        stats["relay_pings"] = Value::Object(pings);
+    }
 }
 
 // (server 0.8.2) What goes to the lobby with the ping: the PC's speed and this launcher's version (a number, nothing of the
 // player's), for the server's count of how online starts end. A server before 0.8.2 ignores the version.
 fn stats_base(cpu: u32) -> Value {
-    json!({ "cpu": cpu, "launcher": env!("CARGO_PKG_VERSION") })
+    // (next launcher, server 0.9.0) relay_proto: this launcher seals the game's traffic and can use a remote relay; a server before it ignores that
+    json!({ "cpu": cpu, "launcher": env!("CARGO_PKG_VERSION"), "relay_proto": sc64_online::seal::PROTO })
 }
 
 // The ping (the middle of eight trips to the relay) and the PC's speed, sent to the lobby once
 fn send_stats(root: PathBuf, id: u64) {
     let _ = std::thread::Builder::new().name("sc64-lobby-stats".into()).spawn(move || {
         let mut stats = stats_base(cpu_score());
-        if let Ok(addr) = relay_addr(&root) {
-            if let Ok(mut rtts) = sc64_online::extra::relay_ping(addr, 8, Duration::from_millis(40)) {
-                rtts.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                if let Some(m) = rtts.get(rtts.len() / 2) {
-                    stats["ping"] = json!(m.round() as u64);
-                }
-            }
+        if let Ok((main, remote)) = relay_targets(&root) {
+            // (next launcher) the remote relays are measured at the same time (each on its own thread), so the lobby learns every ping at once
+            let threads: Vec<_> = remote.into_iter().map(|(id, addr)| std::thread::spawn(move || (id, median_ping(addr)))).collect();
+            let m = median_ping(main);
+            let remote: Vec<_> = threads.into_iter().filter_map(|t| t.join().ok()).collect();
+            add_pings(&mut stats, m, remote);
         }
         let _ = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/me", id), Some(&json!({ "stats": stats })));
     });
@@ -1011,7 +1211,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
         let game = game_of(&config);
         let plan = game_plan(&root, &game)?;
         let (api, token) = (api(&root)?, token(&root)?);
-        let v = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/rejoin", id), Some(&json!({ "version": game_version(&root) })))?;
+        let v = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/rejoin", id), Some(&json!({ "version": game_version(&root), "relay_proto": sc64_online::seal::PROTO })))?;
         let ticket: [u8; 16] = sc64_online::api::unhex(v["ticket"].as_str().unwrap_or("")).and_then(|t| t.try_into().ok()).ok_or("The server's answer has no relay ticket.")?;
         let me = v["you"].clone();
         let mut lobby = v["lobby"].clone();
@@ -1224,11 +1424,31 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
 mod tests {
     use super::*;
 
+    // (relay3) a main relay that did not answer is said as such ("main_relay": "unreachable", no "ping"); a remote relay that
+    // did not answer is null; one not measured is left out
+    #[test]
+    fn lobby_stats_say_a_relay_that_does_not_answer() {
+        let mut v = json!({});
+        add_pings(&mut v, Some(None), vec![("moscow".into(), Some(Some(31))), ("berlin".into(), Some(None)), ("x".into(), None)]);
+        assert_eq!((v["main_relay"].as_str(), v.get("ping").is_none()), (Some("unreachable"), true));
+        assert_eq!((v["relay_pings"]["moscow"].as_u64(), v["relay_pings"]["berlin"].is_null(), v["relay_pings"].get("x").is_none()), (Some(31), true, true));
+        let mut v = json!({});
+        add_pings(&mut v, Some(Some(48)), vec![]);
+        assert_eq!((v["ping"].as_u64(), v.get("main_relay").is_none(), v.get("relay_pings").is_none()), (Some(48), true, true));
+        let mut v = json!({});
+        add_pings(&mut v, None, vec![]);
+        assert!(v.get("ping").is_none() && v.get("main_relay").is_none());
+        // a relay address where nothing answers: none of the eight came back
+        let quiet = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert_eq!(median_ping(quiet.local_addr().unwrap()), Some(None));
+    }
+
     // (server 0.8.2) the stats a launcher sends a lobby carry its version, a plain word
     #[test]
     fn lobby_stats_carry_the_launchers_version() {
         let v = stats_base(1234);
         assert_eq!(v["cpu"], 1234);
+        assert_eq!(v["relay_proto"], 1, "(next launcher) says it seals the game's traffic");
         let l = v["launcher"].as_str().unwrap();
         assert_eq!(l, env!("CARGO_PKG_VERSION"));
         assert!(!l.is_empty() && l.len() <= 24 && l.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)), "{}", l);
@@ -1259,6 +1479,118 @@ mod tests {
         assert!(compiler_lost(&root), "ui-56 brings build-ui/dxcompiler.dll: without it the build isn't whole");
         fs::write(play.join("build-ui").join("dxcompiler.dll"), b"x").unwrap();
         assert!(!compiler_lost(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // (relay3) A stand-in server on this PC: the probe's 32 KiB, /api/v1/info, and a count of what it was asked
+    fn stand_in() -> (u16, Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let a = asked.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut first = String::new();
+                if r.read_line(&mut first).is_err() {
+                    continue;
+                }
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                a.lock().unwrap().push(path.clone());
+                let body: Vec<u8> = if path == "/api/v1/probe" { vec![0u8; sc64_online::api::CHECK_BYTES] } else { br#"{"relay_port":16501,"relays":[]}"#.to_vec() };
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        (port, asked)
+    }
+
+    // (relay3) The main address out of reach: the mirror is found by its check, used for every call after (one check only),
+    // the game relay's host stays the main server's; a route that fails makes the next call check again; Direct and Through
+    // Moscow; SC64_SERVER wins (no mirrors)
+    #[test]
+    fn a_mirror_when_the_main_address_cannot_be_reached() {
+        let root = std::env::temp_dir().join(format!("sc64-mirror-route-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("launcher")).unwrap();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = free.local_addr().unwrap().port();
+        drop(free);
+        let (port, asked) = stand_in();
+        let main = format!("http://127.0.0.1:{}", dead);
+        let mirror = format!("http://127.0.0.1:{}", port);
+        fs::write(root.join("launcher").join("online.json"), json!({ "server": main, "pin": "", "mirrors": [mirror.clone()] }).to_string()).unwrap();
+        let t0 = std::time::Instant::now();
+        let a = api(&root).unwrap();
+        let took = t0.elapsed();
+        assert_eq!(a.base(), mirror, "the mirror, as the main address is refused");
+        assert!(took < Duration::from_secs(3), "found in {:?}", took);
+        assert_eq!(a.host(), "127.0.0.1", "the game relay's host: the main server's");
+        assert_eq!(a.call("GET", "/api/v1/info", None, None).unwrap()["relay_port"], 16501);
+        for _ in 0..3 {
+            assert_eq!(api(&root).unwrap().base(), mirror);
+        }
+        assert_eq!(asked.lock().unwrap().iter().filter(|p| *p == "/api/v1/probe").count(), 1, "checked once for the run");
+        // the updates' route is the same choice
+        let (routes, _) = crate::diag::update_routes_timed(&root, Duration::from_secs(2), Duration::from_secs(2));
+        assert_eq!((routes[0].name, routes[0].api.base()), ("16500", mirror.as_str()));
+        // the route in use fails (a call for a file the route cuts): the next call checks again, the main address first
+        CHOSEN.lock().unwrap().as_ref().unwrap().failed.store(true, Ordering::Relaxed);
+        assert_eq!(api(&root).unwrap().base(), mirror);
+        assert_eq!(asked.lock().unwrap().iter().filter(|p| *p == "/api/v1/probe").count(), 2);
+        // Settings: Direct: the main address only, no check; Through Moscow: the mirror
+        fs::write(root.join("launcher").join("settings.json"), r#"{"serverRoute":"direct"}"#).unwrap();
+        assert_eq!(api(&root).unwrap().base(), main);
+        fs::write(root.join("launcher").join("settings.json"), r#"{"serverRoute":"mirror"}"#).unwrap();
+        assert_eq!(api(&root).unwrap().base(), mirror);
+        assert_eq!(asked.lock().unwrap().iter().filter(|p| *p == "/api/v1/probe").count(), 2, "one route: nothing to check");
+        // SC64_SERVER wins: no mirrors, no choice
+        let mut c = config(&root);
+        assert_eq!(c.mirrors, vec![mirror.clone()]);
+        c.env_server = true;
+        assert_eq!(candidates(&c, "mirror"), vec![main.clone()]);
+        assert_eq!(candidates(&c, "auto"), vec![main.clone()]);
+        // the main address answers: it is used, the mirror is not asked
+        let (port2, asked2) = stand_in();
+        let main2 = format!("http://127.0.0.1:{}", port2);
+        fs::write(root.join("launcher").join("online.json"), json!({ "server": main2, "pin": "", "mirrors": [mirror.clone()] }).to_string()).unwrap();
+        fs::remove_file(root.join("launcher").join("settings.json")).unwrap();
+        let before = asked.lock().unwrap().len();
+        assert_eq!(api(&root).unwrap().base(), main2);
+        assert_eq!(asked.lock().unwrap().len(), before, "the mirror is not asked when the main address works");
+        assert_eq!(asked2.lock().unwrap().iter().filter(|p| *p == "/api/v1/probe").count(), 1);
+        // (no mirror can be named that is plain HTTP to another machine)
+        fs::write(root.join("launcher").join("online.json"), json!({ "server": main2, "pin": "", "mirrors": ["http://203.0.113.9:16500", { "url": mirror }] }).to_string()).unwrap();
+        assert_eq!(config(&root).mirrors, vec![mirror.clone()]);
+        // neither answers: the main address stalls (taken, never answered: a throttled route), the mirror refuses. The mirror
+        // is used then (its calls fail at once: the page says the server can't be reached at once), with no check for a while
+        let stall = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stall_port = stall.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in stall.incoming().flatten() {
+                held.push(s);
+            }
+        });
+        let stalled = format!("http://127.0.0.1:{}", stall_port);
+        let dead_mirror = format!("http://127.0.0.1:{}", dead);
+        fs::write(root.join("launcher").join("online.json"), json!({ "server": stalled, "pin": "", "mirrors": [dead_mirror.clone()] }).to_string()).unwrap();
+        let t0 = std::time::Instant::now();
+        assert_eq!(api(&root).unwrap().base(), dead_mirror);
+        let took = t0.elapsed();
+        assert!(took >= sc64_online::api::CHECK_READ && took < Duration::from_secs(9), "the stalled route found in {:?}", took);
+        let t1 = std::time::Instant::now();
+        assert_eq!(api(&root).unwrap().base(), dead_mirror);
+        assert!(t1.elapsed() < Duration::from_millis(500), "no new check for a while");
+        println!("(relay3) the main address stalled: found in {} ms", took.as_millis());
         let _ = fs::remove_dir_all(&root);
     }
 }
