@@ -59,6 +59,7 @@ window.Survival = (() => {
     "Destroy every enemy and the dome comes back a little bigger, taking in 1 to 4 more mass points.",
     "Anything still outside the dome when it closes is destroyed. The Recall button sends your units home.",
     "The run ends when your commander dies. Rank: most rounds, then the shortest time, then the score.",
+    "You can't build radar, sonar, map-revealing buildings, the Paragon, tier 2 and 3 mass fabricators or the biggest guns; in Ranked no nuke launchers either.",
     "With friends: host an online or LAN game as usual and pick a survival map.",
     "Your best", "This week", "All time", "Rank", "Rounds", "Time", "Score", "Player", "Watch", "Nothing yet. Play a Ranked run.",
     "Leaderboard", "Top 100, best run of each player. A run that is in the top keeps its replay, and you can watch it.",
@@ -400,7 +401,8 @@ window.Survival = (() => {
       <li>${T("Build while the dome is up. When it drops, a wave comes out of the dark from every side.")}</li>
       <li>${T("Destroy every enemy and the dome comes back a little bigger, taking in 1 to 4 more mass points.")}</li>
       <li>${T("Anything still outside the dome when it closes is destroyed. The Recall button sends your units home.")}</li>
-      <li>${T("The run ends when your commander dies. Rank: most rounds, then the shortest time, then the score.")}</li></ol>
+      <li>${T("The run ends when your commander dies. Rank: most rounds, then the shortest time, then the score.")}</li>
+      <li>${T("You can't build radar, sonar, map-revealing buildings, the Paragon, tier 2 and 3 mass fabricators or the biggest guns; in Ranked no nuke launchers either.")}</li></ol>
       <p class="faint">${T("With friends: host an online or LAN game as usual and pick a survival map.")}</p></div></div>`;  // (0.23.8, TODO 69)
   }
   function view() {

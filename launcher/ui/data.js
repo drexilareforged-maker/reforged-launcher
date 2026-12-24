@@ -329,13 +329,20 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-86", build: "27af17da", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-87", build: "94e7ff0c", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-24", title: "Game ui-88 · launcher 0.23.9", items: [
+      "Watch on a replay gets the map from the vault first when it isn't on your PC.",
+      "Area reclaim takes everything the box touches, and areas given with Shift are cleared one after the other.",
+      "Pings keep working after an allied LOUD AI is defeated.",
+      "Reforged Survival: shields under the dome can be seen, and the buildings the mode doesn't allow are no longer offered.",
+      "Target Priority Menu: choose what your selected units shoot first (Reforged games).",
+    ] },
     { date: "2026-12-23", title: "Launcher 0.23.8 · server 0.9.1", items: [
       "Installing and updating the game no longer needs Windows' own unpacking tool, and an antivirus that holds a folder for a moment no longer breaks it.",
       "The Connection test tries every game relay, Moscow included, and judges by the best one.",
@@ -417,7 +424,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.8",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.9",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

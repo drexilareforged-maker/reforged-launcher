@@ -781,7 +781,7 @@
   async function watch(file) {
     const r = ours(S.replays).find((x) => x.file === file);
     if (!r) return;
-    if (!(await genForReplay(r.file))) return;  // ([mapgen] 0.19.0)
+    if (!(await mapForReplay(r.file))) return;
     const res = await Api.launch({ engine: r.engine, kind: "replay", replay: r.file, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? `Opening ${r.name}…` : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
@@ -3382,7 +3382,7 @@
     toast("Fetching the replay…", 3000);
     const got = await Api.onlineReplayGet(id, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast("Could not fetch it: " + plainError(got.error, "try again in a moment."), 6000);
-    if (!(await genForReplay(got.file))) return;  // ([mapgen] 0.19.0)
+    if (!(await mapForReplay(got.file))) return;
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the replay…" : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
@@ -3587,7 +3587,7 @@
     toast("Fetching the live game…", 4000);
     const got = await Api.onlineLiveWatch(game, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast(plainError(got.error, "It can't be watched."), 7000);
-    if (!(await genForReplay(got.file))) return;  // ([mapgen] 0.19.0)
+    if (!(await mapForReplay(got.file))) return;
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, live: true, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the live game: it plays as it comes in, a few minutes behind." : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 5000 : 7000);
   }
@@ -4860,13 +4860,31 @@
     if (s && s.state === "failed") return `This generated map couldn't be made here: ${s.error}`;
     return S.gen.busy && s && s.state === "making" ? S.gen.busy : "Making this generated map from its name…";
   }
-  // (a replay's map, when it is a generated one not here: made first)
-  async function genForReplay(file) {
-    if (!Api.replaySetup || !Api.mapgenMake) return true;
+  // (a replay's map, when it isn't here: a generated one is made first, one the map vault has is fetched from there.
+  // false: said why, and the replay isn't opened. A map neither can give goes on to the game, as before.)
+  async function mapForReplay(file) {
+    if (!Api.replaySetup) return true;
     const r = await Api.replaySetup(file).catch(() => null);
-    if (!r || !r.ok || !isGen(r.map) || mapOf(r.map)) return true;
-    toast("Making the replay's generated map first…", 5000);
-    return genFromName(r.map);
+    if (!r || !r.ok || !r.map || mapOf(r.map) || /^(SCMP|X1MP|SCCA|X1CA)_/i.test(r.map)) return true;  // (the game's own maps and missions are in the install)
+    if (isGen(r.map)) {
+      if (!Api.mapgenMake) return true;
+      toast("Making the replay's generated map first…", 5000);
+      return genFromName(r.map);
+    }
+    const same = (a) => String(a || "").toLowerCase() === r.map.toLowerCase();
+    S.maps = await Api.maps();  // (a map put in the folder since the list was read)
+    if (S.maps.some((m) => same(m.folder)) || !Api.vaultMaps || !Api.vaultMapGet) return true;
+    const v = await Api.vaultMaps(r.map).catch(() => null);
+    const hit = v && v.ok && (v.maps || []).find((x) => same(x.folder) && x.status === "approved");
+    if (!hit) {
+      toast(`This replay's map (${r.map}) isn't on this PC${v && v.ok ? " and isn't in the map vault" : ""}.`, 8000);
+      return true;
+    }
+    toast("Getting the replay's map from the vault first…", 6000);
+    const got = await Api.vaultMapGet(hit.id).catch((e) => ({ ok: false, error: String(e) }));
+    if (!got.ok) { toast("The replay's map couldn't be fetched: " + plainError(got.error, "try again in a moment."), 8000); return false; }
+    S.maps = await Api.maps();
+    return true;
   }
 
   // --- the Generate a map window ---
