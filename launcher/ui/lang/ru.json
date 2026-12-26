@@ -64,6 +64,12 @@
  },
  "_css": "html[lang=\"ru\"] .map-card.sel::after { content: \"Выбрана\"; }\nhtml[lang=\"ru\"] .spot-mark.you::after { content: \"ВЫ\"; }\nhtml[lang=\"ru\"] .sb-item { letter-spacing: 0.04em; font-size: 13px; }\nhtml[lang=\"ru\"] .mp-tab { letter-spacing: 0.06em; padding: 0 12px; }\nhtml[lang=\"ru\"] .sb-item[data-view=\"maps\"] .sb-label, html[lang=\"ru\"] .sb-item[data-view=\"mods\"] .sb-label { white-space: normal; line-height: 1.1; letter-spacing: 0.03em; font-size: 12.5px; }\nhtml[lang=\"ru\"] .sb-user-state { flex-wrap: wrap; }\nhtml[lang=\"ru\"] .gc-foot { flex-wrap: wrap; row-gap: 2px; }\nhtml[lang=\"ru\"] .hero-actions .btn.big { letter-spacing: 0.12em; padding-left: 24px; padding-right: 24px; }\nhtml[lang=\"ru\"] .presets .btn { letter-spacing: 0.03em; padding-left: 11px; padding-right: 11px; }\nhtml[lang=\"ru\"] .chat-new .btn { letter-spacing: 0.04em; padding-left: 10px; padding-right: 10px; }\n",
  "strings": {
+  "A fix for Windows 10 before version 2004 and for old graphics drivers: the game closed there as soon as a map was opened. Tell us if it still does.": "Исправление для Windows 10 до версии 2004 и старых видеодрайверов: игра закрывалась там сразу после открытия карты. Если это всё ещё так, напишите нам.",
+  "A game update is installed even when another program holds the game's folder; if it can't be, the launcher names that program.": "Обновление игры ставится, даже если папку игры держит другая программа; если это невозможно, лаунчер назовёт эту программу.",
+  "More frames in big battles, and online games no longer wait for the picture.": "Больше кадров в больших боях, а игра по сети больше не ждёт отрисовки кадра.",
+  "Launch orders for tactical missiles and nukes are no longer lost.": "Приказы на запуск тактических и ядерных ракет больше не теряются.",
+  "Settings changed during a game are kept when you leave it with Exit Game.": "Настройки, изменённые во время игры, сохраняются при выходе из неё.",
+  "Game ui-93 · launcher 0.23.10": "Игра ui-93 · лаунчер 0.23.10",
   "Watch on a replay gets the map from the vault first when it isn't on your PC.": "Просмотр реплея сначала загружает карту из хранилища, если её нет на вашем ПК.",
   "Area reclaim takes everything the box touches, and areas given with Shift are cleared one after the other.": "Сбор по области берёт всё, чего касается рамка, а области, заданные с Shift, очищаются по очереди.",
   "Pings keep working after an allied LOUD AI is defeated.": "Сигналы на карте продолжают работать после поражения союзного ИИ LOUD.",

@@ -163,7 +163,7 @@ extern "system" {
 }
 
 // The program file a process runs, when this user may ask
-fn process_path(pid: u32) -> Option<PathBuf> {
+pub(crate) fn process_path(pid: u32) -> Option<PathBuf> {
     #[cfg(windows)]
     unsafe {
         let h = OpenProcess(0x1000, 0, pid); // (PROCESS_QUERY_LIMITED_INFORMATION)

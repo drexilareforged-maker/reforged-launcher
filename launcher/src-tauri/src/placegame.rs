@@ -6,6 +6,9 @@
 //     its original, the program and then VERSION.json last. A build without VERSION.json is no installed game, so a copy cut
 //     short never looks like one;
 //   - the game in use is moved aside only when the new build is free to go in (or must be copied), and comes back on any failure;
+//   - (0.23.10, TODO 99) the folder of the game in use can't be moved for the whole wait although the game is closed (a program
+//     started from it has it as its working folder, or a scanner sits in it): the new build goes in file by file, the folder
+//     staying where it is (`in_place`). Never while the game's own program is in use; then the message names who holds it;
 //   - releases/play.swap says what is under way. It is held open meanwhile, so a second launcher window leaves the folders
 //     alone, and one left behind (the launcher ended or the PC went off in between) is put right at the next start: `recover`.
 use sc64_online::api::write_code;
@@ -23,6 +26,7 @@ pub const COPYING: &str = "copy";
 
 const NOTE: &str = "play.swap";
 const VERSION: &str = "VERSION.json";
+const OLD: &str = "play.old";
 const ENDS: [&str; 4] = ["", "-2", "-3", "-4"];
 
 /// releases/play.swap, held open while a build is put in place
@@ -105,7 +109,7 @@ pub fn free_name(releases: &Path, base: &str, say: &mut dyn FnMut(&str)) -> Resu
 // What earlier installs left (a folder that was held then): no waiting, what is still held goes another time. The build
 // before this one stays: `previous`, or after a first install whatever play-previous there is.
 fn sweep(releases: &Path, previous: Option<&Path>) {
-    for base in ["play.new", "play.ready", "play-previous"] {
+    for base in ["play.new", "play.ready", "play-previous", OLD] {
         for end in ENDS {
             let p = releases.join(format!("{}{}", base, end));
             let keep = base == "play-previous" && previous.map_or(true, |k| k == p);
@@ -199,10 +203,28 @@ pub fn put(releases: &Path, new: &Path, build: &str, mut note: Note, waits: &[u6
         return Err(format!("{}|{}: {}", write_code(&e), releases.join(NOTE).display(), e));
     }
     if let Some(p) = &previous {
-        if let Err(e) = patient(SHORT, &mut || say(OLD_HELD), || fs::rename(&play, p)) {
-            note.done();
-            let _ = remove_dir(&from, &[]);
-            return Err(format!("RF-403|The game build in use could not be moved aside (is the game running?): {}", e));
+        // (0.23.10: waited for as long as for a first install; until 0.23.9 about 6 s)
+        if let Err(e) = patient(waits, &mut || say(OLD_HELD), || fs::rename(&play, p)) {
+            let who = holders(&play);
+            return match in_place(releases, &play, p, &from, build, &mut note, say) {
+                Ok(()) => {
+                    let gone = remove_dir(&from, &[]).is_ok();
+                    sweep(releases, Some(p));
+                    if gone {
+                        note.done();
+                    }
+                    Ok(format!("the folder of the game in use could not be moved ({}; held by: {}): the new build was put in file by file", e, said_holders(&who)))
+                }
+                Err((why, clean)) => {
+                    if clean {
+                        note.done();
+                        let _ = remove_dir(&from, &[]);
+                    }
+                    let left = if clean { "" } else { " What was there before is put back when the launcher starts again." };
+                    let by = if who.is_empty() { String::new() } else { format!(" It is held by: {}.", said_holders(&who)) };
+                    Err(format!("RF-403|The game build in use could not be moved aside: {}.{} {}.{}", e, by, why, left))
+                }
+            };
         }
     }
     let renamed = match stuck {
@@ -236,6 +258,150 @@ pub fn put(releases: &Path, new: &Path, build: &str, mut note: Note, waits: &[u6
     Ok(said)
 }
 
+/// The new build put into releases/play without moving that folder: what is in use is copied to `previous` first (whole and
+/// compared), its files are moved out of the folder one by one, and the new ones copied in. Err: why, and whether the game in
+/// use is back whole (else the note stays, and `recover` puts it back at the next start).
+fn in_place(releases: &Path, play: &Path, previous: &Path, from: &Path, build: &str, note: &mut Note, say: &mut dyn FnMut(&str)) -> Result<(), (String, bool)> {
+    // (the running game's program can't be opened for writing. Its files must never be changed under it: it reads them as it goes)
+    let exe = play.join("build-ui").join("moho64ui.exe");
+    if exe.is_file() {
+        if let Err(e) = fs::OpenOptions::new().write(true).open(&exe) {
+            return Err((format!("The game's program is still in use ({})", e), true));
+        }
+    }
+    say(COPYING);
+    let clean = |e: String| (e, true);
+    // (nothing to put back while the copy is made: a note naming half a copy as the game from before would lose the whole one)
+    note.write(build, None, from).map_err(|e| clean(format!("{}: {}", releases.join(NOTE).display(), e)))?;
+    if let Err(e) = copy_checked(play, previous, SHORT, say) {
+        let _ = remove_dir(previous, &[]);
+        return Err(clean(format!("Keeping a copy of it failed too: {}", e)));
+    }
+    let old = free_name(releases, OLD, say).map_err(|e| clean(e.trim_start_matches("RF-403|").to_string()))?;
+    note.write(build, Some(previous), from).map_err(|e| clean(format!("{}: {}", releases.join(NOTE).display(), e)))?;
+    let r = move_files(play, &old, say).and_then(|_| copy_checked(from, play, SHORT, say));
+    let Err(e) = r else {
+        let _ = remove_dir(&old, &[]);
+        return Ok(());
+    };
+    // (back as it was: the new files out, the old ones in again, VERSION.json last)
+    let back = back_in(play, &old, previous, say);
+    if back.is_ok() {
+        let _ = remove_dir(&old, &[]);
+        let _ = remove_dir(previous, &[]);
+    }
+    Err((format!("Putting the new files in one by one failed too: {}", e), back.is_ok()))
+}
+
+// Every file of `from` moved to the same place below `to`, VERSION.json first: from then on `from` is no installed game
+fn move_files(from: &Path, to: &Path, say: &mut dyn FnMut(&str)) -> io::Result<()> {
+    let mut dirs = Vec::new();
+    let mut files = files_below(from, &mut dirs)?;
+    files.sort_by_key(|f| f != Path::new(VERSION));
+    fs::create_dir_all(to)?;
+    for d in &dirs {
+        fs::create_dir_all(to.join(d))?;
+    }
+    for f in &files {
+        patient(SHORT, &mut || say(OLD_HELD), || fs::rename(from.join(f), to.join(f))).map_err(|e| io::Error::new(e.kind(), format!("{}: {}", f.display(), e)))?;
+    }
+    // (folders the new build doesn't have; one that is some program's working folder stays, empty)
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    for d in &dirs {
+        let _ = fs::remove_dir(from.join(d));
+    }
+    Ok(())
+}
+
+// After a swap file by file that failed: the files moved out go back, over whatever is there of the new build. A file that
+// can't be moved back is copied from `previous`, which is whole.
+fn back_in(play: &Path, old: &Path, previous: &Path, say: &mut dyn FnMut(&str)) -> io::Result<()> {
+    let _ = fs::remove_file(play.join(VERSION));
+    let was = files_below(previous, &mut Vec::new())?;
+    for f in files_below(play, &mut Vec::new())? {
+        if !was.contains(&f) || old.join(&f).is_file() {
+            patient(SHORT, &mut || {}, || fs::remove_file(play.join(&f)))?;
+        }
+    }
+    for f in files_below(old, &mut Vec::new())? {
+        if f != Path::new(VERSION) {
+            if let Some(d) = play.join(&f).parent() {
+                fs::create_dir_all(d)?;
+            }
+            let _ = place::rename(&old.join(&f), &play.join(&f));
+        }
+    }
+    // (whatever is still missing or different, VERSION.json last)
+    let mut was = was;
+    was.sort_by_key(|f| f == Path::new(VERSION));
+    for f in &was {
+        let (a, b) = (previous.join(f), play.join(f));
+        if !b.is_file() || !same(&a, &b)? {
+            patient(SHORT, &mut || say(OLD_HELD), || fs::copy(&a, &b))?;
+            if !same(&a, &b)? {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: the copy differs from the original", f.display())));
+            }
+        }
+    }
+    let mut dirs = Vec::new();
+    files_below(previous, &mut dirs)?;
+    for d in dirs {
+        fs::create_dir_all(play.join(d))?;
+    }
+    Ok(())
+}
+
+/// The programs that have `dir`, a folder or a file in it open, as their file names (a working folder counts: Windows keeps
+/// it open). Only what this user may ask; the launcher itself left out.
+#[cfg(windows)]
+pub fn holders(dir: &Path) -> Vec<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationFile(file: *mut std::ffi::c_void, io: *mut [usize; 2], out: *mut std::ffi::c_void, len: u32, class: i32) -> i32;
+    }
+    let mut dirs = Vec::new();
+    let files = files_below(dir, &mut dirs).unwrap_or_default();
+    let mut pids = std::collections::BTreeSet::new();
+    // (Windows takes about 9 ms for each: the folder itself and the program's first, where a holder almost always is, then
+    // the rest until 3 s are over)
+    let mut all: Vec<PathBuf> = std::iter::once(PathBuf::new()).chain(dirs).chain(files).collect();
+    let near = |p: &PathBuf| p.as_os_str().is_empty() || p.starts_with("build-ui");
+    all.sort_by_key(|p| !near(p));
+    let t0 = std::time::Instant::now();
+    for p in all {
+        if !near(&p) && (!pids.is_empty() || t0.elapsed().as_secs() >= 3) {
+            break;
+        }
+        // (FILE_READ_ATTRIBUTES, everything shared, folders too: opened whoever holds it)
+        let Ok(h) = fs::OpenOptions::new().access_mode(0x80).share_mode(7).custom_flags(0x0200_0000).open(dir.join(p)) else { continue };
+        let mut out = [0usize; 129]; // FILE_PROCESS_IDS_USING_FILE_INFORMATION: the count (32 bits, then a gap), the ids
+        let mut io = [0usize; 2];
+        let st = unsafe { NtQueryInformationFile(h.as_raw_handle() as *mut _, &mut io, out.as_mut_ptr() as *mut _, std::mem::size_of_val(&out) as u32, 47) };
+        if st >= 0 {
+            let n = (out[0] as u32 as usize).min(out.len() - 1);
+            pids.extend(out[1..=n].iter().map(|p| *p as u32).filter(|p| *p > 4 && *p != std::process::id()));
+        }
+    }
+    let mut names: Vec<String> = pids.into_iter().map(|p| match crate::process_path(p) {
+        Some(f) => f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        None => format!("a program of Windows or an antivirus (process {})", p),
+    }).filter(|n| !n.is_empty()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[cfg(not(windows))]
+pub fn holders(_dir: &Path) -> Vec<String> {
+    Vec::new()
+}
+
+fn said_holders(who: &[String]) -> String {
+    if who.is_empty() { "a program that could not be found".into() } else { who.join(", ") }
+}
+
 /// At the start and before an update check: a swap that was cut short is finished or undone. What was done, for the log.
 pub fn recover(root: &Path) -> Option<String> {
     let releases = root.join("releases");
@@ -250,7 +416,20 @@ pub fn recover(root: &Path) -> Option<String> {
     if !build.is_empty() && build_of(&play) != build {
         if let Some(p) = named(&releases, &v, "previous").filter(|p| p.is_dir()) {
             // (the game from before was moved aside, and the new one isn't whole in its place)
-            if let Err(e) = remove_dir(&play, SHORT).and_then(|_| place::rename(&p, &play)) {
+            // (0.23.10: a folder that can't be moved or deleted, only emptied, gets the game from before copied into it)
+            let back = remove_dir(&play, SHORT).and_then(|_| place::rename(&p, &play)).or_else(|e| {
+                // (never under a running game: its program can't be deleted then, and that is tried first)
+                let exe = Path::new("build-ui").join("moho64ui.exe");
+                let mut files = files_below(&play, &mut Vec::new())?;
+                files.sort_by_key(|f| *f != exe);
+                for f in files {
+                    if fs::remove_file(play.join(f)).is_err() {
+                        return Err(e);
+                    }
+                }
+                copy_checked(&p, &play, SHORT, &mut |_| {}).map(|_| drop(remove_dir(&p, &[])))
+            });
+            if let Err(e) = back {
                 return Some(format!("an install of {} was cut short, and the game from before could not be put back yet: {}", build, e));
             }
             said = Some(format!("an install of {} was cut short: the game from before is back in place", build));
@@ -267,6 +446,9 @@ pub fn recover(root: &Path) -> Option<String> {
         }
     }
     note.done();
+    for end in ENDS {
+        let _ = remove_dir(&releases.join(format!("{}{}", OLD, end)), &[]); // (files an install moved out one by one)
+    }
     said
 }
 
@@ -443,8 +625,8 @@ mod tests {
         assert!(err.starts_with("RF-403|"), "{}", err);
         whole(&root, "ui-1");
         drop(h);
-        // a file of the old game open (it runs): it stays where it is
-        let h = hold(&root.join("releases").join("play").join("data").join("a.lua"), 7);
+        // the old game's program in use (it runs: nobody may write it): it stays where it is
+        let h = hold(&root.join("releases").join("play").join("build-ui").join("moho64ui.exe"), 1);
         let mut said = Vec::new();
         let err = install_game(&root, &zip2, &e2, QUICK, &mut |p| said.push(p.to_string())).unwrap_err();
         assert!(err.starts_with("RF-403|The game build in use could not be moved aside"), "{}", err);
@@ -455,6 +637,113 @@ mod tests {
         install_game(&root, &zip2, &e2, QUICK, &mut |_| {}).unwrap();
         whole(&root, "ui-2");
         assert_eq!(leftovers(&root), ["play", "play-previous"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // A program that does nothing for a while, its working folder `dir`
+    fn sits_in(dir: &Path) -> std::process::Child {
+        let ping = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32").join("ping.exe");
+        let c = Command::new(ping).args(["-n", "120", "127.0.0.1"]).current_dir(dir).stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        c
+    }
+
+    fn end(mut c: std::process::Child) {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+
+    // (TODO 99) The game is closed, but a program started from it still has the build's folder as its working folder: the
+    // folder can't be moved, and the update goes in all the same, more than once; the program is named
+    #[test]
+    fn an_update_goes_in_while_a_program_sits_in_the_folder() {
+        let root = root_for("sits");
+        let rel = root.join("releases");
+        let play = rel.join("play");
+        let (zip, e) = package(&root, "ui-1");
+        install_game(&root, &zip, &e, QUICK, &mut |_| {}).unwrap();
+        fs::write(play.join("data").join("only-old.lua"), "x").unwrap();
+        let c = sits_in(&play.join("build-ui"));
+        assert_eq!(fs::rename(&play, rel.join("x")).unwrap_err().raw_os_error().map(|n| n == 5 || n == 32), Some(true), "the folder can't be moved");
+        let who = holders(&play);
+        assert!(who.iter().any(|n| n.eq_ignore_ascii_case("ping.exe")), "{:?}", who);
+        for n in [2, 3] {
+            let (zip, e) = package(&root, &format!("ui-{}", n));
+            install_game(&root, &zip, &e, QUICK, &mut |_| {}).unwrap();
+            whole(&root, &format!("ui-{}", n));
+            assert!(!play.join("data").join("only-old.lua").exists(), "nothing of the old build is left");
+            assert_eq!(build_of(&rel.join("play-previous")), format!("ui-{}", n - 1));
+            assert_eq!(leftovers(&root), ["play", "play-previous"]);
+        }
+        // the launcher ended in the middle of such a swap: some files out, some in. The game from before comes back into the
+        // folder that can't be moved
+        let mut dirs = Vec::new();
+        fs::create_dir_all(rel.join("play.new")).unwrap();
+        fs::remove_dir_all(rel.join("play-previous")).unwrap();
+        for f in files_below(&play, &mut dirs).unwrap() {
+            let to = rel.join("play-previous").join(&f);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(play.join(&f), to).unwrap();
+        }
+        fs::create_dir_all(rel.join("play-previous").join("data").join("empty")).unwrap();
+        fs::remove_file(play.join(VERSION)).unwrap();
+        fs::write(play.join("data").join("a.lua"), "half").unwrap();
+        Note::open(&rel).unwrap().write("ui-4", Some(&rel.join("play-previous")), &rel.join("play.new")).unwrap();
+        assert!(recover(&root).unwrap().contains("the game from before is back"));
+        whole(&root, "ui-3");
+        assert_eq!(leftovers(&root), ["play"]);
+        end(c);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // The game itself runs from the folder: nothing of it is touched, and the message names it
+    #[test]
+    fn a_running_game_is_never_changed() {
+        let root = root_for("runs");
+        let play = root.join("releases").join("play");
+        let (zip, e) = package(&root, "ui-1");
+        install_game(&root, &zip, &e, QUICK, &mut |_| {}).unwrap();
+        let exe = play.join("build-ui").join("moho64ui.exe");
+        fs::copy(PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32").join("ping.exe"), &exe).unwrap();
+        // (as the launcher starts the game: its working folder is its program's)
+        let mut c = Command::new(&exe).args(["-n", "120", "127.0.0.1"]).current_dir(play.join("build-ui")).stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(c.try_wait().unwrap().is_none(), "the stand-in runs");
+        let was = fs::read(&exe).unwrap();
+        let (zip2, e2) = package(&root, "ui-2");
+        let err = install_game(&root, &zip2, &e2, QUICK, &mut |_| {}).unwrap_err();
+        assert!(err.starts_with("RF-403|The game build in use could not be moved aside") && err.contains("It is held by: moho64ui.exe") && err.contains("still in use"), "{}", err);
+        assert_eq!((build_of(&play), leftovers(&root)), ("ui-1".to_string(), vec!["play".to_string()]));
+        assert!(fs::read(&exe).unwrap() == was && play.join("data").join("a.lua").is_file());
+        end(c);
+        install_game(&root, &zip2, &e2, QUICK, &mut |_| {}).unwrap();
+        whole(&root, "ui-2");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // A file of the closed game held so that it can't be moved out, for good: everything back as it was. Held so that it can:
+    // the update goes in
+    #[test]
+    fn a_file_of_the_old_game_held_for_good() {
+        let root = root_for("held");
+        let play = root.join("releases").join("play");
+        let (zip, e) = package(&root, "ui-1");
+        install_game(&root, &zip, &e, QUICK, &mut |_| {}).unwrap();
+        let (zip2, e2) = package(&root, "ui-2");
+        for f in ["data/a.lua", "init_play.lua", "VERSION.json"] {
+            let h = hold(&play.join(f), 1);
+            let err = install_game(&root, &zip2, &e2, QUICK, &mut |_| {}).unwrap_err();
+            assert!(err.contains("one by one failed too") && !err.contains("put back when"), "{}: {}", f, err);
+            whole(&root, "ui-1");
+            assert!(play.join("init_play.lua").is_file());
+            assert_eq!(leftovers(&root), ["play"], "{}", f);
+            drop(h);
+        }
+        let h = hold(&play.join("data").join("a.lua"), 7);
+        install_game(&root, &zip2, &e2, QUICK, &mut |_| {}).unwrap();
+        whole(&root, "ui-2");
+        assert_eq!(build_of(&root.join("releases").join("play-previous")), "ui-1");
+        drop(h);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -564,6 +853,31 @@ mod tests {
             assert_eq!(build_in(&root), build, "{}: a game is there whatever happened", name);
             let _ = fs::remove_dir_all(&root);
         }
+        // (0.23.10) an update while a program sits in the folder of the game in use
+        let root = root_for("realsits");
+        let play = root.join("releases").join("play");
+        install_game(&root, &zip, &e, place::LONG, &mut |_| {}).unwrap();
+        fs::write(play.join("OLD"), b"x").unwrap();
+        let c = sits_in(&play.join("build-ui"));
+        let t0 = Instant::now();
+        println!("REAL held by {:?}, found in {:.1} s", holders(&play), t0.elapsed().as_secs_f32());
+        let t0 = Instant::now();
+        copy_checked(&play, &root.join("copy"), SHORT, &mut |_| {}).unwrap();
+        println!("REAL a copy of the build, compared: {:.1} s", t0.elapsed().as_secs_f32());
+        let t0 = Instant::now();
+        let mut phases: Vec<String> = Vec::new();
+        install_game(&root, &zip, &e, place::LONG, &mut |p| if phases.last().map_or(true, |l| l != p) { phases.push(p.to_string()) }).unwrap();
+        end(c);
+        let (mut da, mut db) = (Vec::new(), Vec::new());
+        let x = root.join("x");
+        fs::create_dir_all(&x).unwrap();
+        crate::diag::untar(&zip, &x).unwrap();
+        let (fa, fb) = (files_below(&play, &mut da).unwrap(), files_below(&x, &mut db).unwrap());
+        assert_eq!(fa, fb);
+        assert!(fa.iter().all(|f| same(&play.join(f), &x.join(f)).unwrap()));
+        assert!(root.join("releases").join("play-previous").join("OLD").is_file());
+        println!("REAL a program sits in the folder, update: {:.1} s, {} files equal the package, {:?}, left: {:?}", t0.elapsed().as_secs_f32(), fa.len(), phases, leftovers(&root));
+        let _ = fs::remove_dir_all(&root);
         // (fix-install, 66) no tar.exe: the launcher's own reader makes the same files
         let root = root_for("notar");
         let (a, b) = (root.join("a"), root.join("b"));
@@ -583,5 +897,17 @@ mod tests {
         assert!(fa.iter().all(|f| same(&a.join(f), &b.join(f)).unwrap()));
         println!("REAL {} files and {} folders, the same either way", fa.len(), da.len());
         let _ = fs::remove_dir_all(&root);
+    }
+}
+#[cfg(all(test, windows))]
+mod timing {
+    #[test]
+    #[ignore]
+    fn holders_timed() {
+        let d = std::path::PathBuf::from(std::env::var("SC64_TEST_DIR").unwrap());
+        for _ in 0..2 {
+            let t = std::time::Instant::now();
+            println!("REAL {:?} in {:.2} s", super::holders(&d), t.elapsed().as_secs_f32());
+        }
     }
 }
