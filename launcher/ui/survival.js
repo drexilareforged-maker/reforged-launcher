@@ -289,7 +289,7 @@ window.Survival = (() => {
     const got = await H.Api.survivalReplayGet(id, H.S.engine).catch((e) => ({ ok: false, error: String(e) }));
     st.watching = 0;
     if (!got.ok) { H.render(); return H.toast(H.plainError(got.error, "Not got."), 6000); }
-    const res = await H.Api.launch({ engine: got.engine, kind: "replay", replay: got.file, fullscreen: H.S.fullscreen, size: H.S.size });
+    const res = await H.Api.launch({ engine: got.engine, kind: "replay", replay: got.file, game_build: H.gameForReplay ? await H.gameForReplay(got.file) : "", fullscreen: H.S.fullscreen, size: H.S.size });
     H.toast(res.ok ? say("Opening the replay…") : H.plainError(res.error, "Could not open it."), res.ok ? 2600 : 6000);
     H.render();
   }

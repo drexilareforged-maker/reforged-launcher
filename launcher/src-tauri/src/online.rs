@@ -114,6 +114,12 @@ pub struct Online {
     inner: Arc<Mutex<Inner>>,
 }
 
+impl Online {
+    pub(crate) fn clear_progress(&self) {
+        self.inner.lock().unwrap().progress.clear();
+    }
+}
+
 pub(crate) struct Config {
     pub(crate) server: String,
     pub(crate) pin: String,
@@ -336,7 +342,7 @@ fn compiler_lost(root: &Path) -> bool {
 }
 
 /// The game build this copy plays: releases/play/VERSION.json's "build".
-fn game_version(root: &Path) -> String {
+pub(crate) fn game_version(root: &Path) -> String {
     fs::read_to_string(root.join("releases").join("play").join("VERSION.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
@@ -1317,7 +1323,7 @@ fn update_check_now(root: &Path) -> Result<Value, String> {
     Ok(out)
 }
 
-fn download_checked(root: &Path, online: &Online, routes: &[crate::diag::Route], first: usize, e: &update::Entry) -> Result<PathBuf, String> {
+pub(crate) fn download_checked(root: &Path, online: &Online, routes: &[crate::diag::Route], first: usize, e: &update::Entry) -> Result<PathBuf, String> {
     let to = root.join("launcher").join("downloads").join(&e.file);
     let have = fs::metadata(to.with_extension("part")).map(|m| m.len()).unwrap_or(0);
     crate::diag::check_space(&to, crate::diag::space_needed(&e.kind, e.bytes, have))?;

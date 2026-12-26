@@ -785,7 +785,7 @@
     const r = ours(S.replays).find((x) => x.file === file);
     if (!r) return;
     if (!(await filesForReplay(r.file))) return;
-    const res = await Api.launch({ engine: r.engine, kind: "replay", replay: r.file, fullscreen: S.fullscreen, size: S.size });
+    const res = await Api.launch({ engine: r.engine, kind: "replay", replay: r.file, game_build: await gameForReplay(r.file), fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? `Opening ${r.name}…` : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
   async function continueSave(file) {  // (a saved game: the engine's "continue" launch, its --load)
@@ -3437,7 +3437,7 @@
     const got = await Api.onlineReplayGet(id, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast("Could not fetch it: " + plainError(got.error, "try again in a moment."), 6000);
     if (!(await filesForReplay(got.file))) return;
-    const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, fullscreen: S.fullscreen, size: S.size });
+    const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, game_build: await gameForReplay(got.file), fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the replay…" : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
   // ---- launcher 0.12.0 (2026-12-01): players and ratings, the match history, live replays, Rehost, the map vault,
@@ -3642,7 +3642,7 @@
     const got = await Api.onlineLiveWatch(game, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast(plainError(got.error, "It can't be watched."), 7000);
     if (!(await filesForReplay(got.file))) return;
-    const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, live: true, fullscreen: S.fullscreen, size: S.size });
+    const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, game_build: await gameForReplay(got.file), live: true, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the live game: it plays as it comes in, a few minutes behind." : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 5000 : 7000);
   }
 
@@ -4954,6 +4954,22 @@
     S.replayFiles = true;
     try { return (await mapForReplay(file)) && (await modsForReplay(file, quiet)); } finally { S.replayFiles = false; }
   }
+  // ([oldgame] TODO 97, part 3) The game version this replay is to be watched with: "" the installed one. A replay of another
+  // version gets that version, fetched once by itself (about 45 MB; the last few are kept). With automatic downloads off, or
+  // when it can't be had, the installed one plays it as before, and that is said.
+  async function gameForReplay(file) {
+    if (!Api.replayGame) return "";
+    let r = await Api.replayGame(file, false).catch(() => null);
+    if (!r || !r.ok || !r.build || r.ready) return (r && r.ok && r.ready && r.build) || "";
+    const build = r.build;
+    if (!window.CVault || CVault.state.auto) {
+      r = await toastWhile(() => `This replay is from game version ${build}. Getting that version to watch it…${S.online && S.online.progress ? ` ${S.online.progress}` : ""}`, Api.replayGame(file, true).catch((e) => ({ ok: false, error: String(e) })));
+      if (r.ok && r.ready) return build;
+    }
+    toast(`This replay is from game version ${build}, which isn't on this PC. It opens with your version and can go differently from how the game went.`, 9000);
+    await new Promise((done) => setTimeout(done, 2500));  // (read before "Opening…" takes its place)
+    return "";
+  }
   // (a toast that stays while `job` runs; `text` is asked again every 2 seconds)
   async function toastWhile(text, job) {
     toast(text(), 4000);
@@ -5568,7 +5584,7 @@
   // ---- (vault5, 0.22.3) update notices for what came from the vault: vaultupd.js asks, draws and applies; these are its hooks ----
   // ---- (launcher 0.23.0, rsurv1) the Reforged Survival tab: survival.js draws it and starts its games; these are its hooks ----
   if (window.Survival) {
-    Survival.init({ S, Api, toast, render, plainError, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS, builtinMaps,
+    Survival.init({ S, Api, toast, render, plainError, gameForReplay, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS, builtinMaps,
       refreshLists: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); } });
   }
   // ---- (launcher 0.23.3, pg-launcher) the survival playground under the Reforged Survival tab: playground.js draws the cards and starts the games ----

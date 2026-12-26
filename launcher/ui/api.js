@@ -156,6 +156,7 @@ window.Api = (() => {
     onlineDraw: (op) => invoke("online_draw", { op }),  // (U3, 2026-12-11: the host's draw at launch, op with the setup's rev)
     onlineResume: (config) => invoke("online_resume", { config }),  // (a saved online game in a lobby of its own: task F)
     onlineReplays: () => invoke("online_replays"),
+    replayGame: (file, get) => invoke("replay_game", { file, get }),  // ([oldgame] TODO 97: the game version a replay was played on)
     onlineReplayGet: (id, engine) => invoke("online_replay_get", { id, engine }),
     updateCheck: () => invoke("update_check"),
     updateInstall: (kind) => invoke("update_install", { kind }),

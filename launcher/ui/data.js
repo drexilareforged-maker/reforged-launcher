@@ -344,13 +344,21 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-94", build: "04eab377", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-96", build: "b2fc8f09", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-26", title: "Game ui-96 · launcher 0.23.12", items: [
+      "Watch on a replay from another game version now plays it on that version, so it goes as it was played. For replays from ui-95 on.",
+      "LOUD's AI: every AI now builds its own gateways, support commanders and experimentals; before, allied AIs held each other back.",
+      "Shots are easier to see by day, and muzzle flashes and hits no longer light up the ground so strongly.",
+      "Units from Total Mayhem have their pictures when another unit mod is on too.",
+      "A mass fabricator that switched itself off to save energy now says \"Low power\".",
+      "When a mod stops a game from loading, the message names the mod, the file line and the fault.",
+    ] },
     { date: "2026-12-26", title: "Game ui-95 · launcher 0.23.11", items: [
       "New lobby settings for the map: leave out the mass points of empty starts, and set how much the rocks, trees and wrecks give.",
       "Give a move order in formation and hold the button: you see where each unit will stand.",
@@ -455,7 +463,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.11",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.12",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -551,6 +559,7 @@ window.LAUNCHER_DATA = {
       ["Community links", "Ko-fi, Patreon, Discord and YouTube a click away, at the bottom of every page and on the About page."],
       ["Notifications and more", "A desktop notification when your lobby fills or the game starts; saved setups; password change and reset; send a crash to the developers in one click; UI mods turned on from the Mods window."],
       ["Replay details", "Each replay shows the players by side, their ratings in online games, the mods and the game version it was played on."],
+      ["Old replays", "Watch gets the game version a replay was played on and uses it for that replay only (replays from ui-95 on)."],
     ] },
     { area: "Gameplay", who: "The original game", items: [
       ["The original game, as it was", "Reforged plays Supreme Commander: Forged Alliance by its own original scripts and balance, read from your install. Our additions above are our own scripts, laid on top."],

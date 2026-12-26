@@ -36,6 +36,7 @@ mod winfolders;
 mod mapgen;
 mod mapmaker;
 mod mapshare;
+mod oldgame;
 mod online;
 mod placegame;
 mod units;
@@ -208,6 +209,12 @@ pub(crate) fn own_game_running(root: &Path) -> Option<String> {
         if program_running(&procs, &p, Path::new(&exe)) {
             return Some(str_of(&m, "name").to_string());
         }
+    }
+    // ([oldgame]) an older version of it, playing a replay
+    let watch = oldgame::watch_dir(root);
+    let games: Vec<(String, u32)> = if watch.is_dir() { procs.into_iter().filter(|(n, _)| n.eq_ignore_ascii_case("moho64ui.exe")).collect() } else { Vec::new() };
+    if !games.is_empty() && program_inside(&games, &watch).is_some() {
+        return Some("Reforged".to_string());
     }
     None
 }
@@ -1287,6 +1294,13 @@ fn inside(root: &Path, p: &Path) -> bool {
 }
 
 fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan, String> {
+    // ([oldgame] TODO 97) a replay of another game version, started with that version
+    let old = if kind_name == "replay" { str_of(config, "game_build") } else { "" };
+    if !old.is_empty() {
+        let m = oldgame::manifest_for(&base.root, m, old)?;
+        return plan(base, &m, kind_name, &json!({ "engine": config["engine"], "kind": config["kind"], "replay": config["replay"], "live": config["live"],
+                                                  "fullscreen": config["fullscreen"], "size": config["size"] }));
+    }
     let name = str_of(m, "name").to_string();
     let kind = m
         .pointer(&format!("/launch/{}", kind_name))
@@ -3004,7 +3018,7 @@ fn main() {
                                                  extras::online_status, extras::online_live, extras::online_live_watch, extras::online_live_state,
                                                  extras::online_live_stop, extras::net_test, extras::vault_maps, extras::vault_map_get,
                                                  extras::vault_map_preview, extras::vault_map_share, extras::mod_install, extras::mod_remove,
-                                                 extras::replay_setup, discord::discord_state, discord::discord_set, discord::discord_activity,
+                                                 extras::replay_setup, oldgame::replay_game, discord::discord_state, discord::discord_set, discord::discord_activity,
                                                  extras2::online_password, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,

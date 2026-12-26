@@ -669,7 +669,7 @@ mod tests {
         // the remote relay is silent for about 10 s
         remote.up.store(false, Ordering::Relaxed);
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(12) && !(a.link.sending_both() && c.link.sending_both()) {
+        while t.elapsed() < Duration::from_secs(12) && !(a.link.sending_both() && b.link.sending_both() && c.link.sending_both()) {
             std::thread::sleep(Duration::from_millis(100));
         }
         let took = t.elapsed();
