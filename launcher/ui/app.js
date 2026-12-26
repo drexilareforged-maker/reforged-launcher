@@ -94,7 +94,7 @@
     me: null, players: null, playerSearch: "", profile: null, profileData: null, reportFor: null, reportText: "", adminReports: null,
     netCheck: null, hostCheck: false, status: null, live: null, liveDelay: 0,
     vaultFilter: Object.assign({ q: "", player: "", map: "", days: 0, min_minutes: 0, scope: "mine", from: "", to: "", page: 0 }, store.get("vaultFilter", {})),
-    mapTab: "vault", modTab: "vault", vaultMaps: null, vaultAdmin: false, vaultMapSearch: "", vaultPreviews: {}, share: null,
+    mapTab: "vault", modTab: "vault", vaultMaps: null, vaultAdmin: false, vaultMapSearch: "", vmFilter: { players: 0, size: 0 }, vaultPreviews: {}, share: null,
     mutedNames: store.get("mutedNames", []), hideModded: store.get("hideModded", false), discord: null, notice: null,
     // (launcher 0.20.1, PR-15: Settings > Import settings from another client; keyimport.js)
     keyImport: KeyImport.newState(),
@@ -586,7 +586,7 @@
       if (replays.length) {
         return head + vaultHtml() + savesHtml + `<div class="panel"><div class="panel-head"><span class="panel-title">Your replays</span><span class="tag">${replays.length}</span></div>
           <div class="panel-body"><table class="slots"><thead><tr><th>Name</th><th title="The game's own profile: the folder the game files this under. Games started here are played under your account's name (online) or the name in Settings (skirmish and LAN).">Game profile</th><th>Recorded</th><th>Size</th><th></th></tr></thead><tbody>
-          ${replays.map((r) => `<tr title="${esc(r.file || "")}"><td><b data-no-i18n>${esc(r.name)}</b></td><td class="muted" data-no-i18n>${esc(r.profile || "")}</td>
+          ${replays.map((r) => `<tr title="${esc(r.file || "")}"><td><b data-no-i18n>${esc(r.name)}</b>${r.about ? `<div class="rp-about"><span data-no-i18n>${esc(mapTitle(r.about.map))}</span></div>${replayWho(r.about.players, 1)}${replayTags(r.about)}` : ""}</td><td class="muted" data-no-i18n>${esc(r.profile || "")}</td>
             <td>${esc(r.date || "")}</td><td class="muted">${esc(fileSize(r.bytes || 0))}</td>
             <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-rehost="${esc(r.file)}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}${can("replay") ? `<button class="btn ghost" data-watch="${esc(r.file)}">Watch</button>` : ""}</td></tr>`).join("")}
           </tbody></table>
@@ -679,6 +679,9 @@
           ${S.shareReplays == null ? `<p class="faint" style="font-size:12.5px; margin:0">${S.shareReplaysAsked ? "This choice isn't available from the server just now (an older server doesn't have it)." : "Asking the server…"}</p>`
             : `<button type="button" class="btn ${S.shareReplays ? "primary" : ""}" id="shareReplaysToggle" style="white-space:normal; height:auto; min-height:36px; padding-top:8px; padding-bottom:8px; text-align:left; max-width:100%">${S.shareReplays ? "Share my online replays with everyone: on" : "Share my online replays with everyone: off"}</button>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">On: any signed-in player can watch the online games you play, live (a few minutes behind) and as replays afterwards. Off: only the players of the game can, in both. When another player of a game has it off, that game stays private to its players. It counts for your earlier games too.</p>`}</div></div>` : ""}
+        ${window.CVault && Api.cvLookup ? `<div class="panel"><div class="panel-head"><span class="panel-title">Maps and mods</span></div><div class="panel-body">
+          <label class="gen-check" style="margin:0"><input type="checkbox" id="setAutoGet" data-cv-auto="1" ${CVault.state.auto ? "checked" : ""}> <span>Download missing maps and mods automatically</span></label>
+          <p class="faint" style="font-size:12.5px; margin:10px 0 0">For lobbies you join, replays and live games: what you don't have comes from the vault, where an admin approves every map and mod. Mods run code on your computer. Off: you are asked before a mod is downloaded.</p></div></div>` : ""}
         <div class="panel"><div class="panel-head"><span class="panel-title">Language</span></div><div class="panel-body">
           <div class="seg" id="langSeg" data-no-i18n>${[["en", "English"], ["ru", "Русский"]].map(([k, n]) => `<button type="button" data-setlang="${k}" lang="${k}" class="${(window.I18N ? window.I18N.lang : "en") === k ? "on" : ""}">${n}</button>`).join("")}</div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p></div></div>
@@ -781,7 +784,7 @@
   async function watch(file) {
     const r = ours(S.replays).find((x) => x.file === file);
     if (!r) return;
-    if (!(await mapForReplay(r.file))) return;
+    if (!(await filesForReplay(r.file))) return;
     const res = await Api.launch({ engine: r.engine, kind: "replay", replay: r.file, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? `Opening ${r.name}…` : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
@@ -970,6 +973,20 @@
     const why = loudWhy(s, i);
     return why === "edge" ? `<div class="faint" data-loud-slot-note="edge" style="font-size:12px; margin-top:4px">Start too near the map's edge (under 20 units): the Reforged AI (Advanced) plays this slot.</div>` : "";
   }
+  // (117, 2026-12-26) The LOUD tab's "Play against AI: LOUD": the Skirmish page in the Reforged mode with LOUD's AI in every AI slot (in the
+  // first slot that is not the player's when there is none). Nothing starts: the player sees the setup and presses Play.
+  const loudAi = {
+    offered: () => aiList("reforged").some((a) => a.key === "loud"),
+    play() {
+      S.options.ReforgedMode = "reforged";
+      if (!S.slots.some((s) => s.kind === "ai")) {
+        const s = S.slots.find((x) => x.kind !== "human");
+        if (s) { s.kind = "ai"; joinColor(s); }
+      }
+      S.slots.forEach((s) => { if (s.kind === "ai") s.ai = "loud"; });
+      save(); go("play");
+    },
+  };
   function loudNote() {
     const mine = S.slots.map((s, i) => [s, i]).filter(([s]) => s.kind === "ai" && s.ai === "loud");
     if (!mine.length || isVanilla(S.options.ReforgedMode)) return "";
@@ -984,10 +1001,12 @@
   function slotRow(s, i) {
     const aiGroups = [...new Set(aiList(S.options.ReforgedMode).map((a) => a.group))];
     const loudHere = s.kind === "ai" && s.ai === "loud";
+    // (117: in Vanilla the list says where the LOUD AI is, instead of nothing)
+    const loudAway = isVanilla(S.options.ReforgedMode) && loudAi.offered() ? `<option value="" disabled data-loud-away>AI: LOUD (Reforged game mode only)</option>` : "";
     const who = `<select data-slot="${i}" data-field="who"${loudHere ? ` title="${esc((D.ais.find((a) => a.key === "loud") || {}).help || "")}"` : ""}>
       <option value="human" ${s.kind === "human" ? "selected" : ""}>${esc(S.playerName)} (you)</option>
       ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(S.options.ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${s.kind === "ai" && s.ai === a.key ? "selected" : ""}${a.help ? ` title="${esc(a.help)}"` : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
-      <option value="open" ${s.kind === "open" ? "selected" : ""}>Open</option></select>`;
+      ${loudAway}<option value="open" ${s.kind === "open" ? "selected" : ""}>Open</option></select>`;
     const off = s.kind === "open" ? "style=\"opacity:.35; pointer-events:none\"" : "";
     const facs = `<div class="factions" ${off}>${facButtons(s.faction, (f) => `data-slot="${i}" data-faction="${f.id}"`)}</div>`;
     const team = `<select data-slot="${i}" data-field="team" ${off}>${["FFA", "1", "2", "3", "4"].map((t, k) => `<option value="${k}" ${s.team === k ? "selected" : ""}>${k ? "Team " + t : t}</option>`).join("")}</select>`;
@@ -1885,6 +1904,8 @@
     }
     if (t.id === "sizeSel") { S.size = t.value; save(); return drawDock(); }
     // (U2: the map lists' filters, kept on this PC)
+    if (t.id === "vmPlayers") { S.vmFilter.players = +t.value; return render(); }  // (0.23.11: the Map Vault's own)
+    if (t.id === "vmSize") { S.vmFilter.size = +t.value; return render(); }
     if (t.id === "mapSize") { S.filter.size = +t.value; mapFilterSave(); return render(); }
     if (t.id === "mapSizeCmp") { S.filter.sizeCmp = t.value; mapFilterSave(); return render(); }
     if (t.id === "mapKind") { S.filter.kind = t.value; mapFilterSave(); return render(); }
@@ -2312,7 +2333,7 @@
       options.LobbyRandomMap && options.LobbyRandomMap !== "off" ? "The map is drawn when the host launches." : "",
       st.slots.some((x) => x.kind === "ai" && x.ai === "loud") ? "AI: LOUD runs on every player's PC; a game with an AI is never rated. On a map without AI path markers the game makes them when it starts; a start less than 20 units from the map's edge gets the Reforged AI (Advanced) instead." : ""].filter(Boolean).map((t) => `<span>${t}</span>`).join(" ");
     // (the map with its starts: an open one taken with a click)
-    const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m)}${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
+    const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m, st)}${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
         <div class="pane-body"><h2 class="pane-title" data-no-i18n>${esc(m ? m.name : st.map)}</h2>
           <div class="pane-sub">${m ? `${m.km} km · ${m.players} starts` : ""}</div>
           ${quality != null ? `<div class="lobby-quality" data-quality="${(quality * 100).toFixed(2)}" title="The chance of a draw between the two teams as the ratings see them: the higher, the more even the game"><span>Game quality</span> <b data-no-i18n>${(quality * 100).toFixed(2)}%</b></div>` : ""}
@@ -2477,10 +2498,20 @@
   }
   // The starts on the map's preview, as the Skirmish page shows them; an open one taken with a click
   // (U2, 2026-12-11) The map's mass points and hydrocarbon vents as small icons under the start markers (the catalog's "x,z x,z" lists)
-  function resourceMarks(m) {
+  // (72, 2026-12-26: with "Mass points of empty starts" Removed the lobby's picture leaves out what the game will leave out: a point
+  // whose nearest start nobody plays, mass within 30 and a hydrocarbon within 60; the game's rule is the hook package mapsettings)
+  function resourceMarks(m, st) {
     if (!m.size || !S.showRes || !(m.mass || m.hydro)) return "";
+    const starts = st && (st.options || {}).ReforgedEmptyStarts === "none" && (st.options || {}).ReforgedMode !== "vanilla"
+      ? (m.spots || []).map((p, k) => ({ x: p.x, z: p.z, played: ["player", "ai"].includes((st.slots[k] || {}).kind) })).filter((p) => p.x !== undefined) : [];
+    const gone = (x, z, near) => {
+      let best = Infinity, played = true;
+      starts.forEach((s) => { const d = (x - s.x) ** 2 + (z - s.z) ** 2; if (d < best || (d === best && s.played)) { best = d; played = s.played; } });
+      return !played && best <= near * near;
+    };
     const dots = (list, cls) => (list || "").split(" ").filter(Boolean).map((p) => {
       const [x, z] = p.split(",").map(Number);
+      if (starts.length && gone(x, z, cls === "mass" ? 30 : 60)) return "";
       const at = markAt(m, x, z, true);
       return at.inside ? `<i class="res ${cls}" style="left:${at.left.toFixed(2)}%; top:${at.top.toFixed(2)}%" aria-hidden="true"></i>` : "";
     }).join("");
@@ -2520,7 +2551,7 @@
   function bigMapHtml(m, st, starting) {
     if (!S.bigMap || !m || !m.preview) return "";
     return `<div class="bigmap" role="dialog" aria-label="Large map preview"><div class="bigmap-in"><div class="bigmap-head"><b data-no-i18n>${esc(m.name)}</b><span class="faint">${m.km} km · ${m.players} starts</span><button type="button" class="btn tiny" data-lbig="0">Close</button></div>
-      <div class="map-spots lobby-spots big"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m)}${lobbySpots(m, st, starting)}</div></div></div>`;
+      <div class="map-spots lobby-spots big"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m, st)}${lobbySpots(m, st, starting)}</div></div></div>`;
   }
   async function lobbyChange(op, mine) {
     const r = await Api.onlineChange(op, mine);
@@ -3317,6 +3348,29 @@
   const myFaction = () => { const r = facRemembered(); return r != null ? r : ((S.slots || []).find((s) => s.kind === "human") || { faction: 1 }).faction; };
   // The replay vault (the Replays page): the online games' replays, kept on the server. Watch fetches one into the
   // game's own replays folder and opens it as any replay.
+  // (0.23.11) The replay lists' lines: who played, by side, with the ratings they had (online games), then the mods' number
+  // (their names under the mouse) and the game version it was played on. `none`: the team number that means "no team"
+  // (1 in a replay's file, 0 in the server's record).
+  const mapTitle = (folder) => { const m = S.maps.find((x) => (x.folder || "").toLowerCase() === (folder || "").toLowerCase()); return m ? m.name : folder || ""; };
+  function replayWho(players, none) {
+    if (!players || !players.length) return "";
+    const sides = [];
+    players.forEach((p) => {
+      const side = p.team !== none && sides.find((x) => x.team === p.team);
+      if (side) side.list.push(p); else sides.push({ team: p.team, list: [p] });
+    });
+    const name = (p) => esc(p.name || p.ai || "?") + (p.rating != null ? ` <span class="faint">(${esc(p.rating)})</span>` : "");
+    // (many players with no teams: a plain list, not a row of "vs")
+    const plain = sides.length > 2 && sides.every((x) => x.list.length === 1);
+    return `<div class="rp-about" data-no-i18n>${sides.map((x) => x.list.map(name).join(", ")).join(plain ? ", " : ` <span class="rp-vs">vs</span> `)}</div>`;
+  }
+  function replayTags(r) {
+    const mods = Array.isArray(r.mods) ? r.mods : [], mine = gameBuild();
+    const other = r.build && mine && r.build !== mine;
+    return (mods.length ? `<span class="tag rp-tag" title="${esc(mods.join(", "))}">${mods.length} mod${mods.length === 1 ? "" : "s"}</span>` : "")
+      + (r.build ? `<span class="tag rp-tag ${other ? "soon" : ""}"${other ? ` title="Played on another game version than yours: it can go differently from how the game went."` : ""}>Game ${esc(r.build)}</span>` : "");
+  }
+
   function vaultHtml() {
     const o = S.online;
     if (!o || !o.configured || !o.user) return "";
@@ -3330,7 +3384,7 @@
       : !list.length ? (searched ? listState("empty", "No replay matches", "Try fewer words, or Any time.") : all ? listState("empty", "No online games yet", "Online games played from now on show up here, for everyone signed in.") : listState("empty", "No online replays yet", "Games you play online show up here."))
       : `<table class="slots"><thead><tr><th>Game</th><th>Map</th><th>Length</th><th>Played</th><th></th></tr></thead><tbody>
         ${list.map((r) => { const gm = S.maps.find((x) => (x.folder || "").toLowerCase() === (r.map || "").toLowerCase());
-          return `<tr><td><b${r.title ? " data-no-i18n" : ""}>${esc(r.title || "Online game")}</b>${r.rated ? ` <span class="tag mag">Rated</span>` : ""}${all && r.mine && r.public === false ? ` <span class="tag" title="Only the players of this game can see it: a player of it stopped sharing, or it is not public yet.">Private</span>` : ""}</td><td>${esc(gm ? gm.name : r.map)}</td><td>${r.minutes ? esc(r.minutes + " min") : ""}</td>
+          return `<tr><td><b${r.title ? " data-no-i18n" : ""}>${esc(r.title || "Online game")}</b>${r.rated ? ` <span class="tag mag">Rated</span>` : ""}${all && r.mine && r.public === false ? ` <span class="tag" title="Only the players of this game can see it: a player of it stopped sharing, or it is not public yet.">Private</span>` : ""}${replayWho(r.seats, 0)}${replayTags(r)}</td><td>${esc(gm ? gm.name : r.map)}</td><td>${r.minutes ? esc(r.minutes + " min") : ""}</td>
           <td style="white-space:nowrap">${esc(when(r.created))}</td>
           <td style="text-align:right; white-space:nowrap">${Api.replaySetup ? `<button class="btn ghost" data-vaultrehost="${r.id}" title="A battle set up as this one was: its map, options, mods and armies">Rehost</button> ` : ""}<button class="btn primary" data-vault="${r.id}">Watch</button> <button class="btn ghost tiny" data-copyreplay="${r.id}" title="Copy its number, to share">#${r.id}</button></td></tr>`; }).join("")}</tbody></table>${all && !S.vaultOld ? vaultPager(list.length) : ""}`;
     const search = Api.onlineReplaySearch ? `<div class="filters vault-filters">
@@ -3382,7 +3436,7 @@
     toast("Fetching the replay…", 3000);
     const got = await Api.onlineReplayGet(id, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast("Could not fetch it: " + plainError(got.error, "try again in a moment."), 6000);
-    if (!(await mapForReplay(got.file))) return;
+    if (!(await filesForReplay(got.file))) return;
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the replay…" : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 2600 : 6000);
   }
@@ -3587,7 +3641,7 @@
     toast("Fetching the live game…", 4000);
     const got = await Api.onlineLiveWatch(game, (onlineEngine() || {}).id || S.engine);
     if (!got.ok) return toast(plainError(got.error, "It can't be watched."), 7000);
-    if (!(await mapForReplay(got.file))) return;
+    if (!(await filesForReplay(got.file))) return;
     const res = await Api.launch({ engine: got.engine, kind: "replay", replay: got.file, live: true, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? "Opening the live game: it plays as it comes in, a few minutes behind." : "Could not open it: " + plainError(res.error, "try again in a moment."), res.ok ? 5000 : 7000);
   }
@@ -3598,7 +3652,7 @@
     if (!Api.replaySetup) return;
     const r = await Api.replaySetup(file);
     if (!r.ok) return toast("That replay couldn't be read: " + plainError(r.error, "try again in a moment."), 6000);
-    if (isGen(r.map) && !mapOf(r.map)) await genFromName(r.map);  // ([mapgen] 0.19.0)
+    await filesForReplay(file, true);  // (0.23.11: its map, generated or the vault's, and its mods; what can't be had is named below)
     const m = mapOf(r.map);
     S.map = r.map;
     const known = new Set(D.options.map((o) => o.key));
@@ -3663,6 +3717,9 @@
   function mapVaultView(tabs) {
     const list = S.vaultMaps;
     const admin = S.vaultAdmin;
+    // (0.23.11, a player's wish) by players, as the map picker counts them, and by size: the longer side ("20x20", in km)
+    const vf = S.vmFilter, kmOf = (v) => Math.max(0, ...(String(v.size || "").match(/\d+/g) || []).map(Number));
+    const shown = (list || []).filter((v) => (!vf.players || (vf.players === 8 ? v.players >= 8 : v.players === vf.players)) && (!vf.size || kmOf(v) === vf.size));
     const card = (v) => {
       const have = !!mapOf(v.folder);
       const img = S.vaultPreviews[v.id];
@@ -3682,11 +3739,14 @@
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     };
     return `${tabs}<p class="ph-note">${CVault.introMaps()}</p>
-      <div class="filters"><input type="search" autocomplete="off" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}"></div>
+      <div class="filters"><input type="search" autocomplete="off" id="vmSearch" placeholder="Search the vault" value="${esc(S.vaultMapSearch || "")}">
+        <select id="vmPlayers" aria-label="How many players">${[0, 2, 4, 6, 8].map((k) => `<option value="${k}" ${S.vmFilter.players === k ? "selected" : ""}>${k ? k === 8 ? "8 players or more" : k + " players" : "Any number of players"}</option>`).join("")}</select>
+        <select id="vmSize" aria-label="Map size">${[0, 5, 10, 20, 40, 81].map((k) => `<option value="${k}" ${S.vmFilter.size === k ? "selected" : ""}>${k ? k + " km" : "Any size"}</option>`).join("")}</select></div>
       ${CVault.panels("map")}
       ${!list ? (S.vaultMapsError ? failState(S.vaultMapsError, "The vault's maps", "vaultmaps") : listState("loading", "Looking in the map vault…"))
         : !list.length ? (S.vaultMapSearch ? listState("empty", "No map matches", "Try another name.") : listState("empty", "No maps in the vault yet", CVault.canShare() ? "Share a map you made, or one whose author allows it, from the Installed tab." : "Maps will show here once the Reforged team has added some."))
-        : `<div class="vault-grid">${list.map(card).join("")}</div>`}`;
+        : !shown.length ? listState("empty", "No map matches", "Try another size or number of players.")
+        : `<div class="vault-grid">${shown.map(card).join("")}</div>`}`;
   }
   // [B1] (0.18.5) The maps in the player's maps folder that the game couldn't play, each with what to do (the launcher's
   // own map check, main.rs maps_check: a zip it won't unpack, a map in a folder inside a folder it couldn't move up, a
@@ -4887,6 +4947,82 @@
     return true;
   }
 
+  // ([replaymods] TODO 109) a replay's map, then its mods: false when the replay is not to be opened
+  // (one at a time: a second press while files come only says so)
+  async function filesForReplay(file, quiet) {
+    if (S.replayFiles) { toast("Still getting the files of the replay you opened before.", 4000); return false; }
+    S.replayFiles = true;
+    try { return (await mapForReplay(file)) && (await modsForReplay(file, quiet)); } finally { S.replayFiles = false; }
+  }
+  // (a toast that stays while `job` runs; `text` is asked again every 2 seconds)
+  async function toastWhile(text, job) {
+    toast(text(), 4000);
+    const h = setInterval(() => toast(text(), 4000), 2000);
+    try { return await job; } finally { clearInterval(h); }
+  }
+  // (0.23.11) A mod of the signed list (vaultmods.rs), fetched and waited for: { ok, error }
+  async function signedModNow(folder) {
+    const wait = () => new Promise((r) => setTimeout(r, 300));
+    while (S.modJob && S.modJob.running) await wait();
+    if (!(await getVaultMod(folder))) return { ok: false, said: true };
+    while (S.modJob && S.modJob.folder === folder && S.modJob.running) await wait();
+    const j = S.modJob || {};
+    return j.folder === folder && j.phase === "done" ? { ok: true } : { ok: false, said: true };  // (watchVaultMod says why)
+  }
+  // The replay's sim mods that are not here: fetched by themselves (0.23.11), from the signed list or the
+  // community vault; with automatic downloads off the player is asked first. One nobody has is named, and the player may
+  // still try. `quiet` (Rehost): nothing asked, what is missing is named by the caller.
+  async function modsForReplay(file, quiet) {
+    if (!Api.replaySetup || !Api.cvLookup || !Api.cvModGet) return true;
+    const r = await Api.replaySetup(file).catch(() => null);
+    if (!r || !r.ok || !(r.mods || []).length) return true;
+    const lacks = () => r.mods.filter((x) => x.uid && x.ui_only !== true && !S.mods.some((m) => m.uid === x.uid));
+    S.mods = await Api.mods();  // (the folder as it is now: a mod put in or taken out since the list was read)
+    const missing = lacks();
+    if (!missing.length) return true;
+    const found = [], none = [], unasked = [];
+    if (Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
+    const look = (x, version) => Api.cvLookup({ kind: "mod", uid: x.uid, version, content: "" }).catch(() => null);
+    for (const x of missing) {
+      const signed = vaultModOf(x.uid);
+      if (signed) { found.push({ name: signed.name, signed: signed.folder }); continue; }
+      const played = modVer(x.version);  // (the version played first, else the vault's newest)
+      let v = played ? await look(x, played) : null;
+      if (!(v && v.ok && v.item)) v = await look(x, "");
+      if (v && v.ok && v.item) found.push(v.item); else (v && v.ok ? none : unasked).push(x.name || x.uid);
+    }
+    const auto = !!(window.CVault && CVault.state.auto);
+    let without = false;
+    if (!quiet && (!auto || none.length || unasked.length)) {
+      const said = await askReplayMods(found, none, unasked);
+      if (!said) return false;
+      without = said === "without";
+    } else if (quiet && !auto) without = true;
+    if (without) return true;
+    for (const it of found) {
+      const pct = () => (it.signed && S.modJob && S.modJob.running && S.modJob.folder === it.signed ? ` ${vaultPct(S.modJob)}%` : "");
+      const got = await toastWhile(() => `Getting the mod ${it.name}${pct()}…`, it.signed ? signedModNow(it.signed) : Api.cvModGet(it.id).catch((e) => ({ ok: false, error: String(e) })));
+      if (!got.ok) { if (!got.said) toast("The replay's mod couldn't be fetched: " + plainError(got.error, "try again in a moment."), 8000); return false; }
+    }
+    S.mods = await Api.mods();
+    return true;
+  }
+  // "get", "without" or "" (closed)
+  function askReplayMods(found, none, unasked) {
+    const d = $("#replayModsDialog"), names = (l) => l.map((x) => `<li data-no-i18n>${esc(x)}</li>`).join("");
+    $("#replayModsBody").innerHTML = `<p>This replay was played with mods you don't have. Without them it plays out wrong.</p>
+      ${found.length ? `<p class="muted">In the Mod Vault:</p><ul>${names(found.map((x) => x.name))}</ul>` : ""}
+      ${none.length ? `<p class="muted">Not in the Mod Vault:</p><ul>${names(none)}</ul>` : ""}
+      ${unasked.length ? `<p class="muted">The Mod Vault can't be reached now, so these were not looked for:</p><ul>${names(unasked)}</ul>` : ""}
+      ${found.length ? `<p class="faint">Mods run code on your computer. Download only mods from people you trust.</p>` : ""}`;
+    $("#replayModsGet").hidden = !found.length;
+    return new Promise((done) => {
+      d.returnValue = "";
+      d.addEventListener("close", () => done(d.returnValue === "get" || d.returnValue === "without" ? d.returnValue : ""), { once: true });
+      d.showModal();
+    });
+  }
+
   // --- the Generate a map window ---
   async function openGen(where) {
     S.gen.for = where || "play";
@@ -5319,11 +5455,21 @@
     const lacking = (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid));
     // (launcher 0.18.0: a mod the vault has is fetched from there, by the player's press: not asked of the host's launcher)
     if (lacking.length && Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
+    const signed = [];
     for (const x of lacking) {
-      if (vaultModOf(x.uid)) { S.needHow.mods = "vault"; continue; }
+      if (vaultModOf(x.uid)) { S.needHow.mods = "vault"; signed.push(x.uid); continue; }
       if (window.CVault && Api.cvLookup && (await CVault.lobbyMod(x)).state !== "none") { S.needHow.mods = "vault"; continue; }  // (vault3: the community vault has it, or took it out)
       const folder = ((x.info || {}).location || "").split("/").filter(Boolean).pop();
       if (folder) { await Api.onlineWant("mod", folder); S.needHow.mods = S.needHow.mods || "host"; }
+    }
+    // (0.23.11: those of the signed list by themselves too, one after another, while the player is still in this lobby; one
+    // cancelled is not begun again)
+    if (!(window.CVault && CVault.state.auto)) return;
+    for (const uid of signed) {
+      while (S.modJob && S.modJob.running) await new Promise((r) => setTimeout(r, 500));
+      const v = lobbyVaultMissing().find((y) => y.uid === uid);
+      if (!v || S.askedFor !== key || v.state === "in_the_way") continue;
+      await signedModNow(v.folder);
     }
   }
   // (lobby8, server 0.7.9) What this PC lacks for the lobby, said to the server so every member's card shows it: the map and the
@@ -5367,12 +5513,13 @@
   async function getVaultMod(folder) {
     if (!Api.vaultModGet) return;
     const r = await Api.vaultModGet(folder);
-    if (!r.ok) return toast(plainError(r.error, "Not installed."), 9000);
+    if (!r.ok) { toast(plainError(r.error, "Not installed."), 9000); return false; }
     const v = ((S.modVault && S.modVault.mods) || []).find((x) => x.folder === folder) || {};
     S.modJob = { folder, name: v.name || folder, phase: "download", done: 0, total: v.bytes || 0, running: true };
     drawMods();
     render();
     watchVaultMod();
+    return true;
   }
   // (the bars and their words changed in place while it runs; the windows drawn again when it ends)
   function drawVaultProgress() {
@@ -5432,7 +5579,7 @@
   }
   // ---- (launcher 0.23.2, loud2) the LOUD mode tab: loud.js draws it and starts its games; these are its hooks ----
   if (window.Loud) {
-    Loud.init({ S, Api, toast, render, plainError, go, pageHead, mapOf, engineOf, launchKind, installed, defaultColors: DEFAULT_COLORS });
+    Loud.init({ loudAi, S, Api, toast, render, plainError, go, pageHead, mapOf, engineOf, launchKind, installed, defaultColors: DEFAULT_COLORS });
   }
   if (window.VaultUpd) {
     VaultUpd.init({ S, Api, toast, render, plainError, setCount,

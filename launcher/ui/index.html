@@ -134,6 +134,17 @@
   <!-- (launcher 0.18.3: an error's window, by itself the first time its code comes up in a session, and the Report
        window, which shows every line of a report before anything is sent; both drawn by problems.js in the page's
        language, so the translation pass leaves them alone) -->
+  <dialog id="replayModsDialog" aria-labelledby="replayModsTitle">
+    <form method="dialog" class="dlg">
+      <h2 id="replayModsTitle">This replay's mods</h2>
+      <div id="replayModsBody"></div>
+      <div class="dlg-actions">
+        <button value="" class="btn ghost">Cancel</button>
+        <button value="without" class="btn ghost">Watch without them</button>
+        <button value="get" class="btn primary" id="replayModsGet">Download and watch</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="problemDialog" class="problem" data-no-i18n aria-label="Problem"></dialog>
   <dialog id="reportDialog" class="report" data-no-i18n aria-label="Report a problem"></dialog>
 

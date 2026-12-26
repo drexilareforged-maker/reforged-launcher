@@ -254,10 +254,11 @@ a { color: var(--cyan); }
 .btn[disabled]:hover { color: var(--text); border-color: var(--line-2); background: rgba(19, 35, 59, 0.65); }
 .btn.primary[disabled]:hover { color: #04070d; background: linear-gradient(90deg, var(--cyan), #7fb4ff); }
 
-select, input[type=text], input[type=search], input[type=password] {
+select, input[type=text], input[type=search], input[type=password], input[type=date] {
   background: rgba(4, 7, 13, 0.75); border: 1px solid var(--line-2); border-radius: 0; padding: 8px 10px; min-width: 0; color: var(--text);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
+input[type=date] { color-scheme: dark; }  /* (0.23.11: the replay search's two days were white boxes with pale words) */
 select option, select optgroup { background: var(--bg-1); color: var(--text); }
 input::placeholder { color: var(--text-3); }
 select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan), 0 0 16px -3px var(--cyan-glow); }
@@ -353,6 +354,10 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .play > .panel:first-child { position: sticky; top: 0; z-index: 1; }  /* (the maps stay in view while the options scroll) */
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .filters input { flex: 1 1 160px; }
+.filters input[type=date] { flex: 0 1 170px; }
+.rp-about { font-size: 12.5px; margin-top: 3px; }  /* (0.23.11) the replay lists: who played, with what */
+.rp-vs { color: var(--faint, inherit); opacity: 0.7; padding: 0 3px; }
+.rp-tag { margin: 4px 6px 0 0; }
 .seg { display: inline-flex; border: 1px solid var(--line-2); overflow: hidden; }
 .seg button {
   border: 0; background: rgba(4, 7, 13, 0.6); padding: 7px 12px; cursor: pointer; color: var(--text-2);
@@ -1341,6 +1346,8 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 .lg-main:focus-visible { outline: 2px solid var(--mag); outline-offset: -2px; }
 .lg-title { font-family: var(--font-head); font-size: 14px; font-weight: 600; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lg-sub { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* (TODO 103: a cell may be narrower than its text: cut with ..., never over the next cell; a narrow panel gets two lines) */
+.lg-title, .lg-sub { max-width: 100%; }
 .lg-seats { justify-self: end; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .lg-row > .btn, .lg-row > .lg-wait { align-self: center; margin-right: 10px; white-space: nowrap; font-size: 11.5px; }
 .lg-more { margin: 8px 0 0; font-size: 12px; }
@@ -1350,7 +1357,9 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 .gc-watch.wait { color: var(--text-2); background: transparent; border-color: var(--line-2); cursor: default; }
 .mp-sep { grid-column: 1 / -1; margin-top: 6px; font-family: var(--font-head); font-size: 11px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--mag); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 .mp-list.list .gc-watch { margin-left: 0; }
-@media (max-width: 760px) { .lg-main { grid-template-columns: minmax(0, 1fr) auto; } .lg-main .gc-tags { grid-column: 1 / -1; } }
+.lobby-games { container-type: inline-size; }
+@container (max-width: 760px) { .lg-main { grid-template-columns: minmax(0, 1fr) auto auto; } .lg-main .lg-sub { grid-column: 1 / -1; grid-row: 2; } }
+@container (max-width: 480px) { .lg-row { flex-wrap: wrap; } .lg-main { flex-basis: 100%; grid-template-columns: minmax(0, 1fr) auto; } .lg-main .lg-seats { grid-column: 2; grid-row: 1; } .lg-main .gc-tags { grid-column: 1 / -1; grid-row: 3; } .lg-row > .btn, .lg-row > .lg-wait { margin: 0 10px 8px; } }
 #mpBrowse .mp-count { display: inline-block; margin-left: 8px; vertical-align: middle; }
 /* launcher 0.21.2 (PR-151): Settings > Back up and restore my settings: the labels are longer than the import panel's */
 #sbPanel .ki-kv { grid-template-columns: minmax(150px, 250px) 1fr; }

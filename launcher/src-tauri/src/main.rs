@@ -1638,7 +1638,24 @@ fn maps(app: tauri::State<'_, App>) -> Value {
 #[tauri::command(async)]
 fn replays(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
-    kept_files(root, "replays")
+    let mut list = kept_files(root, "replays");
+    for r in list.as_array_mut().into_iter().flatten() {
+        let about = replay_about(Path::new(str_of(r, "file")));
+        r["about"] = about;
+    }
+    list
+}
+
+// (0.23.11) What a replay's head says for the list: its map, players, mods and the build it was played on. Only the first
+// megabyte is read (a head is a few KB); null when it can't be read (the list then shows its name alone).
+fn replay_about(path: &Path) -> Value {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let Ok(f) = fs::File::open(path) else { return Value::Null };
+    if f.take(1024 * 1024).read_to_end(&mut head).is_err() {
+        return Value::Null;
+    }
+    sc64_replay::about(&head).unwrap_or(Value::Null)
 }
 
 // The saved games of every engine whose manifest names a folder for them ("saves"), newest first

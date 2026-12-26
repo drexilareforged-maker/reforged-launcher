@@ -19,7 +19,7 @@ window.CVault = (() => {
     mine: null, mineError: "", mineTried: false, admin: null, adminError: "",
     share: null,                    // the mod share form: { folder, author, permission, note, description, licence, terms, rights, busy }
     lobby: { id: 0, items: [] },    // what the open lobby uses that the vault has
-    auto: ls.get(KEY_AUTO) === "1",
+    auto: ls.get(KEY_AUTO) !== "0",  // (0.23.11: on unless the player turned it off; for lobbies, replays and live games)
   };
 
   const REASONS = [
@@ -67,7 +67,7 @@ window.CVault = (() => {
     "The information in this counter-notice is accurate.", "Send the counter-notice",
     "Upload terms", "Close", "Version", "Draft: not yet reviewed by a lawyer.", "The terms are shown in English when no translation is shown.",
     "This lobby uses", "from the vault", "a map", "a mod", "Download", "Downloading…", "Installed", "Taken out of the vault after a report: the host's launcher can't pass it on either.",
-    "Always download lobby content automatically", "Mods run code on your computer. Download only mods from people you trust. This note is shown until you have downloaded one.",
+    "Download missing maps and mods automatically", "Mods run code on your computer. Download only mods from people you trust. This note is shown until you have downloaded one.",
     "Download and don't ask again about mods", "Shared by", "It didn't come through", "Looking for it in the vault…",
     "Your account must be signed in to use the vault.", "Sign in on the Multiplayer page to share to the vault.",
     "Accept the terms and tick that you may share it first.", "Name the author.", "Say where its author allows sharing it.",
@@ -168,8 +168,11 @@ window.CVault = (() => {
   // (vaultpolish1) `extra`: cards of the mods the update manifest lists (Total Mayhem), drawn by app.js in this same card layout; they come
   // first in the grid and are filtered by the same search box
   function modsView(tabs, extra) {
-    const list = st.mods, s = S();
-    const exCards = (extra || []).join("");
+    // (0.23.11, a player's wish) by kind; the server says it from 0.9.2 on (ui_only: true, false, null = not known). The mods the
+    // update manifest lists change the game
+    const kindKnown = (st.mods || []).some((v) => typeof v.ui_only === "boolean"), kind = kindKnown ? st.modKind || "all" : "all";
+    const list = st.mods && st.mods.filter((v) => kind === "all" || v.ui_only === (kind === "ui")), s = S();
+    const exCards = kind === "ui" ? "" : (extra || []).join("");
     const have = (v) => (s.mods || []).some((m) => m.uid === v.uid && String(m.version) === String(v.version_text || v.version));
     const upd = (v) => (window.VaultUpd ? VaultUpd.updateFor("mod", v.id) : null);
     const pic = (v) => (st.modPreviews[v.id] ? `<img loading="lazy" src="${esc(st.modPreviews[v.id])}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg'}))">` : `<div class="noimg"></div>`);
@@ -179,15 +182,16 @@ window.CVault = (() => {
           ${sharedLine(v)}
           ${v.description ? `<div style="font-size:12.5px; margin-top:4px" data-no-i18n>${esc(v.description)}</div>` : ""}
           <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${statusTag(v)}
-            ${upd(v) ? `<button type="button" class="btn primary" data-vupd="${esc(VaultUpd.keyOf(upd(v)))}" title="You have ${esc(upd(v).from)}: Update replaces it">Update</button>` : have(v) ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-cv="getmod" data-id="${v.id}">Get it</button>` : ""}
+            ${typeof v.ui_only === "boolean" ? `<span class="tag">${v.ui_only ? "Interface only" : "Changes the game"}</span>` : ""}${upd(v) ? `<button type="button" class="btn primary" data-vupd="${esc(VaultUpd.keyOf(upd(v)))}" title="You have ${esc(upd(v).from)}: Update replaces it">Update</button>` : have(v) ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-cv="getmod" data-id="${v.id}">Get it</button>` : ""}
             ${reportButton(v)}
             ${s.vaultAdmin && v.status === "pending" ? `<button type="button" class="btn" data-cv="approve" data-id="${v.id}" data-status="approved">Approve</button><button type="button" class="btn ghost" data-cv="approve" data-id="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     return `${tabs}<p class="ph-note">${introMods()}</p>
-      <div class="filters"><input type="search" autocomplete="off" id="cvModSearch" placeholder="Search the vault" value="${esc(st.modSearch)}"></div>
+      <div class="filters"><input type="search" autocomplete="off" id="cvModSearch" placeholder="Search the vault" value="${esc(st.modSearch)}">
+        ${kindKnown ? `<select id="cvModKind" aria-label="Kind of mod">${[["all", "All mods"], ["sim", "Changes the game"], ["ui", "Interface only"]].map(([k, t]) => `<option value="${k}" ${st.modKind === k ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}</div>
       ${panels("mod")}
       ${exCards || (list && list.length) ? `<div class="vault-grid">${exCards}${list ? list.map(card).join("") : ""}</div>` : ""}
       ${!list ? (st.modsError ? `<p class="gen-hint bad" style="color:var(--warn)">${esc(modsErrorText(st.modsError))}</p>` : `<p class="faint">Looking in the mod vault…</p>`)
-        : !list.length && !exCards ? `<div class="empty"><b>${st.modSearch ? "No mod matches" : "No mods in the vault yet"}</b><div class="faint">${st.modSearch ? "Try another name." : canShare() ? "Share a mod you made, or one whose author allows it, from Your mods below." : "Mods will show here once the Reforged team has added some."}</div></div>` : ""}
+        : !list.length && !exCards ? `<div class="empty"><b>${st.modSearch || kind !== "all" ? "No mod matches" : "No mods in the vault yet"}</b><div class="faint">${kind !== "all" ? "Try another kind of mod." : st.modSearch ? "Try another name." : canShare() ? "Share a mod you made, or one whose author allows it, from Your mods below." : "Mods will show here once the Reforged team has added some."}</div></div>` : ""}
       ${shareFormHtml()}${ownModsHtml()}`;
   }
 
@@ -475,13 +479,15 @@ window.CVault = (() => {
     return { state: r.item ? "vault" : "taken" };
   }
   const warned = () => ls.get(KEY_WARNED) === "1";
-  // ("Always download": the maps at once; the mods too once the player has been told, once, that mods run code)
+  // (automatic downloads: only what an admin approved for the vault, its SHA-256 checked by the program)
   function maybeAuto() {
     if (!st.auto) return;
-    for (const it of st.lobby.items.filter((x) => x.state === "offer")) {
-      if (it.kind === "mod" && !warned()) continue;
-      downloadItem(it);
-    }
+    for (const it of st.lobby.items.filter((x) => x.state === "offer")) downloadItem(it);
+  }
+  function setAuto(on) {
+    st.auto = !!on;
+    ls.set(KEY_AUTO, st.auto ? "1" : "0");
+    if (st.auto) maybeAuto();
   }
   async function downloadItem(it) {
     if (it.state !== "offer" && it.state !== "error") return;
@@ -506,7 +512,7 @@ window.CVault = (() => {
     return `<div class="panel cv-notice" id="cvNotice" role="status" style="margin-bottom:12px; border-color:var(--cyan-2)"><div class="panel-body" style="padding:10px 14px">
       ${items.map(row).join("")}
       ${modOffer ? `<p class="faint" style="font-size:12.5px; margin:6px 0">Mods run code on your computer. Download only mods from people you trust. This note is shown until you have downloaded one.</p>` : ""}
-      <label class="gen-check" style="margin:6px 0 0"><input type="checkbox" id="cvAuto" data-cv-auto="1" ${st.auto ? "checked" : ""}> <span>Always download lobby content automatically</span></label></div></div>`;
+      <label class="gen-check" style="margin:6px 0 0"><input type="checkbox" id="cvAuto" data-cv-auto="1" ${st.auto ? "checked" : ""}> <span>Download missing maps and mods automatically</span></label></div></div>`;
   }
 
   // ---- the clicks and fields of everything drawn here ----
@@ -557,12 +563,9 @@ window.CVault = (() => {
   function onChange(e) {
     const t = e.target;
     if (!H || !t || !t.dataset) return;
+    if (t.id === "cvModKind") { st.modKind = t.value; refresh(); return; }
     if (t.dataset.cvField && t.type === "checkbox") { const f = formFor(t.dataset.cvFor); if (f) { f[t.dataset.cvField] = t.checked; refresh(); } return; }
-    if (t.dataset.cvAuto) {
-      st.auto = !!t.checked;
-      ls.set(KEY_AUTO, st.auto ? "1" : "0");
-      if (st.auto) maybeAuto();
-    }
+    if (t.dataset.cvAuto) setAuto(t.checked);
   }
 
   return { init, creditBlock, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };

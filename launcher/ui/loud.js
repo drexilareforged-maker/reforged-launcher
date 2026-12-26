@@ -216,6 +216,13 @@ window.Loud = (() => {
       <p class="faint rs-small" data-loud-slow="1">${T("LOUD is a big game and starts slowly: after you press a button its window can stay dark for a minute or more. Wait for it, it has not crashed.")}</p>
     </div></div>`;
   }
+  // (117, 2026-12-26: players looked for the LOUD AI on this tab and thought it needs LOUD installed; the game has it by itself)
+  function aiPanel() {
+    if (!H.loudAi || !H.loudAi.offered()) return "";
+    return `<div class="panel" id="loudAiOnly"><div class="panel-head"><span class="panel-title">${T("Only LOUD's AI? It needs no install")}</span></div><div class="panel-body">
+      <p class="muted" style="margin:0">${T("The AI from LOUD is part of Reforged. Pick AI: LOUD as an opponent in Skirmish or in an online lobby; this tab is for LOUD's own units, rules and maps.")}</p>
+      <div class="rs-row"><button type="button" class="btn" data-loud="aionly">${T("Play against AI: LOUD")}</button></div></div></div>`;
+  }
   function aboutPanel() {
     return `<div class="panel" id="loudAbout"><div class="panel-head"><span class="panel-title">${T("About LOUD")}</span></div><div class="panel-body">
       <p class="muted" style="margin:0 0 8px">${T("LOUD is a complete reworking of Forged Alliance by the LOUD Project: its own AI, units and rules, played here on Reforged's 64-bit engine.")}</p>
@@ -225,7 +232,7 @@ window.Loud = (() => {
   function view() {
     const head = H.pageHead("LOUD mode", T("Play LOUD's AI, units and rules, from your own LOUD install, on Reforged's 64-bit engine."));
     return `${head}<div class="rs-grid" data-loud-page>
-      <div class="rs-col">${statusPanel()}${playPanel()}</div>
+      <div class="rs-col">${aiPanel()}${statusPanel()}${playPanel()}</div>
       <div class="rs-col">${aboutPanel()}</div></div>`;
   }
 
@@ -237,6 +244,7 @@ window.Loud = (() => {
     if (a === "play") play(t.dataset.kind);
     else if (a === "dockplay") dockPlay();
     else if (a === "link") openLink();
+    else if (a === "aionly") H.loudAi.play();
     else if (a === "pick") setFolder((document.getElementById("loudDir") || {}).value || "");
     else if (a === "forget") setFolder("");
     else if (a === "browse") browse();
@@ -260,6 +268,7 @@ window.Loud = (() => {
   // The words written in English above: ru.json must have each (the tests read these lists)
   const WORDS = [
     "LOUD mode", "Play LOUD's AI, units and rules, from your own LOUD install, on Reforged's 64-bit engine.",
+    "Only LOUD's AI? It needs no install", "The AI from LOUD is part of Reforged. Pick AI: LOUD as an opponent in Skirmish or in an online lobby; this tab is for LOUD's own units, rules and maps.", "Play against AI: LOUD",
     "Your LOUD", "Refresh", "Loading…", "LOUD mode isn't available in this copy.", "This game build has no LOUD mode.",
     "LOUD is installed", "LOUD is installed, can't start yet", "Choose another folder", "Your LOUD folder:", "Your LOUD's fingerprint:",
     "LOUD has its own AI, units and rules. Reforged can start your own install of it on its 64-bit engine. Install LOUD from its own download first: the launcher never downloads it for you.",

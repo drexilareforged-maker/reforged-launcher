@@ -99,6 +99,21 @@ window.LAUNCHER_DATA = {
     { key: "ReforgedCapShare", label: "Unit cap on defeat", group: "Game", def: "allies", since: 59, reforged: true,
       help: "What becomes of a defeated army's unit cap: shared out among its teammates still in the game, among every army still in the game, or nobody's (the original game's).",
       values: [["allies", "Shared among teammates"], ["all", "Shared among everyone"], ["none", "Nobody's (original)"]] },
+    // (85, 2026-12-26; the game build after ui-94 has it: ui/data/stock/hook/lua/ui/lobby/lobbyOptions.lua, the same key and values)
+    { key: "ReforgedScores", label: "Scores of enemies", group: "Game", def: "all", since: 95, reforged: true,
+      help: "Whether players see the enemies' scores during the game. Hidden: only their own team's until the game is over; watchers and replays always see all.",
+      values: [["all", "Shown (original)"], ["team", "Hidden"]] },
+    // (72, 2026-12-26; the game build after ui-94: ui/data/stock/hook/lua/ui/lobby/lobbyOptions.lua and the hook package mapsettings,
+    // the same keys and values. For every map; a map's own options stay beside them)
+    { key: "ReforgedEmptyStarts", label: "Mass points of empty starts", group: "Game", def: "map", since: 95, reforged: true,
+      help: "Stay: the map as it is. Removed: starts nobody plays have no mass points and no hydrocarbon, so no player gets a free second base. A mass point belongs to the start it lies beside; the others on the map stay.",
+      values: [["map", "Stay"], ["none", "Removed"]] },
+    { key: "ReforgedMapReclaim", label: "Reclaim in rocks and trees", group: "Game", def: "100", since: 95, reforged: true,
+      help: "How much mass and energy engineers get from rocks and trees. 100% is the map as it is.",
+      values: [["0", "None"], ["50", "50%"], ["100", "100%"], ["150", "150%"], ["200", "200%"], ["300", "300%"]] },
+    { key: "ReforgedMapWrecks", label: "Wrecks on the map", group: "Game", def: "100", since: 95, reforged: true,
+      help: "How much the wrecks that lie on the map from the start give. None: they are not there. Wrecks made during the game always give the usual.",
+      values: [["0", "None"], ["50", "50%"], ["100", "100%"], ["150", "150%"], ["200", "200%"]] },
     // (fix-loudsetup, 2026-12-21; game ui-79) The LOUD AI's two game options, as the game's lobby has them (keys and values the same:
     // ui/data/stock/hook/lua/ui/lobby/lobbyOptions.lua). Shown, and sent, only while a slot has the AI "AI: LOUD" (`needsAI`), Reforged
     // only (`reforged`); in an online lobby too (loudonline: the AI itself is offered there only on game builds that have it).
@@ -329,13 +344,22 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-92", build: "153714e0", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-94", build: "04eab377", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-26", title: "Game ui-95 · launcher 0.23.11", items: [
+      "New lobby settings for the map: leave out the mass points of empty starts, and set how much the rocks, trees and wrecks give.",
+      "Give a move order in formation and hold the button: you see where each unit will stand.",
+      "Search in the game's Options, a frame counter, frame limits of 30 and 45, and a unit limit for the campaign.",
+      "Missing maps and mods download by themselves for lobbies, replays and live games. Settings > Maps and mods turns it off.",
+      "Replays show who played, their ratings, the mods and the game version.",
+      "The Map Vault can be filtered by players and size, the Mod Vault by kind.",
+      "LOUD's AI can be picked with one click, also without LOUD installed.",
+    ] },
     { date: "2026-12-26", title: "Game ui-93 · launcher 0.23.10", items: [
       "A fix for Windows 10 before version 2004 and for old graphics drivers: the game closed there as soon as a map was opened. Tell us if it still does.",
       "A game update is installed even when another program holds the game's folder; if it can't be, the launcher names that program.",
@@ -431,7 +455,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.10",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.11",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -472,6 +496,9 @@ window.LAUNCHER_DATA = {
       ["Hotbuild keys", "Alt and a letter places a building family (Alt+E extractor, Alt+R power, Alt+F land factory...): press again for the next tier. Every build icon shows its key; change them in Key Bindings. Four presets in Options, Interface: Original, Reforged (Alt), Reforged (single key) and Hotbuild, the classic hotbuild keyboard."],
       ["Cheats in Skirmish", "A Skirmish option, Off by default: the game's own cheat keys, and its create-unit menu (Alt+F2) to place any unit. Online games never have cheats."],
       ["Chat tools", "/mute, /unmute, /report and /help in the game's chat; nobody can flood it (5 lines in 10 seconds, a taunt in 15)."],
+      ["Formation preview", "Hold the button while you order a move in formation: marks on the ground show where each unit will stand."],
+      ["Search in the options", "Type a word at the top of the game's Options and only the settings it fits are listed."],
+      ["Campaign unit limit", "Your own army in the campaign can have 500, 750, 1,000 or 1,500 units."],
     ] },
     { area: "AI", who: "Ours", items: [
       ["AI: LOUD", "The AI from LOUD, by Sprouto and the LOUD team, used with their permission. On any map, in Skirmish and online, with its own strength setting."],
@@ -503,6 +530,7 @@ window.LAUNCHER_DATA = {
       ["Reconnect window", "A player whose connection drops gets up to five minutes (a lobby option) to come back before the game goes on without them."],
       ["Rejoin a battle", "Left a battle, or crashed? Rejoin from the Multiplayer page: your game catches up while the others play on, they wait a few seconds, and the AI hands your army back."],
       ["In-battle notices", "The server's warning before maintenance shows in a running game too."],
+      ["Map settings", "The host can leave out the mass points of empty starts, and set how much the map's rocks, trees and wrecks give."],
     ] },
     { area: "Launcher", who: "Ours", items: [
       ["Reforged Survival", "One player against waves that grow every round, with a weekly board of checked runs, and nine more survival maps in the Survival Playground."],
@@ -522,6 +550,7 @@ window.LAUNCHER_DATA = {
       ["Discord status", "Show your Discord friends what you're doing: in a lobby, in a battle, on which map. Off unless you turn it on."],
       ["Community links", "Ko-fi, Patreon, Discord and YouTube a click away, at the bottom of every page and on the About page."],
       ["Notifications and more", "A desktop notification when your lobby fills or the game starts; saved setups; password change and reset; send a crash to the developers in one click; UI mods turned on from the Mods window."],
+      ["Replay details", "Each replay shows the players by side, their ratings in online games, the mods and the game version it was played on."],
     ] },
     { area: "Gameplay", who: "The original game", items: [
       ["The original game, as it was", "Reforged plays Supreme Commander: Forged Alliance by its own original scripts and balance, read from your install. Our additions above are our own scripts, laid on top."],
