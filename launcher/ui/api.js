@@ -152,6 +152,8 @@ window.Api = (() => {
     onlineChange: (op, mine) => invoke("online_change", { op, mine: !!mine }),
     onlineChat: (text) => invoke("online_chat", { text }),
     onlineLaunch: (session, rev) => invoke("online_launch", { session, rev }),
+    onlineVote: (vote) => invoke("online_vote", { vote }),
+    onlineSession: (session) => invoke("online_session", { session }),
     onlineKick: (user, reason) => invoke("online_kick", { user, reason: reason || null }),
     onlineDraw: (op) => invoke("online_draw", { op }),  // (U3, 2026-12-11: the host's draw at launch, op with the setup's rev)
     onlineResume: (config) => invoke("online_resume", { config }),  // (a saved online game in a lobby of its own: task F)
@@ -253,6 +255,11 @@ window.Api = (() => {
     // Launcher 0.20.4 (PR-144): the game's own current profile name, from its Game.prefs
     gameProfile: () => invoke("game_profile"),
     // Launcher 0.20.1 (src-tauri/src/keyimport.rs): Settings > "Import settings from another client". `text`: the
+    // [keypage] 0.23.13 (src-tauri/src/hotkeys.rs): the game's list of its keys, and the page's changes for its next start
+    // [unitdb] 0.23.13 (src-tauri/src/unitdb.rs): every unit with its numbers in both games, made by the installed game
+    unitTable: (engine) => invoke("unit_table", { engine }),
+    hotkeysRead: () => invoke("hotkeys_read"),
+    hotkeysSave: (edits) => invoke("hotkeys_save", { edits }),
     // text of a file the player chose (read on the page), or null for the other client's default file; read as data only
     keyImportPreview: (text) => invoke("keyimport_preview", { text: text == null ? null : String(text) }),
     keyImportApply: (text, keys, settings) => invoke("keyimport_apply", { text: text == null ? null : String(text), keys: !!keys, settings: !!settings }),

@@ -58,7 +58,7 @@ pub(crate) fn get_idx(t: &[(Key, Val)], n: usize) -> Option<&Val> {
     t.iter().find(|(k, _)| matches!(k, Key::Num(x) if *x == n as f64)).map(|(_, v)| v)
 }
 
-fn set(t: &mut Table, key: Key, v: Val) {
+pub(crate) fn set(t: &mut Table, key: Key, v: Val) {
     if let Some(slot) = t.iter_mut().find(|(k, _)| *k == key) {
         slot.1 = v;
     } else {
@@ -66,18 +66,18 @@ fn set(t: &mut Table, key: Key, v: Val) {
     }
 }
 
-fn set_str(t: &mut Table, name: &str, v: Val) {
+pub(crate) fn set_str(t: &mut Table, name: &str, v: Val) {
     set(t, Key::Str(name.to_string()), v);
 }
 
-fn table_mut<'a>(t: &'a mut Table, key: &Key) -> Option<&'a mut Table> {
+pub(crate) fn table_mut<'a>(t: &'a mut Table, key: &Key) -> Option<&'a mut Table> {
     match t.iter_mut().find(|(k, _)| k == key) {
         Some((_, Val::Table(inner))) => Some(inner),
         _ => None,
     }
 }
 
-fn del(t: &mut Table, name: &str) {
+pub(crate) fn del(t: &mut Table, name: &str) {
     t.retain(|(k, _)| !matches!(k, Key::Str(s) if s == name));
 }
 

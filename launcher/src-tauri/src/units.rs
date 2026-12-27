@@ -142,23 +142,25 @@ pub fn game_units(game: &Path, cache: &Path) -> Result<Vec<Value>, String> {
     units.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
     // (the icons: the ones missing now, from textures.scd in one pass)
-    let want: HashSet<String> = units
-        .iter()
-        .filter_map(|u| u["id"].as_str())
-        .filter(|id| !dir.join(format!("{}.png", id)).is_file())
-        .map(|id| format!("textures/ui/common/icons/units/{}_icon.dds", id))
-        .collect();
-    if !want.is_empty() {
-        let tex = game.join("gamedata").join("textures.scd");
-        for (name, bytes) in crate::factions::zip_read_if(&tex, |n| want.contains(n)).unwrap_or_default() {
-            let Some(id) = name.rsplit('/').next().and_then(|f| f.strip_suffix("_icon.dds")) else { continue };
-            if let Some((w, h, rgba)) = dds_rgba(&bytes) {
-                let _ = fs::write(dir.join(format!("{}.png", id)), crate::catalog::png(w, h, &rgba));
-            }
-        }
-    }
+    icons(game, &dir, units.iter().filter_map(|u| u["id"].as_str()));
     let _ = fs::write(&saved, serde_json::to_vec(&json!({ "stamp": stamp, "units": units })).unwrap_or_default());
     Ok(units)
+}
+
+/// The game's build icons of these units into <dir>/<id>.png, the ones not there yet (from textures.scd, in one pass)
+pub fn icons<'a>(game: &Path, dir: &Path, ids: impl Iterator<Item = &'a str>) {
+    let want: HashSet<String> =
+        ids.filter(|id| !dir.join(format!("{}.png", id)).is_file()).map(|id| format!("textures/ui/common/icons/units/{}_icon.dds", id)).collect();
+    if want.is_empty() || fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tex = game.join("gamedata").join("textures.scd");
+    for (name, bytes) in crate::factions::zip_read_if(&tex, |n| want.contains(n)).unwrap_or_default() {
+        let Some(id) = name.rsplit('/').next().and_then(|f| f.strip_suffix("_icon.dds")) else { continue };
+        if let Some((w, h, rgba)) = dds_rgba(&bytes) {
+            let _ = fs::write(dir.join(format!("{}.png", id)), crate::catalog::png(w, h, &rgba));
+        }
+    }
 }
 
 /// A sim mod's own units (its folder's units/<id>/<id>_unit.bp), the ids the game has left out (a mod's blueprint of a

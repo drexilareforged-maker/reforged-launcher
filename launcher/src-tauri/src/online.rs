@@ -93,6 +93,13 @@ fn fetch_save(root: &Path, game: &Value, lobby: &Value) -> Result<(String, Strin
 /// (U1, 2026-12-11) What the lobby's events answer when the host sent this member away ("You aren't in that lobby: the host
 /// removed you. Their reason: X"), as the line the member reads; none when it is any other answer.
 fn removed_line(error: &str) -> Option<String> {
+    // (0.23.13) a lobby that starts by itself moved this member out (the server's auto.rs)
+    if error.contains("didn't press Ready in time") {
+        return Some("You were moved out of the lobby: you didn't press Ready in time.".to_string());
+    }
+    if error.contains("voted you out") {
+        return Some("You were moved out of the lobby: the other players voted for it.".to_string());
+    }
     if !error.contains("the host removed you") {
         return None;
     }
@@ -430,7 +437,7 @@ pub(crate) fn signed_call(root: &Path, method: &str, path: &str, body: Option<&V
 #[tauri::command]
 pub async fn online_lobbies(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    off(move || ok(signed_call(&root, "GET", "/api/v1/lobbies", None))).await
+    off(move || ok(signed_call(&root, "GET", "/api/v1/lobbies?auto=1", None))).await  // (0.23.13: with the lobbies that start by themselves)
 }
 
 /// (launcher 0.17) One open lobby's starts, options and mods, for the games list's details pane (server 0.7.1's
@@ -493,6 +500,55 @@ fn game_plan(root: &Path, config: &Value) -> Result<session::Plan, String> {
 // The lobby's start (the server's "launch"): this member's game, on a thread of its own (launcher/online session.rs
 // run_direct). The host's starts with the session it launched; a joiner's from the host's game.
 fn start_direct(root: &Path, online: &Online, lobby: Value) {
+    // (0.23.13) A lobby that starts by itself: nobody pressed Launch, so the one of its players who has the host's part has
+    // no game configuration yet. Their page makes it now from the lobby's setup, as it does when a host launches.
+    if lobby["auto"].is_object() {
+        let host = {
+            let mut s = online.inner.lock().unwrap();
+            match &mut s.member {
+                Some(m) if lobby["host_id"].as_i64() == m.me["id"].as_i64() => {
+                    m.session = None;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if host {
+            let (root, online) = (root.to_path_buf(), online.clone());
+            let _ = std::thread::Builder::new().name("sc64-online-setup".into()).spawn(move || {
+                ask_session(&online);
+                start_now(&root, &online, lobby);
+            });
+            return;
+        }
+    }
+    start_now(root, online, lobby)
+}
+
+/// (0.23.13) The launcher's window, for the one thing the page is asked for from here (ask_session): kept at the start.
+static WINDOW: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+pub fn window_is(app: tauri::AppHandle) {
+    let _ = WINDOW.set(app);
+}
+
+// The page asked for the game configuration of the lobby this launcher is in (ui/app.js autoSession; its answer is
+// online_session): a script run in it, not something it looks for, because the timers of a minimised window hardly run.
+fn ask_session(online: &Online) {
+    for i in 0..200 {
+        if i % 40 == 0 {
+            if let Some(w) = WINDOW.get().and_then(|a| tauri::Manager::get_webview_window(a, "main")) {
+                let _ = w.eval("window.autoSession && window.autoSession()");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if online.inner.lock().unwrap().member.as_ref().map_or(true, |m| m.session.is_some()) {
+            return;
+        }
+    }
+}
+
+fn start_now(root: &Path, online: &Online, lobby: Value) {
     let (ticket, me, game, session_text, own_resume) = {
         let s = online.inner.lock().unwrap();
         let Some(m) = &s.member else { return };
@@ -632,6 +688,7 @@ fn watch_lobby(root: PathBuf, online: Online, id: u64, mut after: u64, me: i64, 
                 }
             };
             let lobby = v["lobby"].clone();
+            let auto = lobby["auto"].is_object();  // (0.23.13: it starts by itself, nobody is its host)
             let mut launch = false;
             {
                 let mut s = online.inner.lock().unwrap();
@@ -643,10 +700,16 @@ fn watch_lobby(root: PathBuf, online: Online, id: u64, mut after: u64, me: i64, 
                         "chat" => chat_line(&mut s, "chat", name, text),
                         "joined" => chat_line(&mut s, "info", "", &format!("{} joined", name)),
                         "left" => chat_line(&mut s, "info", "", &format!("{} left", name)),
+                        "kicked" if auto => chat_line(&mut s, "info", "", &format!("{} was moved out", name)),
                         "kicked" => chat_line(&mut s, "info", "", &format!("{} was removed by the host", name)),
+                        "auto" => match text {
+                            "ready" => chat_line(&mut s, "info", "", "The game can begin: everyone press Ready."),
+                            "counts" => chat_line(&mut s, "info", "", "Everyone is ready: the game starts in a few seconds."),
+                            _ => chat_line(&mut s, "info", "", "Waiting for more players."),
+                        },
                         "launch" => {
                             launch = true;
-                            chat_line(&mut s, "info", "", "The host launched the game: starting it…");
+                            chat_line(&mut s, "info", "", if auto { "The game begins: starting it…" } else { "The host launched the game: starting it…" });
                         }
                         "cancelled" => {
                             s.notice = text.to_string();
@@ -676,7 +739,7 @@ fn watch_lobby(root: PathBuf, online: Online, id: u64, mut after: u64, me: i64, 
                 let gone = v["closed"].as_bool() == Some(true) || (!lobby.is_null() && !lobby["members"].as_array().map_or(false, |l| l.iter().any(|m| m["id"].as_i64() == Some(me))));
                 if gone {
                     if !lobby.is_null() && v["closed"].as_bool() != Some(true) {
-                        chat_line(&mut s, "warn", "", "The host removed you from the lobby.");
+                        chat_line(&mut s, "warn", "", if auto { "You were moved out of the lobby." } else { "The host removed you from the lobby." });
                     }
                     s.member = None;
                     if !s.running {
@@ -1126,6 +1189,32 @@ pub async fn online_kick(app: tauri::State<'_, App>, online: tauri::State<'_, On
     })()))
 }
 
+/// (0.23.13) The page's answer to ask_session: the game configuration of the lobby it is in, checked as a host's own is.
+#[tauri::command]
+pub async fn online_session(online: tauri::State<'_, Online>, session: String) -> Result<Value, String> {
+    if !session_ok(&session) {
+        return Ok(fail("The setup isn't a plain game configuration."));
+    }
+    let mut s = online.inner.lock().unwrap();
+    let mine = s.lobby.as_ref().map_or(false, |l| l["auto"].is_object());
+    if let Some(m) = s.member.as_mut().filter(|m| mine && m.session.is_none()) {
+        m.session = Some(session);
+    }
+    Ok(json!({ "ok": true }))
+}
+
+/// (0.23.13) A vote in a lobby that starts by itself: { "start": bool }, or { "out": user, "on": bool } (the server's auto.rs vote).
+#[tauri::command]
+pub async fn online_vote(app: tauri::State<'_, App>, online: tauri::State<'_, Online>, vote: Value) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    Ok(ok((|| {
+        let id = lobby_id(&online)?;
+        let answer = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/vote", id), Some(&vote))?;
+        keep_lobby(&online, &answer);
+        Ok(answer)
+    })()))
+}
+
 /// (U3, 2026-12-11) The host's draw at launch: the start positions (and with "Random map" the map) the page drew from the
 /// lobby's setup `op.rev`, sent as one change before the Launch (the server's lobby.rs draw: the host's alone, the
 /// setup's current rev, everyone Ready).
@@ -1491,6 +1580,8 @@ mod tests {
         assert_eq!(removed_line("You aren't in that lobby: the host removed you. Their reason: Too slow for us").as_deref(),
                    Some("The host removed you from the lobby. Their reason: Too slow for us"));
         assert_eq!(removed_line("You aren't in that lobby: the host removed you.").as_deref(), Some("The host removed you from the lobby."));
+        assert_eq!(removed_line("You aren't in that lobby: You didn't press Ready in time.").as_deref(), Some("You were moved out of the lobby: you didn't press Ready in time."));
+        assert_eq!(removed_line("You aren't in that lobby: The other players voted you out of this lobby.").as_deref(), Some("You were moved out of the lobby: the other players voted for it."));
         assert_eq!(removed_line("You aren't in that lobby: the host removed you. Their reason:   ").as_deref(), Some("The host removed you from the lobby."));
         assert_eq!(removed_line("You aren't in that lobby."), None);
         assert_eq!(removed_line("Please sign in again."), None);

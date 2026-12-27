@@ -25,6 +25,7 @@ mod diag;
 mod discord;
 mod extras;
 mod extras2;
+mod hotkeys;
 mod keyimport;
 mod loudmode;
 mod settingsbackup;
@@ -39,6 +40,7 @@ mod mapshare;
 mod oldgame;
 mod online;
 mod placegame;
+mod unitdb;
 mod units;
 mod upnp;
 mod vaultmods;
@@ -2099,6 +2101,57 @@ async fn unit_catalog(app: tauri::State<'_, App>, mods: Vec<String>) -> Result<V
     Ok(json!({ "ok": true, "units": units }))
 }
 
+// [unitdb] 0.23.13: the Unit database page's numbers (unitdb.rs), each unit with its icon's address over sc64cache when there is one
+#[tauri::command]
+async fn unit_table(app: tauri::State<'_, App>, engine: String) -> Result<Value, String> {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let Some((folder, _)) = find_game(Some(&root)) else { return fail("The game's folder was not found.") };
+        let Some(m) = find_engine(&root, &engine) else { return fail("The game is not installed.") };
+        // (the menu's start: its program, its init file and the files written before it, as launch does)
+        let p = match plan(&Base::now(&root), &m, "menu", &json!({ "engine": engine })) {
+            Ok(p) => p,
+            Err(e) => return fail(e),
+        };
+        if !p.program.is_file() {
+            return fail(format!("RF-501|The program to start is not there: {}", p.program.display()));
+        }
+        for (path, text) in &p.writes {
+            if let Some(d) = path.parent() {
+                let _ = fs::create_dir_all(d);
+            }
+            if fs::read_to_string(path).map_or(true, |t| t != *text) && fs::write(path, text).is_err() {
+                return fail(format!("Could not write {}", path.display()));
+            }
+        }
+        let Some(init) = p.args.iter().position(|a| a == "--init").and_then(|i| p.args.get(i + 1)).cloned() else { return fail("The game's start is not known.") };
+        let cwd = if p.cwd.is_dir() { p.cwd.clone() } else { root.clone() };
+        let cache = root.join("launcher").join("cache");
+        let g = unitdb::Game { program: p.program.clone(), init, cwd, env: p.env.clone(), folder: folder.clone() };
+        let mut t = match unitdb::table(&g, &cache) {
+            Ok(t) => t,
+            Err(e) => {
+                diag::log(&root, &format!("unit table: {}", e));
+                return fail(e);
+            }
+        };
+        let dir = cache.join("units");
+        let ids: std::collections::BTreeSet<String> =
+            ["reforged", "vanilla"].iter().flat_map(|m| t[*m].as_array().into_iter().flatten()).filter_map(|u| u["id"].as_str().map(unitdb::icon_of)).collect();
+        units::icons(&folder, &dir, ids.iter().map(|s| s.as_str()));
+        for mode in ["reforged", "vanilla"] {
+            for u in t[mode].as_array_mut().into_iter().flatten() {
+                let icon = u["id"].as_str().map(unitdb::icon_of).filter(|i| i.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') && dir.join(format!("{}.png", i)).is_file());
+                u["icon"] = icon.map(|i| json!(format!("http://{}.localhost/units/{}.png", CACHE_SCHEME, i))).unwrap_or(Value::Null);
+            }
+        }
+        t["ok"] = json!(true);
+        t
+    })
+    .await
+    .unwrap_or_else(|e| fail(e.to_string())))
+}
+
 #[tauri::command]
 async fn refresh_maps(app: tauri::State<'_, App>) -> Result<Value, String> {
     let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
@@ -3002,6 +3055,10 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(App { root })
         .manage(online::Online::default())
+        .setup(|app| {
+            online::window_is(app.handle().clone());  // (0.23.13: a lobby that starts by itself asks the page for its setup)
+            Ok(())
+        })
         .register_uri_scheme_protocol(CACHE_SCHEME, move |_ctx, request| serve_cache(cache.as_deref(), request.uri().path()))
         .invoke_handler(tauri::generate_handler![install, set_game_dir, game_browse, engines, maps, replays, launch, launch_preview, logs, read_log,
                                                  mods, set_mod, set_muted, ui_lang, set_lang, open_folder, open_link, refresh_maps, maps_check, faction_logos, unit_catalog,
@@ -3010,7 +3067,7 @@ fn main() {
                                                  online::online_info, online::server_route, online::server_route_set, online::online_signup, online::online_signin, online::online_signout,
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
                                                  online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
-                                                 online::online_change, online::online_chat, online::online_launch, online::online_kick, online::online_draw,
+                                                 online::online_change, online::online_chat, online::online_launch, online::online_kick, online::online_vote, online::online_session, online::online_draw,
                                                  online::online_resume, loudmode::loud_status, loudmode::loud_set_dir, loudmode::loud_browse, loudmode::loud_fingerprint, loudmode::loud_maps,
                                                  online::update_check, online::update_install,
                                                  extras::online_me, extras::online_players, extras::online_player, extras::online_games,
@@ -3022,7 +3079,7 @@ fn main() {
                                                  extras2::online_password, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
-                                                 keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
+                                                 hotkeys::hotkeys_read, hotkeys::hotkeys_save, unit_table, keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
                                                  settingsbackup::settings_backup, settingsbackup::settings_restore_preview, settingsbackup::settings_restore_apply,
                                                  mods_hidden, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,

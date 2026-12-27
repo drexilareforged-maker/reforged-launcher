@@ -344,13 +344,30 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-96", build: "b2fc8f09", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-99", build: "95bb2307", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-27", title: "Game ui-99 · launcher 0.23.13", items: [
+      "Two games are always open and start by themselves: no host needed. Join, press Ready when it is full, and it begins. With fewer players you can vote to start.",
+      "A new lobby page: the players on the left, a large chat in the middle, the map and the rules on the right.",
+      "Library > Units: every unit with its numbers, Reforged and Vanilla side by side.",
+      "A Hotkeys page: see and change every key in the launcher.",
+      "Explosions light up the ground and the units around them, and artillery shells flash where they land.",
+      "Engineers repair units that are moving, and hold Alt in the reclaim box to take only trees, only rocks or only wrecks.",
+      "Small comforts: healing speed beside the health, a green frame on automatic overcharge, extractors snap to free deposits from further away.",
+    ] },
+    { date: "2026-12-27", title: "Game ui-98", items: [
+      "A broken mod no longer stops the game from starting: it is left out of the interface and the screen names it.",
+      "Reforged Survival: first boss in round 7 on Ranked and Hard, shorter breaks from round 5, mixed waves.",
+      "Campaign: a factory placed on a destroyed factory is rebuilt from the wreck. Range circles show the real reach.",
+    ] },
+    { date: "2026-12-26", title: "Game ui-97", items: [
+      "LOUD's AI plays more like it does in LOUD: its ships go out, and its mass goes into more factories.",
+    ] },
     { date: "2026-12-26", title: "Game ui-96 · launcher 0.23.12", items: [
       "Watch on a replay from another game version now plays it on that version, so it goes as it was played. For replays from ui-95 on.",
       "LOUD's AI: every AI now builds its own gateways, support commanders and experimentals; before, allied AIs held each other back.",
@@ -463,7 +480,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.12",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.13",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

@@ -259,7 +259,9 @@ mod tests {
         let value = |text: &str, name: &str| text.lines().filter_map(crate::reg_line).find(|(n, _)| n == name).map(|(_, v)| v);
         // before: reg.exe's text lost the Cyrillic name (question marks, or the OEM code page's bytes read as UTF-8)
         let old = old_reg_query(&[&key, "/v", "Personal"]).unwrap();
-        assert_ne!(value(&old, "Personal").as_deref(), Some(docs), "reg.exe's text kept it (this PC's OEM code page has Cyrillic?)");
+        // (0.23.13: said, not demanded: whether reg.exe keeps the name depends on the PC and the shell the tests run in, not on
+        // our code; on 2026-12-27 it printed UTF-8 on the PC where it had lost the name before, and the checks below never ran)
+        if value(&old, "Personal").as_deref() == Some(docs) { eprintln!("note: reg.exe's own text kept the Cyrillic name here"); }
         // now: exact, one value, the whole key, and a key below it (/s)
         assert_eq!(value(&query(&[&key, "/v", "Personal"]).unwrap(), "Personal").as_deref(), Some(docs));
         let all = query(&[&key]).unwrap();

@@ -16,6 +16,7 @@ window.Survival = (() => {
   const SINCE = 76;                       // the first game build that has the mode
   const MAP = "reforged_survival_crater"; // the map's name in the vault, without its version
   const KEY_FACTION = "sc64.rsurv.faction";
+  const KEY_COLOUR = "sc64.rsurv.colour"; // [surv47] (a player: his icons were hard to see on blue ground)
   const KEY_PRACTICE = "sc64.rsurv.practice";  // (0.23.1: the Practice difficulty last started on this tab; the footer Play uses it)
 
   const st = {
@@ -40,7 +41,7 @@ window.Survival = (() => {
   // The words this file writes in English: ru.json must have each. PATTERNS: the ones with a number or a name in them.
   const WORDS = [
     "Reforged Survival", "Hold the dome against waves that grow every round. One player, one commander, no allies.",
-    "Play", "Play Ranked", "Practice", "Easy", "Hard", "Weekly challenge", "Ranked", "Faction", "Random", "UEF", "Aeon", "Cybran", "Seraphim",
+    "Play", "Play Ranked", "Practice", "Easy", "Hard", "Weekly challenge", "Ranked", "Faction", "Colour", "Random", "UEF", "Aeon", "Cybran", "Seraphim",
     "Everyone plays the same waves this week: the same seed, any faction. Your result goes on the boards with its replay.",
     "Not ranked and nothing is sent. The waves follow how you are doing: softer on Easy, harder on Hard. Strategic missiles are allowed.",
     "A new seed every Monday at 00:00 UTC.", "Seed", "Week", "Players",
@@ -100,6 +101,10 @@ window.Survival = (() => {
   };
   const faction = () => { try { const v = parseInt(localStorage.getItem(KEY_FACTION), 10); return v >= 0 && v <= 4 ? v : 0; } catch { return 0; } };
   const setFaction = (n) => { try { localStorage.setItem(KEY_FACTION, String(n)); } catch { /* private mode */ } };
+  // the player's colour: one of the Skirmish page's first twelve; the enemy takes the first other one
+  const colourList = () => (H.defaultColors || [1, 2]).slice(0, 12);
+  const colour = () => { const l = colourList(); try { const v = parseInt(localStorage.getItem(KEY_COLOUR), 10); return l.includes(v) ? v : l[0]; } catch { return l[0]; } };
+  const setColour = (n) => { try { localStorage.setItem(KEY_COLOUR, String(n)); } catch { /* private mode */ } };
   const lastPractice = () => { try { return localStorage.getItem(KEY_PRACTICE) === "hard" ? "hard" : "easy"; } catch { return "easy"; } };
   const setPractice = (m) => { try { localStorage.setItem(KEY_PRACTICE, m === "hard" ? "hard" : "easy"); } catch { /* private mode */ } };
   const FACTIONS = [[0, "Random"], [1, "UEF"], [2, "Aeon"], [3, "Cybran"], [4, "Seraphim"]];
@@ -228,10 +233,10 @@ window.Survival = (() => {
       Victory: "demoralization", CheatsEnabled: "false", UnitCap: "1000",
     });
     delete options.RestrictedCategories;
-    const colours = H.defaultColors || [1, 2];
+    const mine = colour(), theirs = colourList().find((c) => c !== mine);
     const slots = [
-      { spot: 1, kind: "human", ai: "easy", faction: faction(), team: 0, color: colours[0] },
-      { spot: 2, kind: "ai", ai: "easy", faction: 3, team: 0, color: colours[1] },
+      { spot: 1, kind: "human", ai: "easy", faction: faction(), team: 0, color: mine },
+      { spot: 2, kind: "ai", ai: "easy", faction: 3, team: 0, color: theirs },
     ];
     const e = H.engineOf();
     const config = { map: map.folder, playerName: H.S.playerName, slots, options, fullscreen: H.S.fullscreen, size: H.S.size, engine: H.S.engine, kind: H.launchKind(e), mods: [] };
@@ -309,12 +314,15 @@ window.Survival = (() => {
       ? `<div class="rs-row"><button type="button" class="btn primary" data-rs="getmap" ${st.installing ? "disabled" : ""}>${T(st.installing ? "Getting the map…" : "Get the map from the vault")}</button></div>${st.installError ? note(st.installError, "bad") : ""}`
       : note("Sign in to get the map from the vault, or put it in your maps folder by hand.")) : "";
     const facSeg = `<div class="rs-fac"><span class="lbl">${T("Faction")}</span><div class="seg" id="rsFaction">${FACTIONS.map(([n, name]) => `<button type="button" data-rs="faction" data-n="${n}" class="${faction() === n ? "on" : ""}">${T(name)}</button>`).join("")}</div></div>`;
+    const paint = (window.LAUNCHER_DATA || {}).colors || [];
+    const colourRow = `<div class="rs-fac"><span class="lbl">${T("Colour")}</span>${colourList().map((c) => `<button type="button" class="swatch" data-rs="colour" data-n="${c}" aria-pressed="${colour() === c}" title="${T("Colour")} ${c}" style="background:${paint[c - 1] || "#888"};${colour() === c ? "outline:2px solid #fff;outline-offset:2px" : "opacity:.75"}"></button>`).join("")}</div>`;
     const startingNote = st.busy ? note("Starting…") : "";
     const offer = rankedWhy && JSON.stringify(rankedWhy) !== JSON.stringify(practiceWhy);
     const server = st.unavailable ? "" : st.seedError && signedIn() ? `<div class="rs-row"><button type="button" class="btn tiny" data-rs="refresh">${T("Try again")}</button></div>` : "";
     return `<div class="panel rs-play"><div class="panel-head"><span class="panel-title">${T("Play")}</span><button type="button" class="btn tiny ghost" data-rs="refresh" ${st.loading ? "disabled" : ""}>${T("Refresh")}</button></div>
       <div class="panel-body">
         ${facSeg}
+        ${colourRow}
         <div class="rs-mode"><div class="rs-mode-head"><b>${T("Weekly challenge")}</b><span class="tag mag">${T("Ranked")}</span></div>
           <p class="muted">${T("Everyone plays the same waves this week: the same seed, any faction. Your result goes on the boards with its replay.")}</p>
           ${facts}<p class="faint rs-small">${T("A new seed every Monday at 00:00 UTC.")}</p>
@@ -421,6 +429,7 @@ window.Survival = (() => {
     else if (a === "dockplay") dockPlay();
     else if (a === "getmap") installMap();
     else if (a === "faction") { setFaction(+t.dataset.n); H.render(); }
+    else if (a === "colour") { setColour(+t.dataset.n); H.render(); }
     else if (a === "tab") { st.tab = t.dataset.tab === "all" ? "all" : "week"; H.render(); }
     else if (a === "refresh") refresh(false);
     else if (a === "signin") H.go("multiplayer");
