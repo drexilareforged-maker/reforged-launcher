@@ -344,13 +344,23 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-99", build: "95bb2307", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-100", build: "05fd5082", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-27", title: "Game ui-100 · launcher 0.23.14", items: [
+      "The lobby: the players are the big part of the page now. Each row has its team, and a button to add, close or take out; drag a row to move a player or an AI. The chat is a small window beside them.",
+      "Flags beside the names, if you want one: choose yours in Settings.",
+      "Replays as cards with the map, both teams, flags and ratings. Click one for everything about that game; who won stays hidden until you ask.",
+      "The ping in the lobby is now the one you will have in the game.",
+      "The original look: shields no longer turn the screen white. Smooth shores from far away.",
+      "Shots, engine glows and the glow under hovering units sit where they belong.",
+      "Survival: very high scores are saved, waves no longer land on cliffs, and stuck enemies no longer hold up a round.",
+      "The speed keys work again after loading a saved game.",
+    ] },
     { date: "2026-12-27", title: "Game ui-99 · launcher 0.23.13", items: [
       "Two games are always open and start by themselves: no host needed. Join, press Ready when it is full, and it begins. With fewer players you can vote to start.",
       "A new lobby page: the players on the left, a large chat in the middle, the map and the rules on the right.",
@@ -480,7 +490,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.13",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.14",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -615,6 +625,10 @@ window.LAUNCHER_DATA = {
     // (2026-12-08: the Fatboy model's maker agreed to its publication with credit to mochegonni)
     { title: "Art", lines: [
       ["The Fatboy model", "mochegonni: the new model of the UEF's Fatboy, in the game (Options, Video, Fatboy Model) and as the hologram on the home page. Thank you!"],
+    ] },
+    // (0.23.14: the flags beside players' names)
+    { title: "Flags", lines: [
+      ["country-flag-icons", "catamphetamine and contributors, MIT licence: the flags beside players' names."],
     ] },
     // (2026-12-09 night: the mod vault's first mod, MIT; its readme's credits)
     { title: "Mods in the vault", lines: [

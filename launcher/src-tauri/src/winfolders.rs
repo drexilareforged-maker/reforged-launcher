@@ -197,6 +197,31 @@ pub fn query(args: &[&str]) -> Option<String> {
     }
 }
 
+/// The country in Windows' own settings (Region: Control Panel\\International\\Geo, Name), two small letters; None when it has
+/// none, or names a region larger than a country (its numbers, as 001). (launcher 0.23.14)
+pub fn country() -> Option<String> {
+    #[cfg(windows)]
+    {
+        let key = open(sys::HKEY_CURRENT_USER, "Control Panel\\International\\Geo")?;
+        two_letters(&read_value(&key, "Name")?.1)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn two_letters(s: &str) -> Option<String> {
+    let c = s.trim().trim_end_matches('\0').to_ascii_lowercase();
+    (c.len() == 2 && c.bytes().all(|b| b.is_ascii_lowercase())).then_some(c)
+}
+
+#[test]
+fn a_country_is_two_letters() {
+    assert_eq!(two_letters("DE\0"), Some("de".into()));
+    assert!(two_letters("001").is_none() && two_letters("").is_none() && two_letters("Germany").is_none());
+}
+
 /// The player's Documents folder as the shell has it (OneDrive may hold it, in any language), in full.
 pub fn documents() -> Option<PathBuf> {
     #[cfg(windows)]

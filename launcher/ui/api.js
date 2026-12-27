@@ -175,6 +175,9 @@ window.Api = (() => {
     serverRouteSet: (mode) => invoke("server_route_set", { mode }),
     onlineSettings: () => invoke("online_settings"),  // (replays1: the account's sharing choice, server 0.8.1)
     onlineSettingsSet: (shareReplays) => invoke("online_settings_set", { shareReplays: !!shareReplays }),
+    onlineFlagSet: (country) => invoke("online_settings_set", { country }),  // (the flag beside one's name: two letters, "" for none; server 0.9.4)
+    windowsCountry: () => invoke("windows_country"),  // (Windows' own region setting, only to offer that flag first)
+    onlineReplayAbout: (id) => invoke("online_replay_about", { id }),  // (what a replay's file says of its game; server 0.9.4)
     onlineReport: (name, reason) => invoke("online_report", { name, reason }),
     onlineAdmin: (action, body) => invoke("online_admin", { action, body: body || {} }),
     onlineNotice: () => invoke("online_notice"),

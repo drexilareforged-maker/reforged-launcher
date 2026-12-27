@@ -1625,14 +1625,14 @@ tr.rs-gap td { text-align: center; color: var(--text-3); letter-spacing: 0.3em; 
 @media (max-width: 1100px) { .ud-body.open { grid-template-columns: minmax(0, 1fr); } .ud-body.open .ud-card { order: -1; position: static; max-height: none; } }
 /* (0.23.13) The lobby: the players at the left, one row each; the chat in the middle; the map, the
    rules at a glance and the other games at the right. In a window too narrow for three, the map and rules go under the chat. */
-.lobby.l9 { display: grid; grid-template-columns: 292px minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+.lobby.l9 { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
 .l9 > *, .l9-mid > *, .l9-side > * { min-width: 0; }
 .l9-mid, .l9-side { display: grid; gap: 14px; align-content: start; min-width: 0; }
 .l9 .panel-body { padding: 12px 14px 14px; }
-.l9 .lobby-teams { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.l9 .lobby-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 22px; }
 .l9 .lt-col, .l9 .lobby-teams > .lt-col:only-child { display: block; }
 .l9 .lt-col .pt-head, .l9 .lt-open .pt-head { margin: 0 0 4px; color: var(--mag); }
-.lr-list { display: grid; }
+.lr-list { display: grid; align-content: start; }
 .lr { min-width: 0; padding: 0 6px; border-top: 1px solid var(--line); }
 .lr:last-child { border-bottom: 1px solid var(--line); }
 .lr-main { display: flex; align-items: center; gap: 7px; min-height: 34px; min-width: 0; }
@@ -1668,7 +1668,7 @@ button.lr-more:hover, .lr.shown button.lr-more { color: var(--cyan); }
 .lr .ls-need { padding: 0 0 7px 21px; }
 .l9 .lt-open { margin-top: 12px; }
 .l9 .lobby-chat .panel-body { display: flex; flex-direction: column; }
-.l9 .lobby-chat .chat-log { height: clamp(300px, calc(100vh - 452px), 900px); font-size: 14px; }
+.l9 .lobby-chat .chat-log { height: clamp(110px, calc(100vh - 730px), 320px); font-size: 13px; }
 .l9 .lobby-map .map-spots { max-width: none; }
 .l9 .lobby-map .spot-name { display: none; }
 .l9 .lobby-map .spot-mark:hover .spot-name, .l9 .lobby-map .spot-mark.hover .spot-name { display: block; }
@@ -1681,17 +1681,120 @@ button.lr-more:hover, .lr.shown button.lr-more { color: var(--cyan); }
 .lg-row.auto, .gcard.auto { border-left: 3px solid var(--mag); }
 /* (a low window: the map smaller and its description as the title's tooltip, so that the rules stand beside the chat as in the draft) */
 @media (max-height: 1000px) {
-  @container page (min-width: 1041px) {
-    .l9 .lobby-map .map-spots { max-width: 212px; margin: 0 auto; }
+  @container page (min-width: 861px) {
+    .l9 .lobby-map .map-spots { max-width: 200px; margin: 0 auto; }
     .l9 .lobby-desc.of-map, .l9 .spot-hint:not(.now) { display: none; }
   }
 }
 @container page (max-width: 1040px) {
-  .lobby.l9 { grid-template-columns: 292px minmax(0, 1fr); }
+  .lobby.l9 { grid-template-columns: minmax(0, 1fr) 250px; }
+}
+@container page (max-width: 860px) {
+  .lobby.l9 { grid-template-columns: minmax(0, 1fr); }
   .l9-side { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
 }
 @container page (max-width: 640px) {
   .lobby.l9 { grid-template-columns: minmax(0, 1fr); }
-  .l9 .lobby-chat .chat-log { height: 300px; }
   .l9 .lobby-opts .lo-list { columns: 1; }
+}
+
+/* ---- launcher 0.23.14: flags beside names; the replays as cards, and the window on one replay ---- */
+.flag { width: 18px; height: 12px; object-fit: cover; vertical-align: -1px; margin-right: 6px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16); }
+.flag-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--line-2); border-left: 3px solid var(--mag); background: var(--bg-1); font-size: 13px; }
+.flag-ask > span:first-child { flex: 1 1 320px; }
+.rp-seg button { padding: 3px 10px; font-size: 12px; }
+.rp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 12px; }
+.rcard { display: grid; grid-template-columns: 124px minmax(0, 1fr); border: 1px solid var(--line); background: var(--bg-1); cursor: pointer; min-width: 0; transition: border-color 0.12s, background 0.12s; }
+.rcard:hover, .rcard:focus-within { border-color: var(--cyan-2); background: linear-gradient(180deg, rgba(63, 140, 255, 0.08), var(--bg-1)); }
+.rc-map { position: relative; min-height: 124px; background: var(--bg-3); border-right: 1px solid var(--line); overflow: hidden; }
+.rc-map img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.rc-map .gc-noimg { position: absolute; inset: 0; }
+.rc-map .gc-mapname { padding: 16px 8px 5px; font-size: 11px; }
+.rc-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; min-width: 0; }
+.rc-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rc-title { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: 600 15px var(--font-head); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-title:hover { color: var(--cyan); }
+.rc-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; flex: 1; align-content: start; }
+.rc-side { min-width: 0; }
+.rc-t { font: 600 10px var(--font-head); letter-spacing: 0.16em; text-transform: uppercase; color: var(--mag); margin-bottom: 2px; }
+.rc-p { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.6; min-width: 0; }
+.rc-p .pt-fac { width: 16px; height: 16px; font-size: 9px; flex: none; }
+.rc-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-r { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.rc-more { font-size: 12px; }
+.rc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 11.5px; color: var(--text-3); }
+.rc-foot .rp-tag { margin: 0; }
+.rc-foot .tag { font-size: 9.5px; padding: 1px 6px; }
+.bigmap-in.rw { width: min(860px, 94vw); max-height: 92vh; padding: 0; gap: 0; grid-template-rows: auto minmax(0, 1fr); }
+.rw-head { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; gap: 16px; padding: 16px; border-bottom: 1px solid var(--line); background: var(--bg-2); }
+.rw-map { position: relative; width: 132px; height: 132px; background: var(--bg-3); border: 1px solid var(--line-2); overflow: hidden; }
+.rw-map img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rw-title h2 { margin: 0 0 4px; font: 600 21px/1.2 var(--font-head); overflow-wrap: anywhere; }
+.rw-close { align-self: start; }
+.rw-body { padding: 14px 16px 16px; overflow-y: auto; min-height: 0; }
+.rw-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 16px; margin: 0 0 14px; }
+.rw-facts dt { font: 600 10px var(--font-head); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
+.rw-facts dd { margin: 2px 0 0; font-size: 13.5px; }
+.rw-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 24px; margin-bottom: 10px; }
+.rw-spot { flex: none; width: 52px; text-align: right; font-size: 11.5px; }
+.rw-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 24px; }
+@media (max-width: 1000px) { .rp-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- launcher 0.23.14: the lobby's players large, what the host does on each row, a row dragged; the chat small, over the map ---- */
+.l9 .lobby-armies .panel-body { container: armies / inline-size; }
+.l9 .lt-col:only-child .lr-list, .l9 .lt-open .lr-list { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 22px; }
+.lr-list > .lr { border-bottom: 1px solid var(--line); margin-top: -1px; }
+.lr-main { min-height: 38px; }
+.lr[data-lgrab] .lr-main { cursor: grab; user-select: none; touch-action: none; }
+.lr[data-lgrab]:hover { background: rgba(63, 140, 255, 0.07); }
+.lr-grip { flex: none; width: 8px; height: 16px; opacity: 0.55; background: radial-gradient(circle, var(--text-3) 1.2px, transparent 1.6px) 0 0 / 4px 5px; }
+.lr[data-lgrab]:hover .lr-grip { opacity: 1; }
+.lr-grip.none { visibility: hidden; }
+.lr-fac { flex: none; display: inline-flex; padding: 0; border: 0; background: none; cursor: pointer; }
+.lr-fac:hover .pt-fac { outline: 1px solid var(--cyan); }
+.lr .lr-team { flex: none; width: 44px; padding: 3px 4px; font-size: 13px; }
+.lr .btn.tiny { flex: none; }
+.lr-rate, .lr-ms { flex: none; font-size: 12.5px; white-space: nowrap; }
+b.lr-rate { color: var(--mag); font-weight: 600; }
+.lr-x { flex: none; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; background: none; color: var(--text-3); font-size: 17px; line-height: 1; cursor: pointer; }
+.lr-x:hover, .lr-x:focus-visible { color: var(--text); border-color: var(--warn); background: rgba(255, 170, 40, 0.14); }
+.lr-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 2px 0 8px 36px; }
+.lr-edit .lr-kick { flex: 1 1 100%; }
+.lr-edit .lr-pick { display: flex; align-items: center; gap: 8px; }
+.lt-new { display: none; }
+.lobby.grabbing .lt-new { display: inline; }
+.lobby.grabbing [data-ldropteam] { padding-left: 8px; outline: 1px dashed var(--mag); color: var(--mag); }
+.lt-new { font-size: 12px; line-height: 1.2; padding-right: 8px; }
+.lobby.grabbing [data-ldropteam].drop { background: rgba(255, 170, 40, 0.2); outline-style: solid; }
+.lobby.grabbing .lr.drop { background: rgba(63, 140, 255, 0.2); box-shadow: inset 0 0 0 1px var(--cyan); }
+.lr.grabbed { position: relative; z-index: 20; pointer-events: none; background: var(--bg-3); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--cyan); opacity: 0.94; }
+.l9 .lobby-chat .lobby-say input { padding: 6px 8px; font-size: 13px; }
+.l9 .lobby-chat .lobby-say .btn { padding: 6px 10px; }
+/* (two columns of rows in a usual window: what a press on the faction or on the x opens too makes room for the names) */
+@container armies (max-width: 800px) {
+  .lr-ms, .lr-more.extra, .lr-grip.none, .lr.open .swatch.none { display: none; }
+  .lr-main { gap: 5px; }
+  .lr .lr-team { width: 40px; }
+  .lr-main:has(.lr-slow) .lr-rate { display: none; }
+}
+@container armies (max-width: 690px) {
+  .lr .lr-grip { display: none; }
+  .lr { padding: 0 4px; }
+  .lr .lr-team { width: 38px; }
+}
+/* (open starts: never so narrow that "Open" cannot be read) */
+.l9 .lr.open .ls-name { min-width: 92px; }
+.l9 .lr-main select { padding-left: 5px; padding-right: 4px; }
+@container armies (min-width: 900px) { .l9 .lt-col:only-child .lr-list, .l9 .lt-open .lr-list { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); } }
+/* (a player's name beside a flag: the name is what is cut short, never the whole) */
+.lr .ls-who:not(.ai):has(> .flag) { display: flex; align-items: center; }
+.lr .ls-who > .flag { flex: none; }
+.lr .ls-who > .cn { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* (a large window: the map and the chat side by side, both whole) */
+@container page (min-width: 1400px) {
+  .lobby.l9 { grid-template-columns: minmax(0, 1fr) 640px; }
+  .l9-side { grid-template-columns: minmax(0, 1fr) 300px; }
+  .l9-side > * { grid-column: 1; }
+  .l9-side > .lobby-chat { grid-column: 2; grid-row: 1 / span 8; align-self: start; }
+  .l9 .lobby-chat .chat-log { height: clamp(200px, calc(100vh - 560px), 520px); }
 }

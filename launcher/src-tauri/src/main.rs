@@ -3071,7 +3071,7 @@ fn main() {
                                                  online::online_resume, loudmode::loud_status, loudmode::loud_set_dir, loudmode::loud_browse, loudmode::loud_fingerprint, loudmode::loud_maps,
                                                  online::update_check, online::update_install,
                                                  extras::online_me, extras::online_players, extras::online_player, extras::online_games,
-                                                 extras::online_replay_search, extras::online_settings, extras::online_settings_set, extras::online_report, extras::online_admin, extras::online_notice,
+                                                 extras::online_replay_search, extras::online_settings, extras::online_settings_set, extras::windows_country, extras::online_replay_about, extras::online_report, extras::online_admin, extras::online_notice,
                                                  extras::online_status, extras::online_live, extras::online_live_watch, extras::online_live_state,
                                                  extras::online_live_stop, extras::net_test, extras::vault_maps, extras::vault_map_get,
                                                  extras::vault_map_preview, extras::vault_map_share, extras::mod_install, extras::mod_remove,

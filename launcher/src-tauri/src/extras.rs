@@ -89,9 +89,35 @@ pub async fn online_settings(app: tauri::State<'_, App>) -> Result<Value, String
 
 /// (replays1) Share this account's online games' replays, and watching them live, with every signed-in player, or not
 #[tauri::command]
-pub async fn online_settings_set(app: tauri::State<'_, App>, share_replays: bool) -> Result<Value, String> {
+pub async fn online_settings_set(app: tauri::State<'_, App>, share_replays: Option<bool>, country: Option<String>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    crate::online::off(move || ok(signed_call(&root, "PUT", "/api/v1/me/settings", Some(&json!({ "share_replays": share_replays}))))).await
+    crate::online::off(move || ok(signed_call(&root, "PUT", "/api/v1/me/settings", Some(&settings_body(share_replays, country))))).await
+}
+
+/// Only what is changed is named (server 0.9.4: the flag shown beside the name too; an older server knows share_replays alone)
+fn settings_body(share_replays: Option<bool>, country: Option<String>) -> Value {
+    let mut b = json!({});
+    if let Some(on) = share_replays {
+        b["share_replays"] = json!(on);
+    }
+    if let Some(c) = country {
+        b["country"] = json!(c);
+    }
+    b
+}
+
+/// The country in Windows' own settings (Region), two letters, "" when it says none: the flag offered first. It stays on this
+/// PC until the player chooses to show a flag.
+#[tauri::command]
+pub fn windows_country() -> String {
+    crate::winfolders::country().unwrap_or_default()
+}
+
+/// What an online replay's file says of its game (its options, mods, armies), without fetching the file (server 0.9.4)
+#[tauri::command]
+pub async fn online_replay_about(app: tauri::State<'_, App>, id: i64) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    crate::online::off(move || ok(signed_call(&root, "GET", &format!("/api/v1/replays/{}/about", id), None))).await
 }
 
 #[tauri::command]
@@ -670,6 +696,13 @@ mod tests {
         assert!(safe_entry("Map/Map.scmap") && safe_entry("Map/sub/x.lua"));
         assert!(!safe_entry("../evil") && !safe_entry("Map/../../x") && !safe_entry("/abs") && !safe_entry("C:/x"));
         assert_eq!(q("a b/c"), "a%20b%2Fc");
+    }
+
+    #[test]
+    fn a_setting_names_only_itself() {
+        assert_eq!(settings_body(Some(false), None), json!({ "share_replays": false }), "as every launcher before asked");
+        assert_eq!(settings_body(None, Some("de".into())), json!({ "country": "de" }));
+        assert_eq!(settings_body(None, Some(String::new())), json!({ "country": "" }), "no flag is a choice too");
     }
 
     #[test]
