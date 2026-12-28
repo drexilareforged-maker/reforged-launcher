@@ -344,13 +344,23 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-100", build: "05fd5082", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-101", build: "614b6e90", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-27", title: "Game ui-101 · launcher 0.23.15", items: [
+      "Fog of war: units on radar no longer give away their size, and the ground no longer shows where an enemy has built.",
+      "The two games that start by themselves now play with full share, 1,500 units per player, normal speed and hidden enemy scores.",
+      "Hosting: a new lobby starts with the settings, mods and starts of your last one.",
+      "When two players drop out of an online game, both can come back at the same time.",
+      "Shots no longer show as solid white or blue bars when Texture Detail is below High.",
+      "A campaign saved in an older version can be continued with that version.",
+      "Transports: the ferry works again, and several groups load at the same time.",
+      "Factories on wheels, tracks and water have a place in the factory list.",
+    ] },
     { date: "2026-12-27", title: "Game ui-100 · launcher 0.23.14", items: [
       "The lobby: the players are the big part of the page now. Each row has its team, and a button to add, close or take out; drag a row to move a player or an AI. The chat is a small window beside them.",
       "Flags beside the names, if you want one: choose yours in Settings.",
@@ -490,7 +500,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.14",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.15",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

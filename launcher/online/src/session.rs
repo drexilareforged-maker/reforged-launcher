@@ -944,6 +944,20 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                         }
                     }
                 }
+                // (TODO 174, 0.23.15) this player is coming back too and their game is still starting: the other is named to it with the rest
+                // (ReforgedRejoin above). Before, the news was lost: the two games never linked, and the battle stood still for everyone
+                "rejoin" if rejoining => {
+                    let (id, name) = (e["user"]["id"].as_i64().unwrap_or(-1), e["user"]["name"].as_str().unwrap_or("A player").to_string());
+                    if id >= 0 && id != me_id {
+                        members.insert(id, name.clone());
+                        gone.remove(&id);
+                        if let Some(s) = &seal {
+                            refresh_seal(api, token, lobby_id, s, say);
+                        }
+                        let _ = link.peer_port(id);
+                        say(&format!("{} is coming back into the battle too", name));
+                    }
+                }
                 "left" | "kicked" => {
                     let name = e["user"]["name"].as_str().unwrap_or("A player");
                     if let Some(id) = e["user"]["id"].as_i64() {

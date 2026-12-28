@@ -6,6 +6,11 @@
 //     nothing of it. It is started for a replay only (main.rs plan, "game_build"), with a copy of the player's settings
 //     (releases/watch/Game.prefs), so an older version never writes into the player's own.
 //   - The last KEEP builds used are kept, older ones removed.
+// [oldsave] (TODO 183, 2026-12-27; two players: a campaign saved before an update went another way after it, the commander dead while
+// it loaded) A saved game is the game's record so far, played again up to its end, so it needs the rules it was played with. It is
+// continued with the version that wrote it, in the same way, with two differences: it uses the player's own settings (the campaign's
+// progress is in them), and a version whose rules are the installed game's needs no other program (its data/same_rules.txt, one build
+// a line). The game's own Load window asks through SC64_REOPEN (`reopen_watch`).
 use crate::online::{self, Online};
 use crate::App;
 use sc64_online::update;
@@ -118,12 +123,16 @@ pub async fn replay_game(app: tauri::State<'_, App>, online: tauri::State<'_, On
 }
 
 fn replay_game_now(root: &Path, online: &Online, file: &Path, get: bool) -> Result<Value, String> {
-    let is_replay = file.extension().map(|e| e.eq_ignore_ascii_case("SCFAReplay")).unwrap_or(false);
-    let about = if is_replay { crate::replay_about(file) } else { Value::Null };
+    let kind = |x: &str| file.extension().map(|e| e.eq_ignore_ascii_case(x)).unwrap_or(false);
+    let is_save = kind("SCFASaveGame");
+    let about = if is_save || kind("SCFAReplay") { crate::replay_about(file) } else { Value::Null };
     let build = about["build"].as_str().unwrap_or("").to_string();
     let mine = online::game_version(root);
     if !build_ok(&build) || build == mine || mine.is_empty() {
         return Ok(json!({ "build": "" }));
+    }
+    if is_save && same_rules(root, &build) {
+        return Ok(json!({ "build": "", "same": build }));
     }
     if !whole(&folder(root, &build), &build) {
         if !get {
@@ -139,29 +148,63 @@ fn replay_game_now(root: &Path, online: &Online, file: &Path, get: bool) -> Resu
         let zip = online::download_checked(root, online, &routes, first, &e)?;
         place(root, &zip, &e)?;
         let _ = fs::remove_file(&zip);
-        crate::diag::log(root, &format!("game version {} fetched for a replay", build));
+        crate::diag::log(root, &format!("game version {} fetched for a {}", build, if is_save { "saved game" } else { "replay" }));
     }
     let _ = fs::write(folder(root, &build).join(USED), "used by the launcher to watch replays of this version\n");
     tidy(root, &build);
-    copy_settings(root);
+    if !is_save {
+        copy_settings(root);
+    }
     Ok(json!({ "build": build, "ready": true }))
 }
 
-/// The manifest `m` as it starts that build for a replay (main.rs plan): its program and files from releases/watch/<build>
-pub(crate) fn manifest_for(root: &Path, m: &Value, build: &str) -> Result<Value, String> {
+/// Has that build the rules of the installed game, so that its saves go on the same here? (The installed build says so itself.)
+fn same_rules(root: &Path, build: &str) -> bool {
+    let f = root.join("releases").join("play").join("data").join("same_rules.txt");
+    fs::read_to_string(f).map(|t| t.lines().map(str::trim).any(|l| l == build)).unwrap_or(false)
+}
+
+/// The file in which a game asks for a saved game to be opened with another version (SC64_REOPEN)
+pub(crate) fn reopen_file(root: &Path) -> PathBuf {
+    root.join("launcher").join("cache").join("reopen.json")
+}
+
+/// Waits while this install's game runs, then { file } when it asked for a saved game to be opened (the game's Load window), {} when
+/// it did not. The file is taken: it counts once.
+#[tauri::command]
+pub async fn reopen_watch(app: tauri::State<'_, App>) -> Result<Value, String> {
+    let root = online::root_of(&app)?;
+    online::off(move || {
+        let file = reopen_file(&root);
+        let mut away = 0;
+        while away < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(if file.is_file() { 500 } else { 2000 }));
+            away = if crate::own_game_running(&root).is_some() { 0 } else { away + 1 };
+        }
+        let asked = fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+        let _ = fs::remove_file(&file);
+        json!({ "ok": true, "file": asked["save"].as_str().unwrap_or("") })
+    }).await
+}
+
+/// The manifest `m` as it starts that build for a replay or a saved game (`kind`: main.rs plan, "replay" or "continue"): its program
+/// and files from releases/watch/<build>
+pub(crate) fn manifest_for(root: &Path, m: &Value, build: &str, kind: &str) -> Result<Value, String> {
     if !build_ok(build) || !whole(&folder(root, build), build) {
-        return Err(format!("RF-501|The game version {} of this replay is not on this PC.", build));
+        return Err(format!("RF-501|The game version {} of this {} is not on this PC.", build, if kind == "continue" { "saved game" } else { "replay" }));
     }
+    let launch = format!("/launch/{}", kind);
     let play = "{project}/releases/play/";
     let mut out = m.clone();
-    for part in ["/exe", "/launch/replay"] {
+    for part in ["/exe", launch.as_str()] {
         let text = m.pointer(part).ok_or("no such launch")?.to_string();
         if !text.contains(play) {
             return Err("Only the installed game's replays can be watched with an older version.".into());
         }
         *out.pointer_mut(part).ok_or("no such launch")? = serde_json::from_str(&text.replace(play, &format!("{{project}}/releases/watch/{}/", build))).map_err(|e| e.to_string())?;
     }
-    if let Some(args) = out.pointer_mut("/launch/replay/args").and_then(Value::as_array_mut) {
+    // (a saved game goes on with the player's own settings)
+    if let Some(args) = out.pointer_mut("/launch/replay/args").and_then(Value::as_array_mut).filter(|_| kind == "replay") {
         for a in ["--prefs", "{project}/releases/watch/Game.prefs", "--import-prefs", "none"] {
             args.push(json!(a));
         }
@@ -211,18 +254,18 @@ mod tests {
         let root = std::env::temp_dir().join(format!("sc64-oldgame-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let m: Value = serde_json::from_str(include_str!("../../engines/fa-remaster-fork.json")).unwrap();
-        assert!(manifest_for(&root, &m, "ui-95").is_err(), "not here");
+        assert!(manifest_for(&root, &m, "ui-95", "replay").is_err(), "not here");
         build_at(&folder(&root, "ui-95"), "ui-95");
-        let o = manifest_for(&root, &m, "ui-95").unwrap();
+        let o = manifest_for(&root, &m, "ui-95", "replay").unwrap();
         assert_eq!(o["exe"], "{project}/releases/watch/ui-95/build-ui/moho64ui.exe");
         let args = o["launch"]["replay"].to_string();
         assert!(args.contains("releases/watch/ui-95/init_play.lua") && args.contains("releases/watch/Game.prefs") && !args.contains("releases/play/"), "{}", args);
         assert_eq!(o["launch"]["online"], m["launch"]["online"], "nothing else changed");
         // a folder whose build is another, or that lost its program, is not used
         build_at(&folder(&root, "ui-94"), "ui-93");
-        assert!(manifest_for(&root, &m, "ui-94").is_err());
+        assert!(manifest_for(&root, &m, "ui-94", "replay").is_err());
         fs::remove_file(folder(&root, "ui-95").join("build-ui/moho64ui.exe")).unwrap();
-        assert!(manifest_for(&root, &m, "ui-95").is_err());
+        assert!(manifest_for(&root, &m, "ui-95", "replay").is_err());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -260,6 +303,6 @@ mod tests {
         let t = std::time::Instant::now();
         println!("again: {} in {:.1} s", replay_game_now(&root, &online, &file, true).unwrap(), t.elapsed().as_secs_f32());
         let m: Value = serde_json::from_str(include_str!("../../engines/fa-remaster-fork.json")).unwrap();
-        println!("exe: {}", manifest_for(&root, &m, got["build"].as_str().unwrap()).unwrap()["exe"]);
+        println!("exe: {}", manifest_for(&root, &m, got["build"].as_str().unwrap(), "replay").unwrap()["exe"]);
     }
 }

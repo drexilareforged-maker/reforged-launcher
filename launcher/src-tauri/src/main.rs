@@ -1297,10 +1297,10 @@ fn inside(root: &Path, p: &Path) -> bool {
 
 fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan, String> {
     // ([oldgame] TODO 97) a replay of another game version, started with that version
-    let old = if kind_name == "replay" { str_of(config, "game_build") } else { "" };
+    let old = if matches!(kind_name, "replay" | "continue") { str_of(config, "game_build") } else { "" };
     if !old.is_empty() {
-        let m = oldgame::manifest_for(&base.root, m, old)?;
-        return plan(base, &m, kind_name, &json!({ "engine": config["engine"], "kind": config["kind"], "replay": config["replay"], "live": config["live"],
+        let m = oldgame::manifest_for(&base.root, m, old, kind_name)?;
+        return plan(base, &m, kind_name, &json!({ "engine": config["engine"], "kind": config["kind"], "replay": config["replay"], "save": config["save"], "live": config["live"],
                                                   "fullscreen": config["fullscreen"], "size": config["size"] }));
     }
     let name = str_of(m, "name").to_string();
@@ -1933,6 +1933,9 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     }
     let mut cmd = Command::new(&p.program);
     cmd.args(&p.args).args(&p.tail).envs(p.env.iter().map(|(k, x)| (k.as_str(), x.as_str()))).current_dir(&p.cwd);
+    // ([oldsave]) where the game's Load window asks for a saved game to be opened with the version that wrote it
+    let _ = fs::remove_file(oldgame::reopen_file(&root));
+    cmd.env("SC64_REOPEN", oldgame::reopen_file(&root)).env("SC64_LAUNCHER_PID", std::process::id().to_string());
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     cmd.creation_flags(DETACHED_PROCESS);
@@ -3075,7 +3078,7 @@ fn main() {
                                                  extras::online_status, extras::online_live, extras::online_live_watch, extras::online_live_state,
                                                  extras::online_live_stop, extras::net_test, extras::vault_maps, extras::vault_map_get,
                                                  extras::vault_map_preview, extras::vault_map_share, extras::mod_install, extras::mod_remove,
-                                                 extras::replay_setup, oldgame::replay_game, discord::discord_state, discord::discord_set, discord::discord_activity,
+                                                 extras::replay_setup, oldgame::replay_game, oldgame::reopen_watch, discord::discord_state, discord::discord_set, discord::discord_activity,
                                                  extras2::online_password, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,

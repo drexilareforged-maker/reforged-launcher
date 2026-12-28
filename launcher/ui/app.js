@@ -222,6 +222,43 @@
   // left out and the game plays as it always did; an online lobby never shows it and a host's setup never carries it.
   // (loudonline: `seats`, when given, are the lobby's seats: an option marked `needsAI` goes along only while a seat has that AI)
   const offlineOnly = (options, seats) => { const o = Object.assign({}, options); D.options.forEach((x) => { if (x.skirmishOnly || (seats && x.needsAI && !seats.some((s) => s.kind === "ai" && s.ai === x.needsAI))) delete o[x.key]; }); return o; };
+  // (TODO 175, 0.23.15, a player: "lobby settings don't get saved. I have to set everything up again after every game") The last lobby this
+  // player hosted is kept as it was changed there (its options, mods and starts), and the next one starts as it was; the host's form lets them
+  // start from the Skirmish page instead. Not kept: a playground's lobby, a resumed game's, one that starts by itself.
+  const hostLast = () => { const h = store.get("hostLast", null); return h && h.options && Array.isArray(h.slots) ? h : null; };
+  const hostFromLast = () => !!hostLast() && store.get("hostFrom", "last") !== "skirmish";
+  function hostKeep(l) {
+    const st = l && l.setup;
+    if (!st || !st.options || l.host_id !== (S.online || {}).me || l.auto || st.resume || S.hostPg) return;
+    store.set("hostLast", { map: st.map, options: st.options, mods: (st.mods || []).map((x) => x.uid),
+      slots: st.slots.map((x) => ({ kind: x.kind === "player" ? (x.user === S.online.me ? "human" : "open") : x.kind, ai: x.ai || "", faction: x.faction || 0, team: x.team || 0, color: x.color || 0 })) });
+  }
+  // The setup a new lobby starts with: { options, mods, slots } for the map picked
+  function hostSetup() {
+    const h = hostFromLast() ? hostLast() : null, m = mapOf(S.map), sp = mapSpec(m);
+    if (!h) {
+      // (the lobby starts as the Skirmish page is set: its map, options, mods and starts, the player in theirs; flow fields, 2026-12-09: offlineOnly,
+      // the Skirmish page's options without the Skirmish-only ones)
+      const seats = S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color }));
+      const options = Object.assign(offlineOnly(S.options, seats), mapOptValues(m));
+      // (TODO 189: the first lobby hides the enemies' scores, as most hosts want it; its host changes that in the lobby, and it stays so)
+      if (!hostLast() && optList(options.ReforgedMode).some((o) => o.key === "ReforgedScores")) options.ReforgedScores = "team";
+      return { options, mods: modsOn().map(lobbyModEntry), slots: seats };
+    }
+    const mode = h.options.ReforgedMode, ais = aiList(mode, true);
+    const slots = Array.from({ length: Math.max(2, (m || {}).players || 8) }, (_, i) => Object.assign({ kind: "open", ai: "", faction: 0, team: 0, color: 0 }, h.slots[i] || {}));
+    // (a map with fewer starts: the host, if theirs is gone, takes the first)
+    if (h.slots.some((x) => x.kind === "human") && !slots.some((x) => x.kind === "human")) slots[0].kind = "human";
+    slots.forEach((x) => {
+      if (x.kind === "human") x.faction = myFaction();
+      if (x.kind === "ai") { x.ai = onlineAI(nowAI(x.ai)); if (!ais.some((a) => a.key === x.ai)) x.ai = vanillaAI[x.ai] && isVanilla(mode) ? vanillaAI[x.ai] : defaultAI(mode); }
+    });
+    const options = {};
+    optList(mode).forEach((o) => { const v = h.options[o.key]; options[o.key] = optValues(o, mode, true).some(([k]) => k === String(v)) ? String(v) : o.def; });
+    if (h.options.RestrictedCategories) options.RestrictedCategories = h.options.RestrictedCategories;
+    if (sp) Object.assign(options, MapOpts.values(sp, mapOptKey({ folder: h.map }) === mapOptKey(m) ? h.options : mapOptNow(m)));
+    return { options: offlineOnly(options, slots), mods: h.mods.map((u) => S.mods.find((x) => x.uid === u && !x.builtin && !x.ui_only && x.info)).filter(Boolean).map(lobbyModEntry), slots };
+  }
   const skirmishOptions = () => {
     const offered = new Set(optList(S.options.ReforgedMode).map((x) => x.key));
     const o = Object.assign({}, S.options);
@@ -803,8 +840,9 @@
   async function continueSave(file) {  // (a saved game: the engine's "continue" launch, its --load)
     const r = ours(S.saves).find((x) => x.file === file);
     if (!r) return;
-    const res = await Api.launch({ engine: r.engine, kind: "continue", save: r.file, fullscreen: S.fullscreen, size: S.size });
-    toast(res.ok ? `Continuing ${r.name}: it catches up first…` : "Could not continue it: " + plainError(res.error, "try again in a moment."), res.ok ? 3200 : 6000);
+    const build = await gameForReplay(r.file, true);  // ([oldsave] the version that wrote it)
+    const res = await Api.launch({ engine: r.engine, kind: "continue", save: r.file, game_build: build, fullscreen: S.fullscreen, size: S.size });
+    toast(res.ok ? (build ? `Continuing ${r.name} with game version ${build}, which saved it: it catches up first…` : `Continuing ${r.name}: it catches up first…`) : "Could not continue it: " + plainError(res.error, "try again in a moment."), res.ok ? 3200 : 6000);
   }
   // (U2, 2026-12-11: size, official or custom, old versions hidden)
   // A custom map's folder "name.v0003": its name and its version. The newest version of a name is the one kept when old versions
@@ -1476,10 +1514,15 @@
     // (the field being typed in keeps its focus and cursor when the page is drawn again: searches draw as you type)
     const a = document.activeElement;
     const typing = a && a.id && view.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) ? [a.id, a.selectionStart, a.selectionEnd] : null;
+    // (TODO 170) what a player has typed in the sign-in and sign-up fields stays when the page is drawn again (the end of the first
+    // game download drew it, and the form was empty)
+    const signFields = ["onName", "onPass", "onInvite", "onNewName", "onNewPass", "onCode"], typedIn = {};
+    if (same && S.view === "multiplayer") for (const id of signFields) { const i = document.getElementById(id); if (i && i.value) typedIn[id] = i.value; }
     view.innerHTML = (S.notice ? `<div class="notice-bar"><b>Server notice</b> <span data-no-i18n>${esc(S.notice.line || S.notice.text || "")}</span></div>` : "") + views[S.view]();
     const holoSlot = view.querySelector(".uh-slot");
     if (holoSlot) holoSlot.replaceWith(holoUnit());
     holoPlay();
+    for (const [id, value] of Object.entries(typedIn)) { const i = document.getElementById(id); if (i && !i.value) i.value = value; }
     if (typing) { const n = document.getElementById(typing[0]); if (n) { n.focus(); try { n.setSelectionRange(typing[1], typing[2]); } catch { /* not a text field */ } } }
     view.scrollTop = same ? top : 0;
     if (same) restoreScrolls(view, inner);
@@ -1744,6 +1787,7 @@
     if (t.id === "onJoinCode") return onlineDo({ code: ($("#onCode") ? $("#onCode").value.trim() : "") });
     if (t.dataset.joinlobby !== undefined) return onlineDo({ id: +t.dataset.joinlobby });
     if (t.dataset.rejoin !== undefined) return onlineDo({ rejoin: +t.dataset.rejoin });
+    if (t.dataset.hostfrom) { store.set("hostFrom", t.dataset.hostfrom); return drawOnline(true); }
     if (t.dataset.lock !== undefined) { S.hostLocked = t.dataset.lock === "1"; store.set("hostLocked", S.hostLocked); return drawOnline(true); }
     if (t.dataset.vault !== undefined) return watchVault(+t.dataset.vault);
     if (t.dataset.rpclose) { S.rp = null; return render(); }
@@ -2690,7 +2734,12 @@
   async function lobbyChange(op, mine) {
     const r = await Api.onlineChange(op, mine);
     if (!r.ok) toast(plainError(r.error, "That didn't work."), 6000);
-    else if (r.lobby && S.online) { S.online.lobby = r.lobby; autoSync(); }
+    else if (r.lobby && S.online) {
+      S.online.lobby = r.lobby;
+      hostKeep(r.lobby);
+      if (op.map && lobbyHost() && !S.hostPg && mapOf(op.map)) { S.map = op.map; store.set("map", S.map); }  // (TODO 175: the next lobby is on it too)
+      autoSync();
+    }
     if (S.view === "multiplayer") render();
   }
   // (0.23.14) "Add AI": the kind of the last AI in this lobby, else the list's first
@@ -2826,7 +2875,7 @@
     if (isGen(l.setup.map) && Api.mapgenUsed) Api.mapgenUsed(l.setup.map).catch(() => {});  // ([mapgen] 0.19.0)
     const r = await Api.onlineLaunch(session, l.setup.rev);
     if (!r.ok) toast(plainError(r.error, "Not launched."), 8000);
-    else toast("Launching: every player's game starts…", 4000);
+    else { hostKeep(l); toast("Launching: every player's game starts…", 4000); }
     refreshOnline(true);
   }
 
@@ -2914,7 +2963,7 @@
   function hostState() {
     if (S.lobbiesError) return { off: true, why: "The game server can't be reached: hosting waits until it answers" };
     if (!ready(onlineEngine())) return { off: true, why: "The game isn't ready on this PC yet: press Continue below" };
-    return { off: false, why: "Host a game: set up as your Skirmish page, changed in the lobby" };
+    return { off: false, why: hostFromLast() ? "Host a game: set up as your last lobby, changed in the lobby" : "Host a game: set up as your Skirmish page, changed in the lobby" };
   }
   function mpPageHtml() {
     const o = S.online;
@@ -3197,13 +3246,15 @@
   }
   function hostFormHtml() {
     const o = S.online, m = mapOf(S.map), ok = ready(onlineEngine());
-    const armies = (S.slots || []).filter(isArmy).length, ais = (S.slots || []).filter((s) => s.kind === "ai").length;
+    const last = hostFromLast(), seats = last ? hostSetup().slots : S.slots || [];
+    const armies = seats.filter((s) => s.kind === "human" || s.kind === "ai").length, ais = seats.filter((s) => s.kind === "ai").length;
     return `<div class="panel-head"><span class="panel-title">Host a game</span><button type="button" class="btn ghost tiny" id="mpHostClose">Close</button></div>
       <div class="panel-body host-form">
         <label class="lbl" for="onGameName">Name</label><input type="text" id="onGameName" placeholder="${esc(o.user)}'s game" value="${esc(S.hostName)}" maxlength="40">
         <div class="lbl">Who can join</div><div class="seg"><button type="button" data-lock="0" class="${S.hostLocked ? "" : "on"}" title="In the games list: anyone signed in can join">Open</button><button type="button" data-lock="1" class="${S.hostLocked ? "on" : ""}" title="Not in the list: joined only with its code">Locked with a code</button></div>
+        ${hostLast() ? `<div class="lbl">Settings from</div><div class="seg"><button type="button" data-hostfrom="last" class="${last ? "on" : ""}" title="The options, mods and starts of the last game you hosted">My last lobby</button><button type="button" data-hostfrom="skirmish" class="${last ? "" : "on"}" title="The options, mods and starts of your Skirmish page">Skirmish page</button></div>` : ""}
         <div class="host-map">${m && m.preview ? `<img src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<span class="gc-noimg"></span>`}<div><div class="lbl">Map</div><b>${esc(m ? m.name : S.map)}</b>
-          <div class="faint" style="font-size:12.5px; margin-top:3px">${armies} armies, ${ais} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.</div>
+          <div class="faint" style="font-size:12.5px; margin-top:3px">${last ? `${armies} armies, ${ais} of them AI, as in your last lobby. Change the map and the armies in the lobby.` : `${armies} armies, ${ais} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.`}</div>
           <button type="button" class="btn tiny ${S.hostMaps ? "primary" : ""}" id="hostMaps" aria-expanded="${!!S.hostMaps}" style="margin-top:6px">${S.hostMaps ? "Close the maps" : "Change map"}</button></div></div>
         ${hostMapsHtml()}
         <button type="button" class="btn primary" id="onHost" ${ok ? "" : "disabled"}>Host</button>
@@ -3451,7 +3502,7 @@
       const pg = what.playground;
       r = await Api.onlineHost(Object.assign({ name: pg.name, map: pg.map, locked: false, spots: pg.spots,
         setup: { options: offlineOnly(pg.options), mods: [], slots: pg.slots }, faction: myFaction() }, game));
-      if (r && r.ok) { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; go("multiplayer"); }
+      if (r && r.ok) { S.hostPg = true; S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; go("multiplayer"); }
     } else if (what === "host" || what === "hostAnyway") {
       // (launcher 0.12.0: the connection tested first, unless it was in the last ten minutes; a poor one is said, with
       // Host anyway)
@@ -3465,14 +3516,12 @@
         return toast("Your connection tested poor: see why above, or press Host anyway.", 7000);
       }
       S.hostCheck = false;
-      // (the lobby starts as the Skirmish page is set: its map, options, mods and starts, the player in theirs)
       S.hostName = val("#onGameName"); store.set("hostName", S.hostName);
       fitSlots();
-      // (flow fields, 2026-12-09: offlineOnly, the Skirmish page's options without the Skirmish-only ones)
-      const seats = S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color }));
-      const setup = { options: Object.assign(offlineOnly(S.options, seats), mapOptValues(mapOf(S.map))), mods: modsOn().map(lobbyModEntry), slots: seats };
+      const setup = hostSetup();
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
+      if (r && r.ok) S.hostPg = false;
     } else if (what.rejoin !== undefined) {  // (0.13.0: back into a battle under way)
       toast("Back into the battle: your game catches up, then you play on…", 6000);
       r = await Api.onlineRejoin(what.rejoin, game);
@@ -5244,16 +5293,17 @@
   // ([oldgame] TODO 97, part 3) The game version this replay is to be watched with: "" the installed one. A replay of another
   // version gets that version, fetched once by itself (about 45 MB; the last few are kept). With automatic downloads off, or
   // when it can't be had, the installed one plays it as before, and that is said.
-  async function gameForReplay(file) {
+  async function gameForReplay(file, save) {
     if (!Api.replayGame) return "";
     let r = await Api.replayGame(file, false).catch(() => null);
     if (!r || !r.ok || !r.build || r.ready) return (r && r.ok && r.ready && r.build) || "";
     const build = r.build;
     if (!window.CVault || CVault.state.auto) {
-      r = await toastWhile(() => `This replay is from game version ${build}. Getting that version to watch it…${S.online && S.online.progress ? ` ${S.online.progress}` : ""}`, Api.replayGame(file, true).catch((e) => ({ ok: false, error: String(e) })));
+      r = await toastWhile(() => `${save ? `This game was saved with version ${build}. Getting that version to continue it…` : `This replay is from game version ${build}. Getting that version to watch it…`}${S.online && S.online.progress ? ` ${S.online.progress}` : ""}`, Api.replayGame(file, true).catch((e) => ({ ok: false, error: String(e) })));
       if (r.ok && r.ready) return build;
     }
-    toast(`This replay is from game version ${build}, which isn't on this PC. It opens with your version and can go differently from how the game went.`, 9000);
+    toast(save ? `This game was saved with version ${build}, which isn't on this PC. It opens with your version and can go differently from what you played.`
+      : `This replay is from game version ${build}, which isn't on this PC. It opens with your version and can go differently from how the game went.`, 9000);
     await new Promise((done) => setTimeout(done, 2500));  // (read before "Opening…" takes its place)
     return "";
   }
@@ -5923,6 +5973,7 @@
         if (coded(r.error)) { S.launchError = r.error; S.lastLaunch = again; Problems.raise(r.error, "launch", { retry: again }); drawDock(); }
       } else if (r && r.ok && !r.preview) {
         S.lastLaunch = again;
+        reopenLater();
         Api.launchWatch().then((w) => {
           if (!w || !w.verdict) return;
           S.launchError = w.verdict;
@@ -5933,6 +5984,21 @@
       }
       return r;
     };
+  }
+  // ([oldsave]) The game's Load window, asked for a save another version wrote, closes the game and leaves the save's name: it is
+  // continued here with that version. One look at a time, until the game has ended.
+  let reopening = false;
+  async function reopenLater() {
+    if (reopening || !Api.reopenWatch) return;
+    reopening = true;
+    const r = await Api.reopenWatch().catch(() => null);
+    reopening = false;
+    if (!r || !r.ok || !r.file) return;
+    if (Api.saves) S.saves = await Api.saves().catch(() => S.saves);
+    const same = (a, b) => String(a).replace(/\//g, "\\").toLowerCase() === String(b).replace(/\//g, "\\").toLowerCase();
+    const save = ours(S.saves).find((x) => same(x.file, r.file));
+    if (save) continueSave(save.file);
+    else toast("The saved game the game asked for wasn't found. Continue it on the Replays page.", 7000);
   }
   // ---- updates for an installed copy: the dock says so, with Continue ----
   // (0.18.3: "Checking for the game…" while it runs; a failure kept in S.updateError with its code, shown in the dock
