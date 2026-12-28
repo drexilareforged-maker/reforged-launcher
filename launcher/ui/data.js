@@ -24,6 +24,9 @@ window.LAUNCHER_DATA = {
     "#e80a0a", "#006400", "#131cd3", "#daa520", "#a7a7a7", "#2f4f4f", "#202020", "#4d0505", "#2e8b57", "#8a2be2",
     "#f07818", "#20b8e0", "#e040a0", "#f0e040", "#f4f4f4", "#8b5a2b", "#8ce03c", "#1a2a6c", "#188c8c", "#b48ce8",
   ],
+  // (TODO 192, 0.23.16) Colours no player is offered any more, by number: 7, black (nothing can be seen on it). It keeps its place in the
+  // list, because saved setups, replays, older launchers and the game count by it: whoever has it is shown with it.
+  colorsOut: [7],
 
   // AIPersonality keys: the Reforged AI, ours (the fork's ui/data/reforged/ai.lua; Extreme is in its code, not
   // offered), then the original game's own AIs (its own keys: every game build plays them). The classic ones were
@@ -344,20 +347,27 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-101", build: "614b6e90", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-102", build: "0a204f28", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
-    { date: "2026-12-27", title: "Game ui-101 · launcher 0.23.15", items: [
+    { date: "2026-12-27", title: "Game ui-102 · launcher 0.23.16", items: [
+      "Making a lobby: all your maps with search, filters and the map generator, and the options, teams and mods, on one page. It starts with the settings of your last lobby.",
+      "When two players drop out of an online game, both can come back at the same time.",
+      "Mod Vault > Installed: switch your mods on and off there. Mods made for another client that do not work here are marked, with the reason.",
+      "Percival, Brick, Salvation and every experimental have map icons of their own.",
+      "Selected ships and flying planes show their selection frame.",
+      "Saved games load faster, and a campaign saved in an older version can be continued with that version.",
+      "LOUD's AI builds its shipyard even where its naval base lies close to the edge of the map.",
+      "Black is no longer offered as a player colour: it was hard to see.",
+    ] },
+    { date: "2026-12-27", title: "Game ui-101", items: [
       "Fog of war: units on radar no longer give away their size, and the ground no longer shows where an enemy has built.",
       "The two games that start by themselves now play with full share, 1,500 units per player, normal speed and hidden enemy scores.",
-      "Hosting: a new lobby starts with the settings, mods and starts of your last one.",
-      "When two players drop out of an online game, both can come back at the same time.",
       "Shots no longer show as solid white or blue bars when Texture Detail is below High.",
-      "A campaign saved in an older version can be continued with that version.",
       "Transports: the ferry works again, and several groups load at the same time.",
       "Factories on wheels, tracks and water have a place in the factory list.",
     ] },
@@ -500,7 +510,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.15",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.16",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

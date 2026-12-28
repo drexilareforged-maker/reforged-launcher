@@ -58,8 +58,8 @@
     if (el) el.remove();
   }
   // (new armies' colours, the original game's ten first, LAUNCHER_DATA.colors: blue, red, green, gold, violet, sea green,
-  // ...; then the free ones, ours among them)
-  const DEFAULT_COLORS = [3, 1, 2, 4, 10, 9, 5, 8, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+  // ...; then the free ones, ours among them; TODO 192: black, 7, last: only when all the others are taken)
+  const DEFAULT_COLORS = [3, 1, 2, 4, 10, 9, 5, 8, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 7];
   const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", units: "Units", survival: "Reforged Survival", loud: "LOUD mode", settings: "Settings", hotkeys: "Hotkeys", about: "About", patch: "Patch notes", credits: "Credits" };
   // The one engine games start on (requested: the engine fixed, with no choice offered): our own build.
   // There is no picker; other manifests (a developer's PC has some) are never offered.
@@ -242,7 +242,7 @@
       const seats = S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color }));
       const options = Object.assign(offlineOnly(S.options, seats), mapOptValues(m));
       // (TODO 189: the first lobby hides the enemies' scores, as most hosts want it; its host changes that in the lobby, and it stays so)
-      if (!hostLast() && optList(options.ReforgedMode).some((o) => o.key === "ReforgedScores")) options.ReforgedScores = "team";
+      if (!hostLast() && optList(options.ReforgedMode).some((o) => o.key === "ReforgedScores")) options.ReforgedScores = S.hostScores || "team";
       return { options, mods: modsOn().map(lobbyModEntry), slots: seats };
     }
     const mode = h.options.ReforgedMode, ais = aiList(mode, true);
@@ -257,7 +257,33 @@
     optList(mode).forEach((o) => { const v = h.options[o.key]; options[o.key] = optValues(o, mode, true).some(([k]) => k === String(v)) ? String(v) : o.def; });
     if (h.options.RestrictedCategories) options.RestrictedCategories = h.options.RestrictedCategories;
     if (sp) Object.assign(options, MapOpts.values(sp, mapOptKey({ folder: h.map }) === mapOptKey(m) ? h.options : mapOptNow(m)));
-    return { options: offlineOnly(options, slots), mods: h.mods.map((u) => S.mods.find((x) => x.uid === u && !x.builtin && !x.ui_only && x.info)).filter(Boolean).map(lobbyModEntry), slots };
+    return { options: offlineOnly(options, slots), mods: h.mods.map((u) => S.mods.find((x) => x.uid === u && !x.builtin && !x.ui_only && x.info && (!x.broken || x.enabled))).filter(Boolean).map(lobbyModEntry), slots };
+  }
+  // (TODO 187, 0.23.16) The page a lobby is made on changes that setup before there is a lobby: the last lobby's, as it is kept, or the
+  // Skirmish page's own, whichever the host starts from. { options: { key: value }, teams: { start: team }, mods: [uid] }
+  const hosting = () => S.view === "multiplayer" && !!S.mpHost && !inLobby() && S.mp.tab === "custom" && !!(S.online && S.online.user);
+  function hostChange(c) {
+    const h = hostFromLast() ? hostLast() : null;
+    if (h) {
+      Object.assign(h.options, c.options || {});
+      if (c.teams) hostSetup().slots.forEach((x, i) => { h.slots[i] = Object.assign({}, x, h.slots[i] || {}, i + 1 in c.teams ? { team: c.teams[i + 1] } : {}); });
+      if (c.mods) h.mods = c.mods;
+      store.set("hostLast", h);
+    } else {
+      for (const [k, v] of Object.entries(c.options || {})) {
+        if (k === "ReforgedScores" && !hostLast()) S.hostScores = v;  // (TODO 189's first choice for a first lobby gives way to theirs)
+        S.options[k] = v;
+        if (k === "ReforgedMode" && isVanilla(v)) S.slots.forEach((x) => { if (x.kind === "ai" && vanillaAI[x.ai]) x.ai = vanillaAI[x.ai]; });
+      }
+      if (c.teams) S.slots.forEach((x) => { if (x.spot in c.teams) x.team = c.teams[x.spot]; });
+      save();
+    }
+    render();
+  }
+  async function hostMod(uid, on) {
+    if (!hostFromLast()) return toggleMod(uid, on);  // (the Skirmish page's own mods)
+    hostChange({ mods: hostLast().mods.filter((x) => x !== uid).concat(on ? [uid] : []) });
+    drawMods();
   }
   const skirmishOptions = () => {
     const offered = new Set(optList(S.options.ReforgedMode).map((x) => x.key));
@@ -526,15 +552,7 @@
         <button class="btn" id="openMods" title="The mods in this battle">Mods${modsOn().length ? ` · ${modsOn().length} on` : ""}</button>`)}
       ${campaignPanel()}
       <div class="play">
-        <div class="panel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="row" style="gap:10px">${genButton("play")}<span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></span></div>
-          <div class="panel-body">
-            <div class="filters">
-              <input type="search" autocomplete="off" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
-              <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
-              ${mapFilterHtml()}
-            </div>
-            <div class="map-grid">${maps.map((x) => mapCard(x)).join("") || noMapHtml()}</div>${typeNotes()}
-          </div></div>
+        <div class="panel">${mapPickHtml("play", maps)}</div>
         <div style="display:grid; gap:16px">
           <div class="panel"><div class="setup-top">
             ${m && !m.preview ? `<div><div class="map-spots gen-noimg"><span>${m.hidden ? "Hidden until the battle" : "No preview"}</span></div></div>` /* [mapgen] (a blind generated map has none) */ : m ? `<div><div class="map-spots"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${spotMarkers(m)}</div>
@@ -916,13 +934,23 @@
     const m = pick(list.length > 1 ? list.filter((x) => x.folder !== S.map) : list);
     S.map = m.folder; fitSlots(); save();
     toast(`Map: ${m.name}`, 2500);
-    return S.view === "play" ? render() : go("play");
+    return S.view === "play" || hosting() ? render() : go("play");
   }
   // (attr: what a click does: data-map picks it for Skirmish, data-lmap for an online lobby's host)
   function mapCard(m, picked = S.map, attr = "data-map") {
     return `<button class="map-card ${m.folder === picked ? "sel" : ""}" ${attr}="${esc(m.folder)}" title="${esc(m.name)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
       <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}${mapType(m) !== "standard" ? ` · <span class="kind-tag" data-kind="${esc(mapType(m))}">${esc(typeName(mapType(m)))}</span>` : ""}</div></div></button>`;
+  }
+  // (TODO 187, 0.23.16) The map chooser, one for the Skirmish page ("play"), a lobby ("lobby") and the page a lobby is made on ("host"): the
+  // generator's button, the search and the filters, and every map that matches them
+  const mapGridHtml = (maps, picked, attr) => maps.map((x) => mapCard(x, picked, attr)).join("") || noMapHtml();
+  function mapPickHtml(where, maps, picked = S.map, attr = "data-map") {
+    return `<div class="panel-head"><span class="panel-title">Choose a map</span><span class="row" style="gap:10px">${genButton(where)}<span class="faint" style="font-size:12px" id="mapCount">${maps.length} of ${listedMaps().length}</span></span></div>
+      <div class="panel-body"><div class="filters"><input type="search" autocomplete="off" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}" aria-label="Search maps">
+          <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
+          ${mapFilterHtml()}</div>
+        <div class="map-grid ${where === "play" ? "" : "lobby-map-grid"}" id="mapGrid">${mapGridHtml(maps, picked, attr)}</div><div id="mapNotes">${typeNotes()}</div></div>`;
   }
   // The start positions on the map preview (the map catalog's start markers, in the order the engine hands armies
   // to the players). Row i of the armies table is start position i + 1. A map's preview is square: a map that is not
@@ -1087,11 +1115,12 @@
   }
   async function toggleRestrict(key) {
     const lobby = S.view === "multiplayer" && inLobby();
-    const now = lobby ? (S.online.lobby.setup.options || {}).RestrictedCategories : S.options.RestrictedCategories;
+    const now = umNow();
     const on = new Set(window.UnitMgr.keys(now));
     if (on.has(key)) on.delete(key); else on.add(key);
     const value = window.UnitMgr.join(on);
     if (lobby) return lobbyChange({ options: { RestrictedCategories: value || null } }, false);
+    if (hosting()) return hostChange({ options: { RestrictedCategories: value } });
     S.options.RestrictedCategories = value;
     save();
     render();
@@ -1102,10 +1131,11 @@
   // the launcher, src/units.rs; Reforged's own from data.js). Its own window (#unitsDialog), drawn apart from the page,
   // so a lobby's updates leave it as it is. Skirmish's choice and the host's are a draft until OK (Reset clears it,
   // Cancel or Escape leaves the game's list as it was); the other players and watchers see the lobby's list, Close only.
-  const umWhere = () => (S.view === "multiplayer" && inLobby() ? "lobby" : "skirmish");
-  const umNow = () => (umWhere() === "lobby" ? (S.online.lobby.setup.options || {}).RestrictedCategories : S.options.RestrictedCategories);
+  const umWhere = () => (S.view === "multiplayer" && inLobby() ? "lobby" : hosting() ? "host" : "skirmish");
+  const umNow = () => (umWhere() === "lobby" ? (S.online.lobby.setup.options || {}).RestrictedCategories : umWhere() === "host" ? hostSetup().options.RestrictedCategories : S.options.RestrictedCategories);
   function umMods() {
     if (umWhere() === "lobby") return (S.online.lobby.setup.mods || []).map((x) => x.uid).filter(Boolean);
+    if (umWhere() === "host") return hostSetup().mods.map((x) => x.uid).filter(Boolean);
     return (S.mods || []).filter((m) => m.enabled && !m.ui_only).map((m) => m.uid);
   }
   async function umLoad() {
@@ -1182,6 +1212,7 @@
       if (inLobby() && lobbyHost()) await lobbyChange({ options: { RestrictedCategories: value || null } }, false);
       return;
     }
+    if (where === "host") return hostChange({ options: { RestrictedCategories: value } });
     S.options.RestrictedCategories = value;
     save();
     render();
@@ -1480,9 +1511,15 @@
   // back to the top. A redraw of the same page keeps where the page and its own lists (the map grid, ...) were
   // scrolled to; only a move to another page starts at its top.)
   let renderedView = null;
+  // (TODO 187: the inside of a map's card is passed over: nothing scrolls there, and a list of a thousand cards took a second to look through)
+  function scrollBoxes(root) {
+    const out = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, (e) => (e.parentElement && e.parentElement.classList.contains("map-grid") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+    while (walk.nextNode()) out.push(walk.currentNode);
+    return out;
+  }
   function scrollsIn(root) {
     const kept = [], count = {};
-    root.querySelectorAll("*").forEach((e) => {
+    scrollBoxes(root).forEach((e) => {
       if (e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth) return;
       const key = e.tagName + "." + (e.id || e.className || "");
       const n = (count[key] = (count[key] || 0) + 1);
@@ -1493,7 +1530,7 @@
   function restoreScrolls(root, kept) {
     if (!kept.length) return;
     const count = {}, at = {};
-    root.querySelectorAll("*").forEach((e) => {
+    scrollBoxes(root).forEach((e) => {
       const key = e.tagName + "." + (e.id || e.className || "");
       const n = (count[key] = (count[key] || 0) + 1);
       at[key + "#" + n] = e;
@@ -1537,7 +1574,7 @@
     // (vault5, 0.22.3) the menu's Maps and Mods open straight on the vault's list (not on to the Installed tab or the Map Maker
     // the player was last in), when the player is coming from another page
     if (S.view !== view && view === "maps") S.mapTab = "vault";
-    if (S.view !== view && view === "mods") S.modTab = "vault";
+    if (S.view !== view && view === "mods") { S.modTab = "vault"; S.modAnyway = ""; }
     S.view = view;
     if (view === "loud") supportHide(false);  // (loud2: the tip ask goes when the LOUD mode tab opens)
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
@@ -1720,10 +1757,15 @@
     if (t.dataset.gcard !== undefined) return mpSelect(+t.dataset.gcard);
     if (t.dataset.mptab) return mpTab(t.dataset.mptab);
     if (t.dataset.mplayout) { S.mp.layout = t.dataset.mplayout; mpSave(); document.querySelectorAll("[data-mplayout]").forEach((b) => { const on = b.dataset.mplayout === S.mp.layout; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); return drawOnline(true); }
-    if (t.id === "onHostOpen" || t.dataset.mphost) { S.mpHost = true; fitSlots(); putHtml($("#mpPane"), mpPaneHtml(), true); const n = $("#onGameName"); if (n) n.focus(); return; }
-    if (t.id === "mpHostClose") { S.mpHost = false; S.hostMaps = false; return putHtml($("#mpPane"), mpPaneHtml(), true); }
-    if (t.id === "hostMaps") { S.hostMaps = !S.hostMaps; putHtml($("#mpPane"), mpPaneHtml(), true); const n = S.hostMaps && $("#hostMapSearch"); if (n) { n.focus(); $("#hostMapsList").scrollIntoView({ block: "nearest" }); } return; }
-    if (t.dataset.hmap) { S.map = t.dataset.hmap; S.hostMaps = false; fitSlots(); save(); return putHtml($("#mpPane"), mpPaneHtml(), true); }
+    if (t.id === "onHostOpen" || t.dataset.mphost) { S.mpHost = true; fitSlots(); render(); $("#view").scrollTop = 0; const n = $("#onGameName"); if (n) n.focus({ preventScroll: true }); checkMaps(true); return; }
+    if (t.id === "mpHostClose" || t.id === "mpHostBack") { S.mpHost = false; return render(); }
+    if (t.dataset.hmap) {  // (only the card and the form drawn again: the list may be a thousand maps long)
+      S.map = t.dataset.hmap; fitSlots(); save();
+      document.querySelectorAll("#mapGrid .map-card.sel").forEach((x) => x.classList.remove("sel"));
+      t.classList.add("sel");
+      return putHtml($("#hostForm"), hostFormHtml(), true);
+    }
+    if (t.dataset.hmod) return hostMod(t.dataset.hmod, t.dataset.on === "1");
     if (t.id === "mpUnpick") { S.mpSel = null; return drawOnline(true); }
     if (t.id === "mpClear") { Object.assign(S.mp, { q: "", hideFull: false, hideOther: false, hidePlaying: false, friendsOnly: false }); S.hideModded = false; store.set("hideModded", false); mpSave(); return render(); }
     if (t.id === "mpBackLobby" || t.dataset.backlobby) { S.mpBrowse = false; return render(); }
@@ -1787,7 +1829,7 @@
     if (t.id === "onJoinCode") return onlineDo({ code: ($("#onCode") ? $("#onCode").value.trim() : "") });
     if (t.dataset.joinlobby !== undefined) return onlineDo({ id: +t.dataset.joinlobby });
     if (t.dataset.rejoin !== undefined) return onlineDo({ rejoin: +t.dataset.rejoin });
-    if (t.dataset.hostfrom) { store.set("hostFrom", t.dataset.hostfrom); return drawOnline(true); }
+    if (t.dataset.hostfrom) { store.set("hostFrom", t.dataset.hostfrom); return render(); }
     if (t.dataset.lock !== undefined) { S.hostLocked = t.dataset.lock === "1"; store.set("hostLocked", S.hostLocked); return drawOnline(true); }
     if (t.dataset.vault !== undefined) return watchVault(+t.dataset.vault);
     if (t.dataset.rpclose) { S.rp = null; return render(); }
@@ -1943,6 +1985,12 @@
     if (t.id === "netClose") return netPort(false);
     if (t.dataset.watch !== undefined) return watch(t.dataset.watch);
     if (t.dataset.continue !== undefined) return continueSave(t.dataset.continue);
+    if (t.dataset.modanyway) {  // (TODO 156: two presses: not by accident)
+      const uid = t.dataset.modanyway;
+      if (S.modAnyway === uid) return toggleMod(uid, true, true);
+      S.modAnyway = uid;
+      return render();
+    }
     if (t.dataset.mod) return toggleMod(t.dataset.mod, t.dataset.on === "1");
     if (t.dataset.lmod) return lobbyMod(t.dataset.lmod, t.dataset.on === "1");
     if (t.dataset.restrict) return toggleRestrict(t.dataset.restrict);
@@ -1953,7 +2001,7 @@
     if (t.id === "umCancel") return closeUnitMgr();
     if (t.id === "umOk") return umSave();
     if (t.dataset.resume) { if (S.view !== "multiplayer") go("multiplayer"); return onlineDo({ resume: t.dataset.resume }); }
-    if (t.id === "openMods") return openMods(t.dataset.for === "lobby" ? "lobby" : "skirmish");
+    if (t.id === "openMods") return openMods(t.dataset.for || "skirmish");
     if (t.id === "modsRescan") return rescanMods(t);
     if (t.dataset.gomods) { const d = $("#modsDialog"); if (d && d.open) d.close(); return go("mods"); }
     if (t.id === "extraScdRecheck") { t.disabled = true; S.install = await Api.install(); return render(); }
@@ -2033,14 +2081,22 @@
     if (t.id === "mpSort") { S.mp.sort = t.value; mpSave(); return drawOnline(true); }
     if (t.id === "vfDays" || t.id === "vfMin" || t.id === "vfFrom" || t.id === "vfTo") return searchVault();
     if (t.id === "noticeMinutes") S.noticeMinutes = +t.value;
-    if (t.id === "balanceSel" && t.value) { const how = t.value; t.value = ""; return balanceTeams(how); }
+    if (t.id === "balanceSel" && t.value) { const how = t.value; t.value = ""; return hosting() ? balanceStarts(how) : balanceTeams(how); }
+    if (t.dataset.hopt) return hostChange({ options: { [t.dataset.hopt]: t.value } });
   });
   document.addEventListener("input", (e) => {
     const t = e.target;
     if (t.dataset.gen && (t.type === "text")) return genField(t, true);  // ([mapgen] 0.19.0)
-    if (t.id === "hostMapSearch") { S.filter.q = t.value; putHtml($("#mpPane"), mpPaneHtml(), true); }
     if (t.id === "mapSearch") {
       S.filter.q = t.value;
+      if (hosting()) {  // (only the list)
+        const maps = filteredMaps();
+        $("#mapGrid").innerHTML = mapGridHtml(maps, S.map, "data-hmap");
+        $("#mapGrid").scrollTop = 0;
+        $("#mapNotes").innerHTML = typeNotes();
+        $("#mapCount").textContent = `${maps.length} of ${listedMaps().length}`;
+        return;
+      }
       const pos = t.selectionStart;
       render();
       const n = $("#mapSearch"); n.focus(); n.setSelectionRange(pos, pos);
@@ -2121,8 +2177,7 @@
     const menu = document.getElementById("chatMenu");
     if (menu) { closeChatMenu(); return e.preventDefault(); }
     if (S.view === "multiplayer" && inLobby() && !S.mpBrowse && S.lobbyMaps) { S.lobbyMaps = false; render(); const b = $("#lobbyMaps"); if (b) b.focus(); return e.preventDefault(); }
-    if (S.view === "multiplayer" && S.mpHost && !inLobby() && S.hostMaps) { S.hostMaps = false; putHtml($("#mpPane"), mpPaneHtml(), true); const b = $("#hostMaps"); if (b) b.focus(); return e.preventDefault(); }
-    if (S.view === "multiplayer" && S.mpHost && !inLobby()) { S.mpHost = false; putHtml($("#mpPane"), mpPaneHtml(), true); const b = $("#onHostOpen"); if (b) b.focus(); return e.preventDefault(); }
+    if (hosting()) { S.mpHost = false; render(); const b = $("#onHostOpen"); if (b) b.focus(); return e.preventDefault(); }
   });
   // (U2, 2026-12-11) The host's right click on an open or closed start of the lobby's map: closes it, or opens it again
   document.addEventListener("contextmenu", (e) => {
@@ -2183,7 +2238,7 @@
       ? colorOwners(S.online.lobby.setup.slots, slot, (x) => (x.kind === "ai" ? aiName(nowAI(x.ai)) : (lobbyMember(x.user) || {}).name || x.seat_name || "A player"))
       : colorOwners(S.slots, slot, (x) => (x.kind === "human" ? S.playerName + " (you)" : aiName(x.ai)));
     const mine = lobby ? (S.online.lobby.setup.slots[slot] || {}).color : (S.slots[slot] || {}).color;
-    pop.innerHTML = D.colors.map((c, i) => owners[i + 1] ? `<button class="taken" disabled aria-disabled="true" style="--c:${c}" title="Taken: ${esc(owners[i + 1])}" aria-label="Colour ${i + 1}, taken by ${esc(owners[i + 1])}"></button>`
+    pop.innerHTML = D.colors.map((c, i) => (D.colorsOut || []).includes(i + 1) ? "" : owners[i + 1] ? `<button class="taken" disabled aria-disabled="true" style="--c:${c}" title="Taken: ${esc(owners[i + 1])}" aria-label="Colour ${i + 1}, taken by ${esc(owners[i + 1])}"></button>`
       : lobby ? `<button data-lslot="${slot}" data-lcolor="${i + 1}" class="${mine === i + 1 ? "mine" : ""}" style="--c:${c}" title="Colour ${i + 1}" aria-label="Colour ${i + 1}"></button>`
       : `<button data-slot="${slot}" data-color="${i + 1}" class="${mine === i + 1 ? "mine" : ""}" style="--c:${c}" title="Colour ${i + 1}" aria-label="Colour ${i + 1}"></button>`).join("");
     document.body.appendChild(pop);
@@ -2369,13 +2424,30 @@
   // balance, the mods) and where the lobby stands (who is not Ready yet); the armies as columns by team, each start a card
   // (colour, faction, name, rating, Ready or not), the open starts under them; the chat with who is here; beside them the
   // map with its starts and the options and mods as a list, the host's as choices. Launch or Ready is the dock's button.
+  // (the options of an online game as rows, for the lobby and the page a lobby is made on; attr: what a choice does, "" for words only)
+  function optRowsHtml(options, slots, attr) {
+    return [...new Set(D.options.map((x) => x.group))].map((g) => {
+      // (flow fields, 2026-12-09: no Skirmish-only option in an online lobby)
+      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly && optShown(x, options, slots)).map((x) => {
+        const v = String(options[x.key]);
+        const changed = v !== String(x.def);
+        const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
+        // (lobby5, PR-107) a setting that differs from the standard: a mark before its name, and "Standard: X" as the row's tooltip
+        const stdText = (x.values.find(([k]) => k === String(x.def)) || [x.def, x.def])[1];
+        const mark = changed ? `<i class="lo-dot" aria-hidden="true"></i>` : "", tip = changed ? ` title="${esc("Standard: " + stdText)}" data-changed="1"` : "";
+        return attr
+          ? `<label class="lo-row ${changed ? "changed" : ""}"${tip}><span class="lo-k" title="${esc(x.help || "")}">${mark}${esc(x.label)}</span><select ${attr}="${esc(x.key)}">${optValues(x, options.ReforgedMode, true).map(([k, t]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`
+          : `<div class="lo-row ${changed ? "changed" : ""}"${tip}><span class="lo-k" title="${esc(x.help || "")}">${mark}${esc(x.label)}</span><span class="lo-v">${esc(text)}</span></div>`;
+      }).join("");
+      return rows ? `<div class="opt-group">${esc(g)}</div>${rows}${g === "Survival" ? survivalNote(options) : ""}` : "";
+    }).join("");
+  }
   function lobbyView() {
     const o = S.online, l = o.lobby, st = l.setup;
     const resume = st.resume || null;  // (a saved game resumed: its map, options and armies the save's; task F)
     const host = lobbyHost() && !resume;
     const m = mapOf(st.map);
     const starting = !!(l.starting || o.running);
-    const groups = [...new Set(D.options.map((x) => x.group))];
     const maps = filteredMaps();
     const options = Object.assign(Object.fromEntries(D.options.map((x) => [x.key, x.def])), st.options || {});
     const mine = st.slots.find((x) => x.kind === "player" && x.user === o.me);
@@ -2422,11 +2494,7 @@
           ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
         <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${clock}${oldLaunchersHtml(l)}${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
       </div>`;
-    const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel"><div class="panel-head"><span class="panel-title">Choose a map</span><span class="row" style="gap:10px">${genButton("lobby")}<span class="faint" style="font-size:12px">${maps.length} of ${S.maps.length}</span></span></div>
-        <div class="panel-body"><div class="filters"><input type="search" autocomplete="off" id="mapSearch" placeholder="Search maps" value="${esc(S.filter.q)}">
-          <div class="seg" id="playerSeg">${[0, 2, 4, 6, 8].map((p) => `<button data-players="${p}" class="${S.filter.players === p ? "on" : ""}">${p ? p + (p === 8 ? "+" : "") : "All"}</button>`).join("")}</div>
-              ${mapFilterHtml()}</div>
-          <div class="map-grid lobby-map-grid">${maps.map((x) => mapCard(x, st.map, "data-lmap")).join("") || noMapHtml()}</div>${typeNotes()}</div></div>` : "";
+    const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel">${mapPickHtml("lobby", maps, st.map, "data-lmap")}</div>` : "";
     // (the armies by team, one row each, the team's average rating beside its name; the open and closed starts under them, or, in a
     // lobby whose starts have their teams, among them)
     const inTeam = (x) => isArmy(x) || (!!l.auto && x.kind === "open" && x.team > 0);
@@ -2471,21 +2539,7 @@
           ${paintBar}
           <div class="spot-hint${host && !starting && S.paint != null ? " now" : ""}">${host && !starting && S.paint != null ? "Click an army's marker to put it on the team you painted." : host && !starting ? "Numbers are teams. Click an open start to take it; drag an army onto another start to swap them (or click one, then the other); right-click a start to close or open it." : "Numbers are teams. Click an open start to take it."}</div></div></section>${bigMapHtml(m, st, starting)}`;
     // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
-    const optRows = groups.map((g) => {
-      // (flow fields, 2026-12-09: no Skirmish-only option in an online lobby)
-      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly && optShown(x, options, st.slots)).map((x) => {
-        const v = String(options[x.key]);
-        const changed = v !== String(x.def);
-        const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
-        // (lobby5, PR-107) a setting that differs from the standard: a mark before its name, and "Standard: X" as the row's tooltip
-        const stdText = (x.values.find(([k]) => k === String(x.def)) || [x.def, x.def])[1];
-        const mark = changed ? `<i class="lo-dot" aria-hidden="true"></i>` : "", tip = changed ? ` title="${esc("Standard: " + stdText)}" data-changed="1"` : "";
-        return host && !starting
-          ? `<label class="lo-row ${changed ? "changed" : ""}"${tip}><span class="lo-k" title="${esc(x.help || "")}">${mark}${esc(x.label)}</span><select data-lopt="${esc(x.key)}">${optValues(x, options.ReforgedMode, true).map(([k, t]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`
-          : `<div class="lo-row ${changed ? "changed" : ""}"${tip}><span class="lo-k" title="${esc(x.help || "")}">${mark}${esc(x.label)}</span><span class="lo-v">${esc(text)}</span></div>`;
-      }).join("");
-      return rows ? `<div class="opt-group">${esc(g)}</div>${rows}${g === "Survival" ? survivalNote(options) : ""}` : "";
-    }).join("");
+    const optRows = optRowsHtml(options, st.slots, host && !starting ? "data-lopt" : "");
     const rc = window.UnitMgr.vanilla(window.UnitMgr.keys(options.RestrictedCategories)).read;
     const restrict = host && !starting ? restrictHtml(options.RestrictedCategories, true, options.ReforgedMode)
       : !isVanilla(options.ReforgedMode) ? restrictHtml(options.RestrictedCategories, false, options.ReforgedMode)
@@ -2970,7 +3024,7 @@
     const signed = !!(o && o.configured && o.user);
     const tab = S.mp.tab;
     const hs = hostState();
-    const host = signed && !inLobby() && tab === "custom" ? `<button type="button" class="btn primary" id="onHostOpen" ${hs.off ? "disabled" : ""} title="${esc(hs.why)}">Host game</button>` : "";
+    const host = signed && !inLobby() && tab === "custom" ? hosting() ? `<button type="button" class="btn ghost" id="mpHostBack">Back to the games</button>` : `<button type="button" class="btn primary" id="onHostOpen" ${hs.off ? "disabled" : ""} title="${esc(hs.why)}">Host game</button>` : "";
     let body;
     if (tab === "lan") body = lanTabHtml();
     else if (!o) body = `<div class="mp-empty" data-mpstate="loading" role="status"><span class="mp-spin" aria-hidden="true"></span> Connecting to the game server…</div>`;
@@ -2979,6 +3033,7 @@
     else if (!inLobby() && (o.running || o.lobby)) body = `<div class="panel"><div class="panel-body" id="onlinePanel" style="padding-top:16px">${runningHtml()}</div></div>`;
     else if (tab === "ranked") body = `<div id="mpRanked">${rankedHtml()}</div>`;
     else if (tab === "live") body = `<div id="mpLive">${liveTabHtml()}</div>`;
+    else if (hosting()) body = hostPageHtml();
     else body = `${mpToolbarHtml()}<div class="mp-main"><div class="mp-games"><div id="mpList" class="mp-list ${S.mp.layout === "list" ? "list" : "grid"}" role="listbox" aria-label="Games">${mpListHtml()}</div>
         <div class="mp-hint faint">Click a game for its details. Double-click it, or press Enter on it, to join.</div></div>
         <aside class="panel mp-pane" id="mpPane" aria-label="The game's details">${mpPaneHtml()}</aside></div>`;
@@ -3142,7 +3197,7 @@
           <span class="gc-foot"><span class="gc-age">${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span>
           ${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary tiny" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint">Watchable in a few minutes</span>`}</span></span></div>`;
   }
-  function paneMapHtml(g, v, m) {
+  function paneMapHtml(g, v, m, openTeams) {
     if (!m || !m.preview) return `<div class="pane-map noimg"><span>${esc(m ? m.name : g.map)}${m ? "" : "<br><small>Not on this PC: it is fetched when you join</small>"}</span></div>`;
     let marks = "";
     if (v && v.slots && m.spots && m.size) {
@@ -3151,7 +3206,7 @@
         if (p.x === undefined || !x) return "";
         const army = isArmy(x);
         const { left, top } = markAt(m, p.x, p.z);
-        return `<i class="spot-mark ${army ? "" : "open"}" style="left:${left.toFixed(2)}%; top:${top.toFixed(2)}%;${army ? ` background:${D.colors[(x.color || 1) - 1]}` : ""}">${army && x.team > 0 ? x.team : ""}</i>`;
+        return `<i class="spot-mark ${army ? "" : "open"}" style="left:${left.toFixed(2)}%; top:${top.toFixed(2)}%;${army ? ` background:${D.colors[(x.color || 1) - 1]}` : ""}">${(army || openTeams) && x.team > 0 ? x.team : ""}</i>`;
       }).join("");
     }
     return `<div class="pane-map"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${marks}</div>`;
@@ -3205,7 +3260,6 @@
     }).join("")}`;
   }
   function mpPaneHtml() {
-    if (S.mpHost) return hostFormHtml();
     if (S.mpSel == null) return `<div class="mp-pane-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1"/><path d="M8 21h8M12 17v4"/></svg><h3>Pick a game</h3><p class="faint">Its players, teams, options and mods show here.</p></div>`;
     const g = mpGame(S.mpSel);
     const got = S.mpViews[S.mpSel] || {};
@@ -3235,29 +3289,35 @@
   }
   // The host's form, in the pane: the game's name, open or locked, the map and armies of the Skirmish page; the
   // connection test; a saved online game to resume
-  // (lobby5, PR-108) The map picked from the host form itself, without leaving it: a search and the maps (the same choice as the
-  // Skirmish page's map, so the lobby starts on it); the lobby's own Change map stays for later
-  function hostMapsHtml() {
-    if (!S.hostMaps) return "";
-    const all = filteredMaps(), shown = all.slice(0, 60);
-    return `<div class="host-maps" id="hostMapsList"><input type="search" autocomplete="off" id="hostMapSearch" placeholder="Search maps" value="${esc(S.filter.q)}" aria-label="Search maps">
-      <div class="map-grid lobby-map-grid">${shown.map((x) => mapCard(x, S.map, "data-hmap")).join("") || noMapHtml()}</div>${typeNotes()}
-      ${all.length > shown.length ? `<div class="faint" style="font-size:12px">${shown.length} of ${all.length} maps: search to narrow them.</div>` : ""}</div>`;
+  // (lobby5, PR-108; TODO 187, 0.23.16: a page of its own instead of the narrow pane, whose list ended at 60 maps) All of a new lobby on one
+  // page: every map with the search, the filters and the map generator; the options; and beside them the name, who can join, the map picked
+  // with its starts, the teams' balance, the mods and Host. The parts are the lobby's own (mapPickHtml, optRowsHtml, restrictHtml, balanceHtml,
+  // the mods window); what is changed is the setup the lobby then starts with (hostChange).
+  function hostPageHtml() {
+    const st = hostSetup();
+    const options = Object.assign(Object.fromEntries(D.options.map((x) => [x.key, x.def])), st.options);
+    return `<div class="host-page"><div class="hp-main">
+        <section class="panel lobby-maps" id="hostMapsPanel" aria-label="The map">${mapPickHtml("host", filteredMaps(), S.map, "data-hmap")}</section>
+        <section class="panel lobby-opts" aria-label="Options"><div class="panel-head"><span class="panel-title">Options</span></div>
+          <div class="panel-body"><div class="lo-list">${optRowsHtml(options, st.slots, "data-hopt")}</div>${restrictHtml(options.RestrictedCategories, true, options.ReforgedMode)}</div></section></div>
+      <aside class="panel hp-side" id="hostForm" aria-label="Host a game">${hostFormHtml()}</aside></div>`;
   }
   function hostFormHtml() {
-    const o = S.online, m = mapOf(S.map), ok = ready(onlineEngine());
-    const last = hostFromLast(), seats = last ? hostSetup().slots : S.slots || [];
-    const armies = seats.filter((s) => s.kind === "human" || s.kind === "ai").length, ais = seats.filter((s) => s.kind === "ai").length;
+    const o = S.online, m = mapOf(S.map), ok = ready(onlineEngine()), hs = hostState();
+    const last = hostFromLast(), st = hostSetup();
+    const armies = st.slots.filter((s) => s.kind === "human" || s.kind === "ai").length, ais = st.slots.filter((s) => s.kind === "ai").length;
     return `<div class="panel-head"><span class="panel-title">Host a game</span><button type="button" class="btn ghost tiny" id="mpHostClose">Close</button></div>
       <div class="panel-body host-form">
         <label class="lbl" for="onGameName">Name</label><input type="text" id="onGameName" placeholder="${esc(o.user)}'s game" value="${esc(S.hostName)}" maxlength="40">
         <div class="lbl">Who can join</div><div class="seg"><button type="button" data-lock="0" class="${S.hostLocked ? "" : "on"}" title="In the games list: anyone signed in can join">Open</button><button type="button" data-lock="1" class="${S.hostLocked ? "on" : ""}" title="Not in the list: joined only with its code">Locked with a code</button></div>
         ${hostLast() ? `<div class="lbl">Settings from</div><div class="seg"><button type="button" data-hostfrom="last" class="${last ? "on" : ""}" title="The options, mods and starts of the last game you hosted">My last lobby</button><button type="button" data-hostfrom="skirmish" class="${last ? "" : "on"}" title="The options, mods and starts of your Skirmish page">Skirmish page</button></div>` : ""}
-        <div class="host-map">${m && m.preview ? `<img src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<span class="gc-noimg"></span>`}<div><div class="lbl">Map</div><b>${esc(m ? m.name : S.map)}</b>
-          <div class="faint" style="font-size:12.5px; margin-top:3px">${last ? `${armies} armies, ${ais} of them AI, as in your last lobby. Change the map and the armies in the lobby.` : `${armies} armies, ${ais} of them AI, as on your Skirmish page. Change the map and the armies in the lobby.`}</div>
-          <button type="button" class="btn tiny ${S.hostMaps ? "primary" : ""}" id="hostMaps" aria-expanded="${!!S.hostMaps}" style="margin-top:6px">${S.hostMaps ? "Close the maps" : "Change map"}</button></div></div>
-        ${hostMapsHtml()}
-        <button type="button" class="btn primary" id="onHost" ${ok ? "" : "disabled"}>Host</button>
+        <div class="host-map">${paneMapHtml({ map: S.map }, st, m, true)}<div><b data-no-i18n>${esc(m ? m.name : S.map)}</b>
+          <div class="faint hm-facts">${m ? `${m.km} km · ${m.players} starts` : ""}</div>
+          <div class="faint hm-facts">${armies} armies, ${ais} of them AI. Change them in the lobby.</div></div></div>
+        <div class="lbl">Teams</div>${balanceHtml(true)}
+        <div class="lbl">Mods</div><div class="host-mods"><span class="hm-list">${st.mods.length ? `<span data-no-i18n>${st.mods.map((x) => esc(lobbyModName(x))).join(", ")}</span>` : `<span class="faint">None: the game as it is.</span>`}</span>
+          <button type="button" class="btn tiny" id="openMods" data-for="host" title="The mods in this battle: you pick, every player needs them">Choose mods</button></div>
+        <button type="button" class="btn primary" id="onHost" ${ok && !hs.off ? "" : "disabled"} title="${esc(hs.off ? hs.why : "")}">Host</button>
         ${netCardHtml()}
         ${ok ? resumeHtml() : ""}
       </div>`;
@@ -3279,7 +3339,7 @@
   // The page's parts drawn again: each only when its text changed, and one with a field being typed in only when asked
   // (force). The field typed in keeps its focus and cursor; a game card or a tab in focus keeps it.
   let mpShape = "";
-  const mpShapeNow = () => { const o = S.online || {}; return [S.mp.tab, !!o.configured, !!o.user, !inLobby() && !!(o.running || o.lobby), inLobby(), S.mpBrowse].join("|"); };
+  const mpShapeNow = () => { const o = S.online || {}; return [S.mp.tab, !!o.configured, !!o.user, !inLobby() && !!(o.running || o.lobby), inLobby(), S.mpBrowse, hosting()].join("|"); };
   function putHtml(el, html, force) {
     if (!el || el._html === html) return;
     const a = document.activeElement;
@@ -3305,6 +3365,7 @@
     const list = $("#mpList");
     if (list) { putHtml(list, mpListHtml(), true); list.className = `mp-list ${S.mp.layout === "list" ? "list" : "grid"}`; }
     putHtml($("#mpPane"), mpPaneHtml(), force);
+    if (hosting()) putHtml($("#hostForm"), hostFormHtml(), force);
     const hb = $("#onHostOpen");
     if (hb) { const hs = hostState(); hb.disabled = hs.off; hb.title = hs.why; }
     putHtml($("#mpRanked"), rankedHtml(), force);
@@ -3320,7 +3381,7 @@
   // keep where they were scrolled to)
   function mpMarkDrawn() {
     if (inLobby() && !S.mpBrowse) return;
-    const parts = [["mpTabs", mpTabsHtml], ["mpBanner", mpBannerHtml], ["mpList", mpListHtml], ["mpPane", mpPaneHtml], ["mpRanked", rankedHtml], ["mpLive", liveTabHtml]];
+    const parts = [["mpTabs", mpTabsHtml], ["mpBanner", mpBannerHtml], ["mpList", mpListHtml], ["mpPane", mpPaneHtml], ["hostForm", hostFormHtml], ["mpRanked", rankedHtml], ["mpLive", liveTabHtml]];
     for (const [id, f] of parts) { const el = document.getElementById(id); if (el) el._html = f(); }
     const op = $("#onlinePanel");
     if (op) op._html = S.online && S.online.user ? runningHtml() : signinHtml();
@@ -3370,13 +3431,14 @@
     if (!g || !j.swap || (lobbyHost() && S.online.lobby.members.length > 1)) return;
     const r = await Api.onlineLeave();
     if (r && !r.ok) return toast(plainError(r.error, "That didn't work."), 7000);
-    S.mpBrowse = false; S.lobbyMaps = false; S.hostMaps = false;
+    S.mpBrowse = false; S.lobbyMaps = false;
     await refreshOnline(true);
     return onlineDo({ id });
   }
   function mpTab(tab) {
     if (!MP_TABS.some(([k]) => k === tab)) return;
     S.mp.tab = tab;
+    S.mpHost = false;  // (the tab pressed again leads back from making a lobby to the games)
     mpSave();
     render();
     if (tab === "live") refreshLive();
@@ -3502,7 +3564,7 @@
       const pg = what.playground;
       r = await Api.onlineHost(Object.assign({ name: pg.name, map: pg.map, locked: false, spots: pg.spots,
         setup: { options: offlineOnly(pg.options), mods: [], slots: pg.slots }, faction: myFaction() }, game));
-      if (r && r.ok) { S.hostPg = true; S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; go("multiplayer"); }
+      if (r && r.ok) { S.hostPg = true; S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; go("multiplayer"); }
     } else if (what === "host" || what === "hostAnyway") {
       // (launcher 0.12.0: the connection tested first, unless it was in the last ten minutes; a poor one is said, with
       // Host anyway)
@@ -3553,7 +3615,7 @@
     if (r && !r.ok) toast(plainError(r.error, "That didn't work."), 7000);
     else if (what === "signup") toast("Your account is made, and you're signed in.", 3500);
     // (0.17: into a lobby, the lobby's page; signed out, nothing of the list is kept)
-    if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; S.hostMaps = false; }
+    if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; }
     if (what === "signout") { queueSet(null); S.onlineLobbies = null; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.queueInfo = null; S.shareReplays = null; S.shareReplaysAsked = false; S.flag = undefined; }
     refreshOnline(true);
     if (r && r.ok && (what === "signin" || what === "signup")) Api.onlineInfo().then((o) => { S.online = o; return loadShareSetting(); }).catch(() => {});  // (0.23.14: whether to offer a flag)
@@ -3989,15 +4051,26 @@
     fitSlots();
     // (the replay's sim mods turned on, those this PC has; the others named)
     const want = (r.mods || []).map((x) => x.uid);
-    for (const x of S.mods.filter((y) => !y.builtin && !y.ui_only && y.selectable !== false)) {
-      const on = want.includes(x.uid);
-      if (on !== !!x.enabled && Api.setMod) { const res = await Api.setMod(x.uid, on); if (res.ok) x.enabled = on; }
-    }
+    const refused = await simModsTo(want);
     const missing = want.filter((u) => !S.mods.some((x) => x.uid === u)).map((u) => ((r.mods || []).find((x) => x.uid === u) || {}).name || u);
     save();
     go("play");
     toast(`${m ? "" : `You don't have its map (${r.map}): get it from the Map vault first. `}Set up as the replay was${missing.length ? `; you don't have the mods ${missing.join(", ")}` : ""}. Launch it here, or host it online from Multiplayer.`, 8000);
+    if (refused.length) toast(refusedText(refused), 8000);
   }
+  // The sim mods of the battles started here turned on or off, as a replay or a saved setup has them. One that does not work with this
+  // game stays off (TODO 156); the names of those are given back
+  async function simModsTo(want) {
+    const refused = [];
+    for (const x of S.mods.filter((y) => !y.builtin && !y.ui_only && y.selectable !== false)) {
+      const on = want.includes(x.uid);
+      if (on === !!x.enabled || !Api.setMod) continue;
+      const res = await Api.setMod(x.uid, on);
+      if (res.ok) x.enabled = on; else if (res.broken) refused.push(x.name);
+    }
+    return refused;
+  }
+  const refusedText = (names) => `Left off, not working with this game: ${names.join(", ")}.`;
   async function rehostVault(id) {
     toast("Fetching the replay…", 3000);
     const got = await Api.onlineReplayGet(id, (onlineEngine() || {}).id || S.engine);
@@ -4092,7 +4165,7 @@
           if (notes.length) toast(notes.join(" · "), 6000);
           if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
         }
-        if ((r.changed || before !== JSON.stringify(S.mapProblems)) && (S.view === "maps" || S.view === "play" || S.view === "home")) render();
+        if ((r.changed || before !== JSON.stringify(S.mapProblems)) && (S.view === "maps" || S.view === "play" || S.view === "home" || hosting())) render();
         // (fix-launcher2, item 25: an open lobby page drew its "You don't have this map" from the list as it was; now it is
         // drawn again when the list changed, and the lobby's own map is said to be found)
         else if (r.changed && S.view === "multiplayer" && inLobby() && !S.mpBrowse) {
@@ -4148,6 +4221,7 @@
     loadModVault();
     Api.mods().then((mods) => { if (JSON.stringify(mods) !== JSON.stringify(S.mods)) { S.mods = mods; if (S.view === "mods") render(); } });
     if (Api.modsHidden) Api.modsHidden().then((h) => { const k = JSON.stringify(h); if (k !== JSON.stringify(S.modsHidden || [])) { S.modsHidden = h; if (S.view === "mods") render(); } }).catch(() => {});
+    if (Api.modsFolder) Api.modsFolder().then((p) => { if (p && p !== S.modsFolder) { S.modsFolder = p; if (S.view === "mods") render(); } }).catch(() => {});
     if (window.VaultUpd) VaultUpd.check(true);
   }
   async function removeVaultMap(folder) {
@@ -4161,24 +4235,37 @@
   }
   // The Mod Vault's Installed tab: the mods in the player's mods folder (the game's own built-in ones are not here), what
   // came from the vault, Update and Remove, the install box, and the folders the launcher can't use, with why
+  // (TODO 193, 0.23.16) Each is switched on or off here, what is on is said first, sim and UI mods apart. (TODO 156) One that does not work
+  // with this game is marked, with why (brokenmods.rs): off, it goes on only with two presses; on, it stays so until the player turns it off
   function installedModsHtml(own, vaultOk) {
     const hid = S.modsHidden || [];
+    const sim = own.filter((m) => !m.ui_only && m.selectable !== false), ui = own.filter((m) => m.ui_only && m.selectable !== false), rest = own.filter((m) => m.selectable === false);
+    // (with the game's own mods turned on in the mods window)
+    const onSim = S.mods.filter((m) => !m.builtin && !m.ui_only && m.enabled), onUi = S.mods.filter((m) => !m.builtin && m.ui_only && m.enabled);
+    const names = (list) => (list.length ? `<b data-no-i18n>${list.map((m) => esc(m.name)).join(", ")}</b>` : `<span class="faint">none</span>`);
+    const sw = (m) => (m.broken && !m.enabled
+      ? `<button type="button" class="btn ghost tiny" data-modanyway="${esc(m.uid)}">${S.modAnyway === m.uid ? "Press again to turn it on" : "Turn it on anyway"}</button><button type="button" class="btn" disabled>Off</button>`
+      : `<button type="button" class="btn ${m.enabled ? "primary" : ""}" data-mod="${esc(m.uid)}" data-on="${m.enabled ? 0 : 1}" aria-pressed="${!!m.enabled}">${m.enabled ? "On" : "Off"}</button>`);
+    const group = (title, note, list) => (list.length ? `<div class="im-group" data-imgroup="${esc(title)}"><div class="lbl">${title}${phCount(list.length)}</div>${note ? `<p class="faint">${note}</p>` : ""}${list.map(row).join("")}</div>` : "");
     const row = (m) => {
       const fromVault = !!(window.VaultUpd && VaultUpd.isVaultMod(m));
       const up = window.VaultUpd ? VaultUpd.updateOfMod(m) : null;
-      return `<div class="mod-row" data-instmod="${esc(m.uid)}"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>
-        <div class="faint" style="font-size:12.5px">${fromVault ? "From the vault" : "Yours"} · ${m.ui_only ? "A UI mod: it changes only your own screen" : m.selectable === false ? "The game uses it by itself" : "A sim mod: pick it when you set up a battle"}</div>
+      return `<div class="mod-row" data-instmod="${esc(m.uid)}"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>${m.broken ? ` <span class="tag warn">Does not work here</span>` : ""}
+        ${m.broken ? `<div class="mod-warn"><span>${esc(m.broken.why)}</span>${m.broken.seen ? ` <span>The game said so the last time it was on.</span>` : ""}${m.enabled ? ` <span>It is on: turn it off.</span>` : ""}</div>` : ""}
+        ${fromVault ? `<div class="faint" style="font-size:12.5px">From the vault</div>` : ""}
         ${m.note ? `<div class="faint" style="font-size:12.5px" data-no-i18n>${esc(m.note)}</div>` : ""}
         ${up ? `<div class="mod-warn">${esc(up.from)} → ${esc(up.to)}: the vault has a newer version.</div>` : ""}</div>
-        <div class="row" style="gap:6px">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${m.removable && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Out of your mods folder (kept in mods-removed beside it)">Remove</button>` : ""}</div></div>`;
+        <div class="row im-act">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${m.selectable === false || !Api.setMod ? "" : sw(m)}${m.removable && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Out of your mods folder (kept in mods-removed beside it)">Remove</button>` : ""}</div></div>`;
     };
     const install = Api.modInstall ? `<div class="mod-install" style="margin-bottom:14px"><div class="lbl">Install a mod</div><div class="row" style="gap:8px"><input type="text" id="modPath" placeholder="Drop a mod's .zip or folder on this window, or paste its path here" style="flex:1"><button type="button" class="btn" id="modInstall">Install</button></div></div>` : "";
-    return `<p class="ph-note">${vaultOk ? "The mods in your mods folder: those you got from the vault and those you put there yourself. To use a mod, pick it when you set up a battle (Skirmish, or a lobby)." : "The mods in your mods folder. Sign in on the Multiplayer page to see the Mod Vault. To use a mod, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
+    return `<p class="ph-note">Switch your mods on and off here.${vaultOk ? "" : " Sign in on the Multiplayer page to see the Mod Vault."}</p>
+      <div class="im-now" id="modsNow"><div><span class="lbl">Sim mods on now</span> ${names(onSim)}</div><div><span class="lbl">UI mods on now</span> ${names(onUi)}</div></div>
+      ${S.modsFolder ? `<p class="faint" id="modsWhere"><span>Your mods folder, which other game clients use too:</span> <span data-no-i18n>${esc(S.modsFolder)}</span></p>` : ""}
       ${install}
       <p class="faint" id="modsRescanLine" role="status" aria-live="polite" style="font-size:12.5px; margin:0 0 10px"><span>${esc(S.modsRescanNote || "")}</span>${S.modsRescanNote && hid.length ? ` <span>${hid.length === 1 ? "1 folder in it can't be used (see below)." : `${hid.length} folders in it can't be used (see below).`}</span>` : ""}</p>
       ${hid.length ? `<div class="mod-missing" id="modsHiddenBox"><b>${hid.length === 1 ? "1 folder in your mods folder can't be used:" : `${hid.length} folders in your mods folder can't be used:`}</b>
         ${hid.map((h) => `<div><span data-no-i18n>${esc(h.folder)}</span><span>: </span><span>${esc(h.why)}</span></div>`).join("")}</div>` : ""}
-      ${own.length ? own.map(row).join("") : listState("empty", "No mods installed yet", vaultOk ? "Get one in the Mod vault tab, or put a mod's folder in your mods folder and press Look for new mods." : "Put a mod's folder in your mods folder, then press Look for new mods.")}`;
+      ${own.length ? group("Sim mods", "They change the battle. Those on here are in every skirmish you start; in an online lobby the host picks them.", sim) + group("UI mods", "They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.", ui) + group("Others", "The game uses them by itself.", rest) : listState("empty", "No mods installed yet", vaultOk ? "Get one in the Mod vault tab, or put a mod's folder in your mods folder and press Look for new mods." : "Put a mod's folder in your mods folder, then press Look for new mods.")}`;
   }
   function shareFormHtml() {
     const f = S.share;
@@ -4241,11 +4328,15 @@
 
   // Mods put in the player's mods folder from a .zip or a folder (dropped on the window, or a path), or taken out
   async function installMods(paths) {
+    const put = [];
     for (const p of paths.filter((x) => x && x.trim())) {
       const r = await Api.modInstall(p);
+      if (r.ok) put.push(r.folder);
       toast(r.ok ? `Installed: ${r.folder}. Pick it when you set up a battle.` : plainError(r.error, "Not installed."), 6000);
     }
     S.mods = await Api.mods();
+    const bad = S.mods.filter((m) => m.broken && put.includes(String(m.folder).split(/[\\/]/).pop()));
+    if (bad.length) toast(`Installed, but not working with this game: ${bad.map((m) => m.name).join(", ")}.`, 8000);
     if (Api.modsHidden) S.modsHidden = await Api.modsHidden().catch(() => []);
     drawMods();
     if (S.view === "mods") render();
@@ -5032,12 +5123,9 @@
     S.slots = JSON.parse(JSON.stringify(p.slots));
     S.spectate = !!p.spectate;
     fitSlots();
-    for (const m of S.mods.filter((x) => !x.builtin && !x.ui_only && x.selectable !== false)) {
-      const on = (p.mods || []).includes(m.uid);
-      if (on !== !!m.enabled && Api.setMod) { const r = await Api.setMod(m.uid, on); if (r.ok) m.enabled = on; }
-    }
+    const refused = await simModsTo(p.mods || []);
     save();
-    toast(`Loaded: ${p.name}${mapOf(p.map) ? "" : " (you don't have its map)"}`, 3500);
+    toast(refused.length ? refusedText(refused) : `Loaded: ${p.name}${mapOf(p.map) ? "" : " (you don't have its map)"}`, 3500);
     render();
   }
   function presetDel() {
@@ -5119,9 +5207,32 @@
     const open = st.slots.filter((x) => x.kind === "open").length, closed = st.slots.filter((x) => x.kind === "closed").length;
     return `${open ? `<button type="button" class="btn ghost" data-lstarts="close" title="Close the ${open} open start${open === 1 ? "" : "s"}: nobody can sit there">Close open starts</button>` : ""}${closed ? `<button type="button" class="btn ghost" data-lstarts="open" title="Open the ${closed} closed start${closed === 1 ? "" : "s"}">Open closed starts</button>` : ""}`;
   }
-  function balanceHtml() {
-    return `<select id="balanceSel" title="Set every army's team"><option value="">Balance teams…</option><option value="rating">By rating, two equal halves</option><option value="oddeven">Odd starts against even</option><option value="topbottom">Top against bottom</option>
+  // (starts: the page a lobby is made on: the teams of the starts, before anybody sits there; by rating only once the players are here)
+  function balanceHtml(starts = false) {
+    return `<select id="balanceSel" title="${starts ? "Set every start's team" : "Set every army's team"}"><option value="">Balance teams…</option>${starts ? "" : `<option value="rating">By rating, two equal halves</option>`}<option value="oddeven">Odd starts against even</option><option value="topbottom">Top against bottom</option>
       <option value="leftright">Left against right</option><option value="quadrants">Four corners, four teams</option><option value="ffa">Free for all</option></select>`;
+  }
+  // Teams by where the starts are: [{ spot, x, z }] -> Map start -> team; null for a way it doesn't know
+  function teamsByPlace(how, list) {
+    const map = (f) => new Map(list.map((p, k) => [p.spot, f(p, k)]));
+    if (how === "ffa") return map(() => 0);
+    if (how === "oddeven") return map((p) => (p.spot % 2 ? 1 : 2));
+    if (how === "topbottom" || how === "leftright") {
+      const key = how === "topbottom" ? "z" : "x";
+      return new Map(list.slice().sort((a, b) => a[key] - b[key]).map((p, k) => [p.spot, k < list.length / 2 ? 1 : 2]));
+    }
+    if (how !== "quadrants") return null;
+    const xs = list.map((p) => p.x).sort((a, b) => a - b), zs = list.map((p) => p.z).sort((a, b) => a - b);
+    const mx = xs[Math.floor(xs.length / 2)], mz = zs[Math.floor(zs.length / 2)];
+    return map((p) => 1 + (p.x >= mx ? 1 : 0) + (p.z >= mz ? 2 : 0));
+  }
+  const startAt = (m, i) => ({ spot: i + 1, x: i, z: i, ...((m && m.spots && m.spots[i] && m.spots[i].x !== undefined) ? { x: m.spots[i].x, z: m.spots[i].z } : {}) });
+  function balanceStarts(how) {
+    const m = mapOf(S.map), list = hostSetup().slots.map((x, i) => [x, i]).filter(([x]) => x.kind !== "closed").map(([, i]) => startAt(m, i));
+    const teams = teamsByPlace(how, list);
+    if (!teams) return;
+    hostChange({ teams: Object.fromEntries(teams) });
+    toast("Teams set.", 2500);
   }
   // The host's balance, as one "arrange" change of the server's (U1, 2026-12-11; lobby-teams.js): the teams of every army, and,
   // By rating, which army sits in which start (two equal halves by rating's mean and uncertainty, every split tried)
@@ -5129,7 +5240,6 @@
     const l = S.online.lobby, st = l.setup, m = mapOf(st.map);
     const armies = st.slots.map((x, i) => ({ x, i })).filter((a) => a.x.kind === "player" || a.x.kind === "ai");
     if (armies.length < 2) return toast("Two armies first.", 3000);
-    const spot = (a) => (m && m.spots && m.spots[a.i]) || { x: a.i, z: a.i };
     const plain = armies.map((a) => Object.assign({ spot: a.x.spot, team: a.x.team || 0 }, skillOf(a.x)));
     let arrange;
     if (how === "rating") {
@@ -5137,21 +5247,9 @@
       if (!r) return toast("Two armies first.", 3000);
       arrange = r.arrange;
     } else {
-      let teamOf;
-      if (how === "ffa") teamOf = () => 0;
-      else if (how === "oddeven") teamOf = (p) => (p.spot % 2 ? 1 : 2);
-      else if (how === "topbottom" || how === "leftright") {
-        const key = how === "topbottom" ? "z" : "x";
-        const sorted = armies.slice().sort((a, b) => spot(a)[key] - spot(b)[key]);
-        const t = new Map(sorted.map((a, k) => [a.x.spot, k < sorted.length / 2 ? 1 : 2]));
-        teamOf = (p) => t.get(p.spot);
-      } else if (how === "quadrants") {
-        const xs = armies.map((a) => spot(a).x).sort((a, b) => a - b), zs = armies.map((a) => spot(a).z).sort((a, b) => a - b);
-        const mx = xs[Math.floor(xs.length / 2)], mz = zs[Math.floor(zs.length / 2)];
-        const t = new Map(armies.map((a) => [a.x.spot, 1 + (spot(a).x >= mx ? 1 : 0) + (spot(a).z >= mz ? 2 : 0)]));
-        teamOf = (p) => t.get(p.spot);
-      } else return;
-      arrange = LobbyTeams.teamsOf(plain, teamOf);
+      const t = teamsByPlace(how, armies.map((a) => Object.assign(startAt(m, a.i), { spot: a.x.spot })));
+      if (!t) return;
+      arrange = LobbyTeams.teamsOf(plain, (p) => t.get(p.spot));
     }
     if (!LobbyTeams.changes(plain, arrange)) return toast("The teams are balanced already.", 2500);
     const r = await Api.onlineChange({ arrange }, false);
@@ -6269,9 +6367,12 @@
     render();
   }
 
-  async function toggleMod(uid, on) {
+  let modsSwitched = 0;
+  async function toggleMod(uid, on, anyway) {
     if (!Api.setMod) return;
-    const r = await Api.setMod(uid, on);
+    modsSwitched++;
+    S.modAnyway = "";
+    const r = await Api.setMod(uid, on, anyway);
     if (!r.ok) return toast(plainError(r.error, "Not saved"), 6000);
     S.mods = await Api.mods();
     render();
@@ -6521,15 +6622,17 @@
   function modsHtml() {
     const lobby = S.modsFor === "lobby" && inLobby();
     const host = lobby && lobbyHost() && !S.online.lobby.starting && !S.online.running && !S.online.lobby.setup.resume;
-    const lobbyMods = lobby ? S.online.lobby.setup.mods || [] : [];
-    const isOn = (m, mine) => (lobby && !mine ? lobbyMods.some((x) => x.uid === m.uid) : m.enabled);
+    const making = !lobby && S.modsFor === "host" && hosting();  // (TODO 187: the lobby being made: the mods it starts with)
+    const lobbyMods = lobby ? S.online.lobby.setup.mods || [] : making ? hostSetup().mods : [];
+    const isOn = (m, mine) => ((lobby || making) && !mine ? lobbyMods.some((x) => x.uid === m.uid) : m.enabled);
     // (vault5, 0.22.3) Only the mods usable now are listed: downloaded and readable (S.mods has no others), not needing a mod that
     // isn't here, not for Reforged only while the battle is Vanilla. A mod that is on stays listed so it can be turned off.
-    const mode = (lobby ? (S.online.lobby.setup.options || {}) : S.options).ReforgedMode;
+    const mode = (lobby ? S.online.lobby.setup.options || {} : making ? hostSetup().options : S.options).ReforgedMode;
     const why = (m) => {
       const needs = (m.requires || []).filter((u) => !S.mods.some((x) => x.uid === u));
       if (needs.length) return `needs ${needs.join(", ")}`;
       if (m.reforged_only && isVanilla(mode)) return "works only in a Reforged battle";
+      if (m.broken) return "it does not work with this game";  // (TODO 156: why, and turning it on all the same, are on the Installed tab)
       return "";
     };
     const all = S.mods.filter((m) => !m.builtin);
@@ -6543,7 +6646,7 @@
       // (what it can't be on with that is on; what it needs that isn't here is why() above)
       const clashes = (m.conflicts || []).filter((u) => S.mods.some((x) => x.uid === u && isOn(x)));
       const control = lobby && !host && !mine ? `<span class="tag ${on ? "accent" : ""}">${on ? "On" : "Off"}</span>`
-        : `<button type="button" class="btn ${on ? "primary" : ""}" ${lobby && !mine ? "data-lmod" : "data-mod"}="${esc(m.uid)}" data-on="${on ? 0 : 1}">${on ? "On" : "Off"}</button>`;
+        : `<button type="button" class="btn ${on ? "primary" : ""}" ${lobby && !mine ? "data-lmod" : making && !mine ? "data-hmod" : "data-mod"}="${esc(m.uid)}" data-on="${on ? 0 : 1}">${on ? "On" : "Off"}</button>`;
       return `<div class="mod-row"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>
         ${m.note ? `<div class="faint" style="font-size:12.5px"${m.builtin ? "" : " data-no-i18n"}>${esc(m.note)}</div>` : ""}
         ${why(m) ? `<div class="mod-warn">Not usable here: ${esc(why(m))}</div>` : ""}${on && clashes.length ? `<div class="mod-warn">Can't be on with ${esc(clashes.map((u) => (S.mods.find((x) => x.uid === u) || { name: u }).name).join(", "))}</div>` : ""}</div>
@@ -6576,7 +6679,7 @@
     const lobby = S.modsFor === "lobby" && inLobby();
     const rn = $("#modsRescanNote");
     if (rn) rn.textContent = S.modsRescanNote || "";
-    $("#modsNote").textContent = !lobby ? "The sim mods turned on here are in every skirmish you start, and each game's replay names them."
+    $("#modsNote").textContent = S.modsFor === "host" && hosting() ? "The mods your lobby starts with. Every player needs them too: the games check before the battle starts." : !lobby ? "The sim mods turned on here are in every skirmish you start, and each game's replay names them."
       : lobbyHost() ? "The mods in this online battle. Every player needs them too: the games check before the battle starts."
       : "The host picks the mods in this battle. You need each of them too: the games check before the battle starts.";
     $("#modsList").innerHTML = modsHtml();
@@ -6586,9 +6689,10 @@
     S.modsRescanNote = "";
     $("#modsDialog").showModal();
     drawMods();
+    const was = modsSwitched;
     const mods = await Api.mods();  // (mods put in the folder meanwhile)
     const hid = Api.modsHidden ? await Api.modsHidden().catch(() => []) : [];
-    if (JSON.stringify(mods) !== JSON.stringify(S.mods) || JSON.stringify(hid) !== JSON.stringify(S.modsHidden || [])) { S.mods = mods; S.modsHidden = hid; drawMods(); }
+    if (was === modsSwitched && (JSON.stringify(mods) !== JSON.stringify(S.mods) || JSON.stringify(hid) !== JSON.stringify(S.modsHidden || []))) { S.mods = mods; S.modsHidden = hid; drawMods(); }
     loadModVault();  // (0.18.0: the vault's list, asked for each time the window opens)
   }
   // "Look for new mods": the mods folder read again, and what it found said on the page where the player is looking (a toast
@@ -6663,7 +6767,7 @@
     syncPlayerName(S.online);
     loadGameProfile();
     loadMe();  // (0.17: the player's rating at the side bar's foot)
-    genInfo().then((g) => { if (g && (g.catalog || (g.versions || []).length) && ["play", "maps", "home"].includes(S.view)) render(); });  // ([mapgen] 0.19.0)
+    genInfo().then((g) => { if (g && (g.catalog || (g.versions || []).length) && (["play", "maps", "home"].includes(S.view) || hosting())) render(); });  // ([mapgen] 0.19.0)
     // (Launcher-Test.bat, for the developer, 2026-12-08: battles and the campaign start the test game build, with its own
     // settings, replays and saves (releases/test-profile), when the test engine's manifest is here; players have none)
     const testEngine = S.engines.find((e) => e.id === ENGINE + "-test" && installed(e));
@@ -6702,6 +6806,14 @@
     // (0.17: the side bar's count of open games and Home's server state, every 20 s on the other pages)
     sbRefresh();
     setInterval(sbRefresh, 20 * 1000);
+    // (0.23.16: on the other pages only a lobby or a battle that begins or ends is noticed; before, the footer said "In game" until the Multiplayer page was opened again)
+    const lobbyStage = (o) => [!!o.running, !!o.member, !!(o.lobby && o.lobby.starting)].join();
+    setInterval(async () => {
+      const was = S.online;
+      if (S.view === "multiplayer" || !was || !was.user || !(was.running || was.member)) return;
+      const o = await Api.onlineInfo().catch(() => null);
+      if (o && S.view !== "multiplayer" && S.online === was && lobbyStage(o) !== lobbyStage(was)) refreshOnline();
+    }, 3000);
     // (0.15.0: the chat follows the sign-in; the open chat is read when the window comes back)
     chatEnsure();
     setInterval(chatEnsure, 4000);

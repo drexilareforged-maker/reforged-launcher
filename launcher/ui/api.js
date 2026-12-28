@@ -90,7 +90,8 @@ window.Api = (() => {
     // own, from their mods folder, each a sim mod they turn on here or a UI mod the game's Mods menu turns on)
     // (the bundled list's "Game" entries are the original game's own mods, which the app now reads from its mods.scd)
     mods: () => invoke("mods").then((own) => D.mods.filter((m) => m.kind !== "Game").map((m) => Object.assign({ builtin: true }, m)).concat(own || [])),
-    setMod: (uid, on) => invoke("set_mod", { uid, on }),
+    setMod: (uid, on, anyway) => invoke("set_mod", { uid, on, anyway: !!anyway }),  // (TODO 156: anyway: also one that does not work here)
+    modsFolder: () => invoke("mods_folder"),
     setMuted: (names) => invoke("set_muted", { names }),
     openFolder: (which) => invoke("open_folder", { which }),  // (the player's maps or mods folder, in Explorer; 2026-11-30)
     openLink: (which) => invoke("open_link", { which }),  // (Ko-fi, Patreon, Discord, YouTube in the browser: online.json's links; 2026-12-06)
@@ -353,7 +354,7 @@ window.Session = (() => {
     // (launcher 0.17; requested: no two armies may share a colour, a taken one is locked out: the pages and
     // the server already keep one colour per army; this is the last guard, so that no battle starts with two. A later army
     // that repeats a colour takes the first one in the game's own order that nobody holds.)
-    const order = [3, 1, 2, 4, 10, 9, 5, 8, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].filter((c) => c <= D.colors.length);
+    const order = [3, 1, 2, 4, 10, 9, 5, 8, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 7].filter((c) => c <= D.colors.length);
     const used = [];
     players.forEach((p) => {
       if (used.includes(p.ArmyColor)) {

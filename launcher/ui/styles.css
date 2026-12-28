@@ -444,6 +444,15 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .mods-list { max-height: min(60vh, 560px); overflow-y: auto; margin: 8px 0 14px; padding-right: 4px; }
 .mod-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); }
 .mod-row:first-of-type { border-top: none; }
+/* (TODO 193) the Mod Vault's Installed tab: what is on now, then the mods with their switches */
+.im-now { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--cyan); font-size: 13px; }
+.im-now .lbl { display: inline-block; min-width: 150px; margin: 0 8px 0 0; }
+#modsWhere { margin: 0 0 14px; font-size: 12.5px; overflow-wrap: anywhere; }
+.im-group { margin-top: 18px; }
+.im-group .mp-count { margin-left: 8px; }
+.im-group > p { margin: 0 0 6px; font-size: 12.5px; }
+.im-act { gap: 6px; flex: none; justify-content: flex-end; }
+.im-act .btn:not(.tiny) { min-width: 64px; }
 .mod-missing { padding: 9px 12px; margin-bottom: 12px; border: 1px solid rgba(255, 210, 63, 0.45); color: var(--warn); font-size: 13px; }
 .signin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .signin-card { padding: 16px 18px; border: 1px solid var(--line); background: rgba(4, 7, 13, 0.45); }
@@ -959,9 +968,9 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .host-form .seg { justify-self: start; }
 .host-form #onHost { justify-self: start; margin: 12px 0 8px; padding-left: 28px; padding-right: 28px; }
 .host-form .net-card { margin-top: 6px; }
-.host-map { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; margin-top: 10px; }
-.host-map img, .host-map .gc-noimg { width: 64px; height: 64px; object-fit: cover; border: 1px solid var(--line-2); }
-.host-map .lbl { margin: 0 0 2px; }
+.host-map { display: grid; grid-template-columns: 144px 1fr; gap: 10px; align-items: center; margin-top: 10px; }
+.host-map .pane-map { width: 144px; height: 144px; margin: 0; border: 1px solid var(--line-2); }
+.host-map .spot-mark { width: 16px; height: 16px; font-size: 9.5px; }
 #mpRanked, #mpLive { max-width: 1100px; }
 /* (narrow pages, as the window's smallest size or Windows' scaling gives: the pane under the list, the toolbar wrapped) */
 @container page (max-width: 900px) {
@@ -1326,10 +1335,26 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 .lo-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--cyan); transform: rotate(45deg); vertical-align: 1px; flex: none; }
 .lo-row[data-changed] { cursor: help; }
 .mp-count.mp-search { border-color: rgba(63, 140, 255, 0.55); color: var(--cyan); animation: led-pulse 1.4s ease-in-out infinite; }
-.host-maps { margin: 8px 0 4px; }
-.host-maps input[type="search"] { width: 100%; margin-bottom: 8px; }
-.host-maps .faint { margin-top: 6px; }
-.host-maps .lobby-map-grid { max-height: 260px; overflow: auto; }
+/* (TODO 187, 0.23.16) the page a lobby is made on: the maps and the options, and beside them the lobby itself */
+.host-page { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.hp-main { display: grid; gap: 16px; min-width: 0; }
+.host-page .lobby-map-grid { max-height: clamp(260px, calc(100vh - 470px), 620px); }
+.host-page .lobby-opts .lo-list { display: block; columns: 2; column-gap: 22px; }
+.host-page .lobby-opts .opt-group { break-after: avoid; }
+.host-page .lobby-opts .lo-row { break-inside: avoid; }
+.hp-side { position: sticky; top: 0; max-height: calc(100vh - 210px); overflow-y: auto; }
+.hp-side #balanceSel { width: 100%; }
+.host-mods { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.host-mods .btn { flex: none; }
+.hm-list { min-width: 0; overflow-wrap: anywhere; }
+.hm-facts { font-size: 12.5px; margin-top: 3px; }
+/* (a list of a thousand maps: the cards out of sight are not laid out or painted) */
+.map-grid .map-card { content-visibility: auto; contain-intrinsic-size: auto 132px auto 180px; }
+@container page (max-width: 900px) {
+  .host-page { grid-template-columns: minmax(0, 1fr); }
+  .hp-side { position: static; max-height: none; order: -1; }
+}
+@container page (max-width: 640px) { .host-page .lobby-opts .lo-list { columns: 1; } }
 .ls-name select.cn.dark { background: rgba(232, 238, 252, 0.93); text-shadow: none; }
 
 /* Lobby (2026-12-19, lobby6): PR-109 the games list inside a lobby's page; PR-110 battles to watch in Custom games */
@@ -1468,7 +1493,7 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
    set in app.js picAttrs); a window that is not square is kept whole inside the square (the markers are put the same way),
    the small pictures fill their frame as before */
 img.cropped { object-fit: contain; }
-.map-card img.cropped, .gc-map img.cropped, .host-map img.cropped { object-fit: cover !important; clip-path: none !important; }
+.map-card img.cropped, .gc-map img.cropped { object-fit: cover !important; clip-path: none !important; }
 
 /* (vault5, 0.22.3) The update notice on the Map Vault and Mod Vault pages, and the Installed tab's cards */
 .vupd { margin-bottom: 14px; border-color: var(--cyan-2); }

@@ -18,6 +18,7 @@
 // manifest writes only inside the project folder; no shell; the UI is inside the exe and only it can call.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod brokenmods;
 mod catalog;
 mod chat;
 mod communityvault;
@@ -2824,8 +2825,23 @@ fn mods_base(root: &Path) -> Base {
 #[tauri::command(async)]
 fn mods(app: tauri::State<'_, App>) -> Value {
     match app.root.as_deref() {
-        Some(root) => Value::Array(player_mods(&mods_base(root))),
+        // (TODO 156, 0.23.16: with those that do not work with this game marked, brokenmods.rs)
+        Some(root) => {
+            let base = mods_base(root);
+            let mut list = player_mods(&base);
+            brokenmods::mark(&base, &mut list);
+            Value::Array(list)
+        }
         None => json!([]),
+    }
+}
+
+// (TODO 156, 0.23.16) Where the player's mods folder is, shown on the Installed mods page
+#[tauri::command]
+fn mods_folder(app: tauri::State<'_, App>) -> Value {
+    match app.root.as_deref().map(player_mods_folder) {
+        Some(Ok(p)) => json!(p.display().to_string()),
+        _ => json!(""),
     }
 }
 
@@ -2839,14 +2855,23 @@ fn mods_hidden(app: tauri::State<'_, App>) -> Value {
 }
 
 // A sim mod of the player's turned on or off (UI mods are the game's own Mods menu's: its preferences' active_mods)
-#[tauri::command]
-fn set_mod(app: tauri::State<'_, App>, uid: String, on: bool) -> Value {
+// (TODO 156, 0.23.16) One that does not work with this game is not turned on, unless the player says so for that mod (anyway)
+#[tauri::command(async)]
+fn set_mod(app: tauri::State<'_, App>, uid: String, on: bool, anyway: Option<bool>) -> Value {
     let Some(root) = app.root.as_deref() else { return fail("The project folder was not found.") };
-    let found = player_mods(&mods_base(root)).into_iter().find(|m| str_of(m, "uid") == uid);
+    let base = mods_base(root);
+    let mut list = player_mods(&base);
+    if on && !anyway.unwrap_or(false) {
+        brokenmods::mark(&base, &mut list);
+    }
+    let found = list.into_iter().find(|m| str_of(m, "uid") == uid);
     let Some(m) = found else { return fail("That mod isn't in your mods folder or the game's own.") };
     // (0.13.0: a UI mod too, passed to the game at the launch: Plan.tail)
     if on && !m["selectable"].as_bool().unwrap_or(true) {
         return fail("That mod isn't one to turn on: the game uses it itself.");
+    }
+    if on && !anyway.unwrap_or(false) && !m["broken"].is_null() {
+        return json!({ "ok": false, "broken": true, "error": format!("{} does not work with this game. {}", str_of(&m, "name"), str_of(&m["broken"], "why")) });
     }
     let mut s = read_settings(root);
     let mut list: Vec<String> = s.get("mods").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
@@ -3084,7 +3109,7 @@ fn main() {
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
                                                  hotkeys::hotkeys_read, hotkeys::hotkeys_save, unit_table, keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
                                                  settingsbackup::settings_backup, settingsbackup::settings_restore_preview, settingsbackup::settings_restore_apply,
-                                                 mods_hidden, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
+                                                 mods_hidden, mods_folder, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
                                                  vaultmods::vault_mod_remove,
                                                  survival::survival_get, survival::survival_launched, survival::survival_state, survival::survival_forget,
