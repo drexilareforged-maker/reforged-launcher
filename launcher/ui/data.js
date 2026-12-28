@@ -347,13 +347,20 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-102", build: "0a204f28", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-105", build: "5d0e9951", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-28", title: "Game ui-105 · launcher 0.23.17", items: [
+      "The unit panel no longer stretches over the whole screen after the pointer was over a unit without abilities.",
+      "Actions can be put on mouse buttons: the wheel's, 4 and 5, in the game and on the launcher's Hotkeys page.",
+      "Stop halts a missile under construction, its helpers too. The repair key rebuilds a factory when other wrecks lie on it.",
+      "Torpedo launchers and sea experimentals are built side by side in a row again. Reclaiming wreck after wreck with Shift no longer stops at a small slip of the hand.",
+      "Self-starting lobbies: when a player leaves, a teammate takes over their army.",
+    ] },
     { date: "2026-12-27", title: "Game ui-102 · launcher 0.23.16", items: [
       "Making a lobby: all your maps with search, filters and the map generator, and the options, teams and mods, on one page. It starts with the settings of your last lobby.",
       "When two players drop out of an online game, both can come back at the same time.",
@@ -510,7 +517,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.16",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.17",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

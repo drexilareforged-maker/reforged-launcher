@@ -20,7 +20,7 @@ window.Hotkeys = (() => {
   const WORDS = [
     "Hotkeys", "The game's keys, as it left them when it last ran. What you change here is put in place the next time the game starts.",
     "Open the list", "See every key of the game and change them while it is closed.", "Hotkey layout", "Search an action or a key", "Save", "Undo", "Discard all", "Change", "Clear",
-    "Press the new key", "Esc: cancel", "Use this key", "Cancel", "No key", "No action has that name or key.", "This layout's own keys", "Look again", "Looking...",
+    "Press the new key", "or a mouse button: the wheel's, 4 or 5", "Middle mouse", "Mouse 4", "Mouse 5", "Esc: cancel", "Use this key", "Cancel", "No key", "No action has that name or key.", "This layout's own keys", "Look again", "Looking...",
     "Saved. The game uses the new keys from its next start.", "Changes not saved", "Waiting for the game's next start", "Back to Settings",
     "Its keys show here after the game has started with it once.", "The game's settings file has a copy beside it, as it was before: Game.prefs.before-hotkeys.",
     "All your changes to this layout's keys will be gone after the next start.", "This list comes from the game, version ui-99 or newer.",
@@ -29,16 +29,18 @@ window.Hotkeys = (() => {
   const PATTERNS = ["{k} gives \"{a}\" now. It will give this instead.", "{k} builds \"{a}\" while the selection can; this is what it gives otherwise.", "{k} gives \"{a}\" too: it still does whenever the selection can't build this.", "{#n} actions", "Changed to {a}"];
 
   // Windows key codes (a key event's keyCode) -> the game's names of the keys (its /lua/keymap/keyNames.lua, read in a game run
-  // 2026-12-27); a letter or a digit is itself. Not here: the mouse, Esc (it cancels), the modifiers alone, the Windows keys.
+  // 2026-12-27); a letter or a digit is itself. Not here: Esc (it cancels), the modifiers alone, the Windows keys.
   const CODES = { 8: "Backspace", 9: "Tab", 12: "Clear", 13: "Enter", 19: "Pause", 20: "CapsLock", 32: "Space", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home",
     37: "LeftArrow", 38: "UpArrow", 39: "RightArrow", 40: "DownArrow", 45: "Insert", 46: "Delete", 106: "NumStar", 107: "NumPlus", 109: "NumMinus", 110: "NumPeriod", 111: "NumSlash",
     145: "ScrollLock", 186: "Semicolon", 187: "Equals", 188: "Comma", 189: "Minus", 190: "Period", 191: "Slash", 192: "Tilde", 219: "LeftBracket", 220: "Backslash", 221: "RightBracket", 222: "Quote" };
-  const SHOW = { Semicolon: ";", Equals: "=", Comma: ",", Minus: "-", Period: ".", Slash: "/", Tilde: "~", LeftBracket: "[", Backslash: "\\", RightBracket: "]", Quote: "'",
+  // (TODO 220) a mouse event's button -> the game's name (XButton1 and 2: from game ui-105 on). Not the left and the right one.
+  const MOUSE = { 1: "MiddleMouse", 3: "XButton1", 4: "XButton2" };
+  const SHOW = { MiddleMouse: "Middle mouse", XButton1: "Mouse 4", XButton2: "Mouse 5", Semicolon: ";", Equals: "=", Comma: ",", Minus: "-", Period: ".", Slash: "/", Tilde: "~", LeftBracket: "[", Backslash: "\\", RightBracket: "]", Quote: "'",
     LeftArrow: "←", RightArrow: "→", UpArrow: "↑", DownArrow: "↓", NumStar: "Num *", NumPlus: "Num +", NumMinus: "Num -", NumPeriod: "Num .", NumSlash: "Num /", PageUp: "Page Up", PageDown: "Page Down" };
   const nameOf = (code) => code >= 65 && code <= 90 || code >= 48 && code <= 57 ? String.fromCharCode(code) : code >= 96 && code <= 105 ? `Num${code - 96}` : code >= 112 && code <= 135 ? `F${code - 111}` : CODES[code] || null;
   // the key an event names, as the game writes it ("Ctrl-Shift-Alt-K"); null for a modifier alone or a key the game has no name for
   function keyOf(e) {
-    const n = nameOf(e.keyCode);
+    const n = e.type === "mousedown" ? MOUSE[e.button] : nameOf(e.keyCode);
     return n ? `${e.ctrlKey ? "Ctrl-" : ""}${e.shiftKey ? "Shift-" : ""}${e.altKey ? "Alt-" : ""}${n}` : null;
   }
   const show = (key) => { const p = String(key).split("-"); const n = p.pop(); return [...p, SHOW[n] || (/^Num\d$/.test(n) ? `Num ${n.slice(3)}` : n)].join(" + "); };
@@ -120,7 +122,7 @@ window.Hotkeys = (() => {
       const keys = r.keys.length ? r.keys.map((k) => `<kbd>${esc(show(k))}</kbd>`).join(" ") : `<span class="faint">No key</span>`;
       const asks = c && (c.key ? `<span class="hk-ask"><kbd>${esc(show(c.key))}</kbd> <span class="hk-warn">${esc(conflictLine(c.conflict, c.key))}</span>
           <button type="button" class="btn tiny primary" data-hk="use">Use this key</button> <button type="button" class="btn tiny ghost" data-hk="stop">Cancel</button></span>`
-        : `<span class="hk-ask"><b>Press the new key</b> <span class="faint">Esc: cancel</span></span>`);
+        : `<span class="hk-ask"><b>Press the new key</b> <span class="faint">or a mouse button: the wheel's, 4 or 5</span> <span class="faint">Esc: cancel</span></span>`);
       return `<div class="hk-row${r.changed ? " changed" : ""}${c ? " on" : ""}" data-action="${esc(r.action)}"><span class="hk-text" data-no-i18n>${esc(r.text)}</span>${asks || `<span class="hk-keys"${r.keys.length ? " data-no-i18n" : ""}>${keys}</span>
         <span class="hk-do"><button type="button" class="btn tiny" data-hk="change">Change</button><button type="button" class="btn tiny ghost" data-hk="clear" ${r.keys.length ? "" : "disabled"}>Clear</button></span>`}</div>`;
     }).join("");
@@ -204,7 +206,18 @@ window.Hotkeys = (() => {
     e.preventDefault();
     e.stopPropagation();
     if (e.keyCode === 27) { st.capture = null; return H.render(); }
-    const key = keyOf(e);
+    take(keyOf(e));
+  }
+
+  // (TODO 220) a mouse button pressed while a row waits; on this page buttons 4 and 5 never go back or forward, the wheel's never scrolls
+  function mouse(e) {
+    if (H.S.view !== "hotkeys" || !MOUSE[e.button]) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "mousedown" && st.capture) take(keyOf(e));
+  }
+
+  function take(key) {
     if (!key) return;
     const c = conflict(effective(st.data.table.list, st.edits), st.capture.action, key);
     if (!c) return add({ op: "bind", action: st.capture.action, key });
@@ -215,6 +228,7 @@ window.Hotkeys = (() => {
   function init(h) {
     H = h;
     document.addEventListener("keydown", pressed, true);
+    for (const t of ["mousedown", "mouseup", "auxclick"]) document.addEventListener(t, mouse, true);
     document.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("[data-hk]"); if (b && !b.disabled) act(b.dataset.hk, b); });
     document.addEventListener("input", (e) => { if (e.target.id === "hkSearch") { st.q = e.target.value; st.capture = null; H.render(); } });
     document.addEventListener("change", (e) => {
