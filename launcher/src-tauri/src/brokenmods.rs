@@ -456,7 +456,10 @@ fn read_mod(dir: &Path, with: &[PathBuf], g: &Game) -> Option<(String, String)> 
 
 // The folders beside a mod's own, and its own (small letters, as the game looks for them)
 fn mods_beside(dir: &Path) -> Vec<String> {
-    let mut l: Vec<String> = fs::read_dir(dir.parent().unwrap_or(dir)).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect();
+    // (TODO 245: the game finds the player's mods folder and ours as one)
+    let at = dir.parent().unwrap_or(dir);
+    let other = if at.ends_with(crate::modcopies::OWN) { at.with_file_name("mods") } else { crate::modcopies::own_dir(at) };
+    let mut l: Vec<String> = [at.to_path_buf(), other].iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect();
     l.sort();
     l
 }
@@ -785,7 +788,7 @@ pub(crate) fn mark(base: &Base, list: &mut [Value]) {
         let with: Vec<PathBuf> = m["requires"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(|u| folders.get(u).cloned()).collect();
         // (the mod as it is now: its scripts' sizes and dates)
         let mut own: HashSet<String> = HashSet::new();
-        let (mut stamp, mut newest) = (format!("{}|{}|{}", dir.display(), new_game, mods_beside(&dir).join("/")), since(&dir.join("mod_info.lua")));
+        let (mut stamp, mut newest) = (format!("{}|{}|{}", dir.display(), new_game, mods_beside(&dir).join("/")), since(&dir.join("mod_info.lua")).max(m["chosen_at"].as_u64().unwrap_or(0) as u128));
         for d in std::iter::once(&dir).chain(&with) {
             let mut files = Vec::new();
             lua_files(d, &ART, &mut files, 0);

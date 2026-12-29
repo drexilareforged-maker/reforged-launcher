@@ -543,7 +543,7 @@ pub struct Built {
 // The catalog made ([mapgen] 0.19.0: the program uses build_all; this, the game's maps and the player's, for the tests)
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn build(game_maps: &Path, player_maps: Option<&Path>, cache: &Path) -> Result<Built, String> {
-    build_all(game_maps, player_maps, None, cache)
+    build_all(game_maps, player_maps, None, &[], cache)
 }
 
 // [mapgen] (launcher 0.19.0, 2026-12-11) The catalog with the generated maps' own folder as a third source
@@ -571,7 +571,9 @@ fn vault_pictures(cache: &Path) -> std::collections::HashMap<String, PathBuf> {
     out
 }
 
-pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option<&Path>, cache: &Path) -> Result<Built, String> {
+// (TODO 253) `ours`: the maps of the launcher's own folder that the starts use (mapcopies.rs in_use): they go before one of the same name
+// in the player's folder, and say "ours": true.
+pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option<&Path>, ours: &[PathBuf], cache: &Path) -> Result<Built, String> {
     let previews = cache.join("maps");
     fs::create_dir_all(&previews).map_err(|e| format!("Could not make {}: {}", previews.display(), e))?;
     let p = Patterns::new();
@@ -590,10 +592,19 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
     let mut problems = Vec::new();
     // (vault5, 0.22.3) the whole-map pictures the vault holds for the vault maps kept here: folder -> picture file
     let vault_pics = vault_pictures(cache);
-    let bases: Vec<&Path> = std::iter::once(game_maps).chain(player_maps).chain(generated).collect();
+    let own = ours.first().and_then(|p| p.parent());
+    if let Some(d) = own {
+        sources.insert(1, (d.to_path_buf(), "ours"));
+    }
+    let bases: Vec<&Path> = std::iter::once(game_maps).chain(own).chain(player_maps).chain(generated).collect();
     for (base, source) in sources {
         let mut folders: Vec<String> = fs::read_dir(&base).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         folders.sort();
+        let is_ours = source == "ours";
+        let source = if is_ours { "yours" } else { source };
+        if is_ours {
+            folders.retain(|f| ours.iter().any(|p| p.file_name().map_or(false, |n| n.to_string_lossy() == *f)));
+        }
         for folder in folders {
             if seen.contains(&folder.to_lowercase()) {
                 continue; // (the game's own map first: it is mounted first)
@@ -634,7 +645,7 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
             let mut preview = Value::Null;
             // (a vault map's picture from the vault is the whole map and nothing else; the one inside some older map files is the
             // game's capture of the map repeated three by three with only the middle ninth lit, which the markers can't be put on)
-            let from_vault = if source == "yours" { vault_pics.get(&folder.to_lowercase()) } else { None };
+            let from_vault = if source == "yours" { vault_pics.get(&if is_ours { crate::mapcopies::own_key(&folder.to_lowercase()) } else { folder.to_lowercase() }) } else { None };
             if let Some(pic) = from_vault.and_then(|f| fs::read(f).ok()) {
                 if fs::write(previews.join(format!("{}.png", folder)), pic).is_ok() {
                     preview = json!(format!("maps/{}.png", folder));
@@ -655,6 +666,9 @@ pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option
             }
             ordered.insert("preview".into(), preview);
             ordered.insert("source".into(), json!(source));
+            if is_ours {
+                ordered.insert("ours".into(), json!(true));
+            }
             ordered.insert("scenario".into(), json!(format!("/maps/{}/{}", folder, file))); // [B1] (the session's ScenarioFile)
             if let Some(f) = &facts {
                 // [mapgen] (its seed's first letters tell two apart; the type for the competitive ones)

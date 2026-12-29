@@ -33,11 +33,13 @@ mod loudmode;
 mod settingsbackup;
 mod factions;
 mod lan;
+mod mapcopies;
 mod mapfix;
 mod mapoptions;
 mod winfolders;
 mod mapgen;
 mod mapmaker;
+mod modcopies;
 mod mapshare;
 mod oldgame;
 mod online;
@@ -1414,6 +1416,18 @@ fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan,
     if let Some(l) = &log {
         v.set("log", l.display().to_string());
     }
+    let battle = match kind_name {
+        "online" if config["lobby_mods"].is_array() => modcopies::Battle::Lobby(modcopies::wants(&config["lobby_mods"])),
+        "replay" | "continue" => modcopies::Battle::File(modcopies::of_file(Path::new(str_of(config, if kind_name == "replay" { "replay" } else { "save" })))),
+        "skirmish" => modcopies::Battle::Own,
+        _ => modcopies::Battle::File(Vec::new()),
+    };
+    // (TODO 253) the map this start is for
+    let map = match kind_name {
+        "online" if config["lobby_map"].is_array() => mapcopies::Battle::Lobby(config["lobby_map"][0].as_str().unwrap_or("").into(), config["lobby_map"][1].as_str().unwrap_or("").into()),
+        "replay" | "continue" => mapcopies::of_file(&base.root, Path::new(str_of(config, if kind_name == "replay" { "replay" } else { "save" }))),
+        _ => mapcopies::Battle::Own,
+    };
     let mut writes = Vec::new();
     for list in [m.get("write"), kind.get("write")].into_iter().flatten() {
         for w in list.as_array().ok_or("\"write\" must be a list")? {
@@ -1421,7 +1435,17 @@ fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan,
             if !inside(&base.root, &path) {
                 return Err(format!("{}'s manifest writes outside the project folder: {}", name, path.display()));
             }
-            writes.push((path, fill(str_of(w, "text"), &v)?));
+            let mut text = fill(str_of(w, "text"), &v)?;
+            // (TODO 245) the one copy of each mod that this start finds
+            if path == base.root.join("play").join("paths.lua") {
+                if let Some(folders) = modcopies::mounts(base, &battle)? {
+                    text.push_str(&modcopies::paths_text(&folders));
+                }
+                if let Some(folders) = base.documents.as_deref().and_then(|d| mapcopies::mounts(&base.root, &vault_dir(d).join("maps"), &map)) {
+                    text.push_str(&mapcopies::paths_text(&folders));
+                }
+            }
+            writes.push((path, text));
         }
     }
     // ([loudmode] 0.22.1: "make_dirs", in the project or in the player's own LocalAppData, never elsewhere)
@@ -1674,6 +1698,14 @@ fn maps(app: tauri::State<'_, App>) -> Value {
     let (Some(start), Some(end)) = (start, end) else { return json!([]) };
     let Ok(mut list) = serde_json::from_str::<Vec<Value>>(&text[start..=end]) else { return json!([]) };
     list.retain(|m| m.get("players").and_then(Value::as_u64).unwrap_or(0) >= 2);
+    // (TODO 253: "twice": in the player's folder and in ours, with other files)
+    if let Some(maps) = player_maps() {
+        for t in mapcopies::twice(root, &maps).iter().filter(|t| !mapgen::is_generated(&t.folder) && mapcopies::copies(&maps, &t.folder).len() == 2) {
+            if mapcopies::files_hash(root, &t.ours) != mapcopies::files_hash(root, &t.mine) {
+                list.iter_mut().filter(|m| str_of(m, "folder").eq_ignore_ascii_case(&t.folder) && str_of(m, "source") == "yours").for_each(|m| m["twice"] = json!(true));
+            }
+        }
+    }
     for m in list.iter_mut() {
         if let Some(p) = m.get("preview").and_then(Value::as_str).map(str::to_string) {
             m["preview"] = json!(cache_url(&p));
@@ -1924,13 +1956,14 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     if let Some(other) = own_game_running(&root) {
         return fail(format!("{} is already running. Close it first.", other));
     }
+    // (fix-launcher2, item 28: a generated map made as this game build's marker rule says, as it is for every player; mapgen.rs.
+    // TODO 253: before the plan, which names the folders the start finds)
+    mapgen::apply_marker_rule(&root, str_of(&config, "map"));
     let base = Base::now(&root);
     let p = match plan(&base, &m, kind_of(&config), &config) {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
-    // (fix-launcher2, item 28: a generated map made as this game build's marker rule says, as it is for every player; mapgen.rs)
-    mapgen::apply_marker_rule(&root, str_of(&config, "map"));
     let exe = engine_vars(&base, &m).ok().and_then(|v| v.s.get("exe").cloned()).unwrap_or_default();
     if !Path::new(&exe).is_file() {
         return fail(format!("RF-501|{} is not installed: {}", name, exe));
@@ -2011,7 +2044,9 @@ fn make_catalog_full(root: &Path) -> Result<Value, String> {
         None => mapfix::Tidy { notes: Vec::new(), problems: Vec::new() },
     };
     // ([mapgen] 0.19.0: the generated maps' own folder too, when the game build mounts it; mapgen.rs)
-    let built = catalog::build_all(&game.join("maps"), player.as_deref(), mapgen::own_dir(root).as_deref(), &cache)?;
+    // (TODO 253: the maps of our own folder too; one that is in both once, the copy the starts use)
+    let ours = player.as_deref().map(|p| mapcopies::in_use(root, p)).unwrap_or_default();
+    let built = catalog::build_all(&game.join("maps"), player.as_deref(), mapgen::own_dir(root).as_deref(), &ours, &cache)?;
     let mut problems = tidy.problems;
     problems.extend(built.problems.iter().map(|p| {
         let missing: Vec<&str> = p["missing"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
@@ -2029,9 +2064,11 @@ fn make_catalog_full(root: &Path) -> Result<Value, String> {
 // [B1] What the player's maps folder looks like, in one text: each entry at its top with its size and time, and each
 // folder's own time (a file added into a folder changes it). Two looks that differ: something was added, removed,
 // renamed or unpacked.
+// (TODO 253: and our own folder's)
 fn maps_seen(maps: &Path) -> String {
     let mut lines: Vec<String> = fs::read_dir(maps)
         .into_iter()
+        .chain(fs::read_dir(mapcopies::own_dir(maps)))
         .flatten()
         .flatten()
         .map(|e| {
@@ -2049,7 +2086,8 @@ fn maps_seen(maps: &Path) -> String {
     // (U2: "catalog 2": the catalog holds the maps' mass and hydrocarbon markers; a cache made before is made again once)
     // (fix-loudsetup: "catalog 3": and the number of path nodes of each map, "nodes")
     // (pg-launcher: "catalog 4": and each map's "kind" (Standard, Survival, ...), its "extra_armies" and its own options, "map_options")
-    format!("catalog 4\n{}\n{}", maps.display(), lines.join("\n"))
+    // (TODO 253: "catalog 5": which maps are in our own folder, "ours")
+    format!("catalog 5\n{}\n{}", maps.display(), lines.join("\n"))
 }
 
 // [B1] (0.18.5) The page asks when it comes back to the front, opens Maps or Skirmish, and once at its start: has the
@@ -2414,7 +2452,7 @@ fn player_maps() -> Option<PathBuf> {
 }
 
 #[tauri::command]
-fn map_share(on: bool) -> Value {
+fn map_share(app: tauri::State<'_, App>, on: bool) -> Value {
     let mut kept = MAP_SHARE.lock().unwrap_or_else(|p| p.into_inner());
     if !on {
         *kept = None;  // (dropped: the server stops)
@@ -2424,7 +2462,8 @@ fn map_share(on: bool) -> Value {
         return json!({ "ok": true, "on": true, "port": mapshare::SHARE_PORT });
     }
     let Some(maps) = player_maps() else { return fail("Your Documents folder wasn't found.") };
-    match mapshare::serve(maps, std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, mapshare::SHARE_PORT))) {
+    let Some(root) = app.root.clone() else { return fail("The project folder was not found.") };
+    match mapshare::serve(std::sync::Arc::new(move |f| mapcopies::picked(&root, &maps, f)), std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, mapshare::SHARE_PORT))) {
         Ok(server) => {
             *kept = Some(server);
             json!({ "ok": true, "on": true, "port": mapshare::SHARE_PORT })
@@ -2433,14 +2472,21 @@ fn map_share(on: bool) -> Value {
     }
 }
 
-// The map `folder` from the launcher of the game hosted at `address` (its game's ip:port), into your maps folder,
+// The map `folder` from the launcher of the game hosted at `address` (its game's ip:port), into Reforged's maps folder,
 // then the catalog made again so the map shows
 #[tauri::command]
 async fn map_fetch(app: tauri::State<'_, App>, address: String, folder: String) -> Result<Value, String> {
     let ip = address.rsplit_once(':').map(|(h, _)| h).unwrap_or(&address);
     let Ok(ip) = ip.parse::<std::net::Ipv4Addr>() else { return Ok(fail(format!("Not an address on this network: {}", address))) };
     let Some(maps) = player_maps() else { return Ok(fail("Your Documents folder wasn't found.")) };
-    match mapshare::fetch(std::net::SocketAddr::from((ip, mapshare::SHARE_PORT)), &folder, &maps) {
+    let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
+    // (TODO 253: beside our folder, then put in it; the player's own of that name is not touched)
+    let _one = mapcopies::fetching();
+    let part = maps.with_file_name("maps-lan-partial");
+    let got = mapshare::fetch(std::net::SocketAddr::from((ip, mapshare::SHARE_PORT)), &folder, &part)
+        .and_then(|n| mapcopies::put(&root, &maps, &part.join(&folder), "").map(|_| n));
+    let _ = fs::remove_dir_all(&part);
+    match got {
         Ok((files, bytes)) => {
             let said = app.root.as_deref().map(make_catalog).transpose().unwrap_or_else(|e| Some(e));
             Ok(json!({ "ok": true, "files": files, "bytes": bytes, "catalog": said }))
@@ -2703,17 +2749,23 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
         .and_then(Value::as_array)
         .map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
+    // (TODO 245) which copy of a mod that is here twice the player chose
+    let chosen = read_settings(&base.root).get("modCopies").cloned().unwrap_or(Value::Null);
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new(); // (uid: its place in the list)
     for c in load_dir(&base.root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()) {
         // each mod: (its folder's name, where it is, its mod_info.lua's text)
         let mut found: Vec<(String, String, String)> = Vec::new();
         match str_of(&c, "kind") {
             "mods" => {
                 let Ok(dir) = fill(str_of(&c, "path"), &base.vars()) else { continue };
-                let mut folders: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-                folders.sort();
-                for p in folders {
+                // (TODO 245) our own folder beside it first, then the player's
+                let in_order = |d: &Path| -> Vec<PathBuf> {
+                    let mut l: Vec<PathBuf> = fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+                    l.sort();
+                    l
+                };
+                for p in in_order(&modcopies::own_dir(Path::new(&dir))).into_iter().chain(in_order(Path::new(&dir))) {
                     let folder = p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
                     match fs::read_to_string(p.join("mod_info.lua")) {
                         Ok(text) => found.push((folder, p.display().to_string(), text)),
@@ -2786,8 +2838,13 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
             let s = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
             let b = |k: &str, d: bool| f.get(k).and_then(Value::as_bool).unwrap_or(d);
             let uid = s("uid");
-            if uid.is_empty() || !seen.insert(uid.clone()) {
-                if str_of(&c, "kind") == "mods" {
+            // (TODO 245) "ours": it is in our own folder. A second copy of a mod of ours, the player's, is told with it ("copies")
+            let in_folder = str_of(&c, "kind") == "mods";
+            let ours = in_folder && Path::new(&place).parent().and_then(Path::file_name).map_or(false, |n| n == modcopies::OWN);
+            let before = seen.get(&uid).copied();
+            let second = before.map_or(false, |i| !ours && out[i]["ours"] == json!(true) && out[i]["copies"].as_array().map_or(false, |l| l.len() == 1));
+            if uid.is_empty() || (before.is_some() && !second) {
+                if in_folder {
                     skipped.push(json!({ "folder": folder, "why": if uid.is_empty() { "its mod_info.lua names no uid" } else { "another mod has the same uid" } }));
                 }
                 continue;
@@ -2814,15 +2871,38 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                 "author": s("author"), "note": s("description"), "kind": if ui_only { "UI" } else { "Sim" },
                 "ui_only": ui_only, "selectable": selectable, "enabled": selectable && on.contains(&uid),
                 "folder": place, "source": str_of(&c, "name"), "info": info, "requires": uids_of("requires"), "conflicts": uids_of("conflicts"),
-                "removable": str_of(&c, "kind") == "mods", "reforged_only": b("reforged_only", false),
+                "removable": in_folder, "ours": ours, "reforged_only": b("reforged_only", false),
             });
             // (launcher 0.18.4: a vault mod as this copy unpacked it: its content hash, for the lobbies' check)
-            if str_of(&c, "kind") == "mods" {
-                if let Some(h) = vaultmods::recorded_content(&base.root, &folder, &uid, &vaultmods::version_text(f.get("version"))) {
+            if in_folder {
+                let key = if ours { vaultmods::own_key(&folder) } else { folder.clone() };
+                let vault = vaultmods::recorded_content(&base.root, &key, &uid, &vaultmods::version_text(f.get("version")));
+                if let Some(h) = &vault {
                     entry["content"] = json!(h);
                 }
+                entry["copies"] = json!([{ "ours": ours, "vault": vault.is_some(), "version": vaultmods::version_text(Some(&entry["version"])), "name": entry["name"], "path": entry["folder"], "content": vault }]);
             }
-            out.push(entry);
+            match before {
+                Some(i) => {
+                    let mut both = out[i]["copies"].as_array().cloned().unwrap_or_default();
+                    both.extend(entry["copies"].as_array().cloned().unwrap_or_default());
+                    // (not chosen: the newer one, so that a lobby's or a replay's older version never takes the place of the player's)
+                    let newer = vaultupdates::version_cmp(str_of(&both[1], "version"), str_of(&both[0], "version")) == std::cmp::Ordering::Greater;
+                    if match str_of(&chosen[&uid], "which") { "mine" => true, "reforged" => false, _ => newer } {
+                        out[i] = entry;
+                    }
+                    // (which files a battle was played with: in its replay, for the copy to watch it with)
+                    if let Some(h) = modcopies::content(&base.root, Path::new(str_of(&out[i], "folder")), false) {
+                        out[i]["info"]["content"] = json!(h);
+                    }
+                    out[i]["copies"] = json!(both);
+                    out[i]["chosen_at"] = chosen[&uid]["at"].clone();
+                }
+                None => {
+                    seen.insert(uid, out.len());
+                    out.push(entry);
+                }
+            }
         }
     }
     (out, skipped)
@@ -2834,8 +2914,11 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
 // installs went to the Documents one straight; the same folder for every player, and now the one the list shows (the
 // app tests' copies name a scratch one there, so a test never writes in the player's own Documents).
 pub(crate) fn player_mods_folder(root: &Path) -> Result<PathBuf, String> {
-    let base = Base::light(root);
-    for c in load_dir(&root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()) {
+    player_mods_folder_of(&Base::light(root))
+}
+
+pub(crate) fn player_mods_folder_of(base: &Base) -> Result<PathBuf, String> {
+    for c in load_dir(&base.root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()) {
         if str_of(&c, "kind") == "mods" {
             if let Ok(p) = fill(str_of(&c, "path"), &base.vars()) {
                 if !p.trim().is_empty() {
@@ -2844,7 +2927,7 @@ pub(crate) fn player_mods_folder(root: &Path) -> Result<PathBuf, String> {
             }
         }
     }
-    Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("mods"))
+    Ok(vault_dir(base.documents.as_deref().ok_or("Your Documents folder wasn't found.")?).join("mods"))
 }
 
 // (with the game's folder: the game's own mods are inside its gamedata/mods.scd)
@@ -3141,7 +3224,7 @@ fn main() {
                                                  settingsbackup::settings_backup, settingsbackup::settings_restore_preview, settingsbackup::settings_restore_apply,
                                                  mods_hidden, mods_folder, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
-                                                 vaultmods::vault_mod_remove,
+                                                 vaultmods::vault_mod_remove, modcopies::mod_contents, modcopies::mod_copy, modcopies::mods_own_folder, mapcopies::map_contents, mapcopies::map_copy, mapcopies::maps_own_folder,
                                                  survival::survival_get, survival::survival_launched, survival::survival_state, survival::survival_forget,
                                                  survival::survival_send, survival::survival_replay_get,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,

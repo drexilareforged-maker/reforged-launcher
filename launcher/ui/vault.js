@@ -8,7 +8,7 @@
 // here (WORDS lists them: launcher/checks keep ru.json whole). The terms' text is ui/legal/vault-terms-1.md and .ru.md.
 window.CVault = (() => {
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  let H = null;                     // hooks from app.js: { S, render, toast, plainError, afterInstall }
+  let H = null;                     // hooks from app.js: { S, render, toast, plainError, afterInstall, verHere }
   const KEY_AUTO = "sc64.cv.auto", KEY_WARNED = "sc64.cv.modwarned", KEY_TERMS = "sc64.cv.terms";
   const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 
@@ -44,7 +44,7 @@ window.CVault = (() => {
   // The words this file writes in English: ru.json must have each (launcher/checks). Words with a name or a number in
   // them are written around inline elements, so each piece is a key of its own.
   const WORDS = [
-    "Community mods", "Mods made by players, shared with their authors' leave. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust.",
+    "Community mods", "Mods made by players, shared with their authors' leave. One you get goes in Reforged's own mods folder. Mods run code in the game: get only mods from people you trust.",
     "Search the vault", "Looking in the mod vault…", "No mods in the vault yet", "Share a mod you made, or one whose author allows it, from Your mods below.",
     "No mod matches", "Try another name.", "Get it", "You have it", "Report", "Approve", "Reject",
     "Shared by", ", who states they have the right to share it.", "Author's leave:", "Waiting for an admin", "Rejected", "In the vault",
@@ -71,12 +71,12 @@ window.CVault = (() => {
     "Download and don't ask again about mods", "Shared by", "It didn't come through", "Looking for it in the vault…",
     "Your account must be signed in to use the vault.", "Sign in on the Multiplayer page to share to the vault.",
     "Accept the terms and tick that you may share it first.", "Name the author.", "Say where its author allows sharing it.",
-    "Shared: it shows in the vault once an admin has looked at it.", "It's in your mods folder: ", "Not shared.", "Not got.", "That didn't work.",
+    "Shared: it shows in the vault once an admin has looked at it.", "Installed: ", "Not shared.", "Not got.", "That didn't work.",
     "Uploads open soon.", "Original author:", "Licence:", "Source:", "Copy the link", "Copied.", "Added: it is in the vault now.", "Mods will show here once the Reforged team has added some.", "Name the original's author, its licence and a link to its source (or tick that it was made here).", "Where it came from (shown to every player)", "Made here: there is no original to credit.", "Original author", "Licence of the original (its name)", "Link to the source", "It copies someone else's work (a copyright notice)", "It contains files from the original game", "It is harmful (malware, or it damages saved games or the PC)", "It is offensive or unlawful", "It is broken: it doesn't work", "Something else", "Restored", "Removed", 
     "Reported:", "Dismissed", "You took it out of the vault", "Reported and hidden for now: an admin will look at it.",
     // (0.22.1)
-    "The Reforged team adds maps made here and community maps under open licences, each credited. One you get goes in your maps folder.",
-    "The Reforged team adds mods made here and community mods under open licences, each credited. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust.",
+    "The Reforged team adds maps made here and community maps under open licences, each credited. One you get goes in Reforged's own maps folder.",
+    "The Reforged team adds mods made here and community mods under open licences, each credited. One you get goes in Reforged's own mods folder. Mods run code in the game: get only mods from people you trust.",
     "Made by Reforged", "Community mods are not available on this server yet.", "Maps will show here once the Reforged team has added some.",
   ];
   // (the words with a number in them: ru.json's "patterns")
@@ -104,11 +104,11 @@ window.CVault = (() => {
   const soonLine = () => (!st.status || !st.mineTried ? "" : `<p class="faint cv-soon" style="margin:10px 0 14px">Uploads open soon.</p>`);
   // (0.22.1) The line under the tabs: while only the team adds items, it says so; once players may upload, it says that
   const introMaps = () => (uploadsOpen()
-    ? "Maps made by players, shared with their authors' leave. One you get goes in your maps folder."
-    : "The Reforged team adds maps made here and community maps under open licences, each credited. One you get goes in your maps folder.");
+    ? "Maps made by players, shared with their authors' leave. One you get goes in Reforged's own maps folder."
+    : "The Reforged team adds maps made here and community maps under open licences, each credited. One you get goes in Reforged's own maps folder.");
   const introMods = () => (uploadsOpen()
-    ? "Mods made by players, shared with their authors' leave. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust."
-    : "The Reforged team adds mods made here and community mods under open licences, each credited. One you get goes in your mods folder. Mods run code in the game: get only mods from people you trust.");
+    ? "Mods made by players, shared with their authors' leave. One you get goes in Reforged's own mods folder. Mods run code in the game: get only mods from people you trust."
+    : "The Reforged team adds mods made here and community mods under open licences, each credited. One you get goes in Reforged's own mods folder. Mods run code in the game: get only mods from people you trust.");
   // (0.22.1) What the Community mods tab says when the server doesn't know the call (a server before 0.7.7)
   const modsErrorText = (e) => (/answered (404|405)/i.test(e || "") ? "Community mods are not available on this server yet." : e);
   // What an admin's addition says of where it came from, for the program to send; null for anyone else
@@ -173,7 +173,9 @@ window.CVault = (() => {
     const kindKnown = (st.mods || []).some((v) => typeof v.ui_only === "boolean"), kind = kindKnown ? st.modKind || "all" : "all";
     const list = st.mods && st.mods.filter((v) => kind === "all" || v.ui_only === (kind === "ui")), s = S();
     const exCards = kind === "ui" ? "" : (extra || []).join("");
-    const have = (v) => (s.mods || []).some((m) => m.uid === v.uid && String(m.version) === String(v.version_text || v.version));
+    // (TODO 245: the vault's own copy; one the player put there may be another client's with the same name and version)
+    const copies = (v) => (s.mods || []).filter((m) => m.uid === v.uid).flatMap((m) => m.copies || [m]).filter((c) => String(c.version) === String(v.version_text || v.version));
+    const have = (v) => copies(v).some((c) => c.ours || c.vault);
     const upd = (v) => (window.VaultUpd ? VaultUpd.updateFor("mod", v.id) : null);
     const pic = (v) => (st.modPreviews[v.id] ? `<img loading="lazy" src="${esc(st.modPreviews[v.id])}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg'}))">` : `<div class="noimg"></div>`);
     const card = (v) => `<div class="vault-map vm-mod panel"><div class="vm-img">${pic(v)}</div>
@@ -182,7 +184,7 @@ window.CVault = (() => {
           ${sharedLine(v)}
           ${v.description ? `<div style="font-size:12.5px; margin-top:4px" data-no-i18n>${esc(v.description)}</div>` : ""}
           <div class="row" style="gap:6px; margin-top:8px; flex-wrap:wrap">${statusTag(v)}
-            ${typeof v.ui_only === "boolean" ? `<span class="tag">${v.ui_only ? "Interface only" : "Changes the game"}</span>` : ""}${upd(v) ? `<button type="button" class="btn primary" data-vupd="${esc(VaultUpd.keyOf(upd(v)))}" title="You have ${esc(upd(v).from)}: Update replaces it">Update</button>` : have(v) ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `<button type="button" class="btn primary" data-cv="getmod" data-id="${v.id}">Get it</button>` : ""}
+            ${typeof v.ui_only === "boolean" ? `<span class="tag">${v.ui_only ? "Interface only" : "Changes the game"}</span>` : ""}${upd(v) ? `<button type="button" class="btn primary" data-vupd="${esc(VaultUpd.keyOf(upd(v)))}" title="You have ${esc(upd(v).from)}: Update replaces it">Update</button>` : have(v) ? `<span class="tag accent">You have it</span>` : v.status === "approved" ? `${copies(v).length ? `<span class="tag" title="The vault's copy goes beside it: yours stays as it is">You have your own copy</span>` : ""}<button type="button" class="btn primary" data-cv="getmod" data-id="${v.id}">Get it</button>` : ""}
             ${reportButton(v)}
             ${s.vaultAdmin && v.status === "pending" ? `<button type="button" class="btn" data-cv="approve" data-id="${v.id}" data-status="approved">Approve</button><button type="button" class="btn ghost" data-cv="approve" data-id="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     return `${tabs}<p class="ph-note">${introMods()}</p>
@@ -195,11 +197,13 @@ window.CVault = (() => {
       ${shareFormHtml()}${ownModsHtml()}`;
   }
 
+  const ownCopy = (m) => (m.copies ? m.copies.find((c) => !c.ours) : m);
   function ownModsHtml() {
     const s = S();
     if (st.share || !signedIn()) return "";
     if (!canShare()) return soonLine();
-    const own = (s.mods || []).filter((m) => m.removable && !m.builtin);
+    // (TODO 245: the copies in the player's own folder, not those Reforged fetched)
+    const own = (s.mods || []).filter((m) => m.removable && !m.builtin && ownCopy(m)).map((m) => Object.assign({}, m, { version: ownCopy(m).version, name: ownCopy(m).name || m.name }));
     return `<details class="more" style="margin:14px 0" open><summary>Share one of your own mods to the vault</summary>
       ${own.length ? `<table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-cv="sharemod" data-uid="${esc(m.uid)}">Share</button></td></tr>`).join("")}</tbody></table>`
       : `<p class="faint" style="margin:10px 0 0">There are no mods of yours in the mods folder yet.</p>`}</details>`;
@@ -409,7 +413,7 @@ window.CVault = (() => {
     const r = await Api.cvModGet(id).catch((e) => ({ ok: false, error: String(e) }));
     if (!r.ok) { if (button) button.disabled = false; return H.toast(H.plainError(r.error, "Not got."), 7000); }
     await H.afterInstall();
-    H.toast("It's in your mods folder: " + r.folder + ". Turn it on in your sim mods.", 6000);
+    H.toast("Installed: " + r.folder + ". Turn it on in your sim mods.", 6000);
   }
   async function sendMod() {
     const f = st.share;
@@ -443,37 +447,65 @@ window.CVault = (() => {
   }
 
   // ---- the lobby: what it uses that the vault has ----
-  const modKey = (x) => ({ kind: "mod", uid: x.uid, version: (x.version != null ? String(x.version) : ""), content: x.content || "" });
+  const modKey = (x) => ({ kind: "mod", uid: x.uid, version: (x.version != null ? String(x.version) : ""), content: x.content || x.files || "" });  // (which of the two: app.js lobbyHash)
   function listFor(id) {
     if (st.lobby.id !== id) st.lobby = { id, items: [] };
     return st.lobby.items;
   }
   // The lobby's map when this PC lacks it: asked of the vault. "vault" (offered), "taken" (a report took it out), "none".
-  async function lobbyMap(folder) {
+  // (TODO 253) `want`: the hash of the host's files, "" when his launcher gives none; one in the player's folder with other files is
+  // left alone, the host's is fetched beside it. "none" too when the vault's was looked at and is not the host's
+  async function lobbyMap(folder, want) {
     const s = S();
     if (!s.online || !s.online.lobby || !Api.cvLookup) return { state: "none" };
     const lobby = s.online.lobby.id;
+    want = want || "";
+    const row = listFor(lobby).find((x) => x.kind === "map" && x.key === folder);
+    if (row && row.want !== want) {  // (the hash came after the map's name, or the host changed his files)
+      if (row.run) await row.run;
+      if (!(await H.mapLacks(folder))) { row.want = want; return { state: "vault" }; }
+      st.lobby.items = st.lobby.items.filter((x) => x !== row);
+    }
     const r = await Api.cvLookup({ kind: "map", folder }).catch((e) => ({ ok: false, error: String(e) }));
     if (!r.ok) return { state: "none" };
     const items = listFor(lobby);
-    if (r.item) { if (!items.some((x) => x.kind === "map" && x.key === folder)) items.push({ kind: "map", key: folder, id: r.item.id, name: r.item.name, uploader: r.item.uploader, bytes: r.item.bytes, state: "offer" }); }
-    else if (r.hidden) { if (!items.some((x) => x.kind === "map" && x.key === folder)) items.push({ kind: "map", key: folder, name: folder, state: "taken" }); }
+    if (r.item) { if (!items.some((x) => x.kind === "map" && x.key === folder)) items.push({ kind: "map", key: folder, want, id: r.item.id, name: r.item.name, uploader: r.item.uploader, bytes: r.item.bytes, state: "offer" }); }
+    else if (r.hidden) { if (!items.some((x) => x.kind === "map" && x.key === folder)) items.push({ kind: "map", key: folder, want, name: folder, state: "taken" }); }
     else return { state: "none" };
     refresh();
     maybeAuto();
     return { state: r.item ? "vault" : "taken" };
   }
-  // One of the lobby's mods that this PC lacks
-  async function lobbyMod(x) {
+  const modWant = (x) => String(x.version != null ? x.version : "") + "|" + (x.content || x.files || "");
+  // What the notice has for this mod of the lobby, in this version: { state: offer|busy|done|error|taken } or null
+  const lobbyItem = (x) => st.lobby.items.find((y) => y.kind === "mod" && y.key === x.uid && y.want === modWant(x)) || null;
+  // One of the lobby's mods that this PC lacks, or has in another version or with other files
+  // (verHere: a copy of its version is here)
+  async function lobbyMod(x, verHere) {
     const s = S();
     if (!s.online || !s.online.lobby || !Api.cvLookup) return { state: "none" };
     const lobby = s.online.lobby.id;
-    const r = await Api.cvLookup(modKey(x)).catch((e) => ({ ok: false, error: String(e) }));
+    const ask = (q) => Api.cvLookup(q).catch((e) => ({ ok: false, error: String(e) }));
+    let r = await ask(modKey(x)), near = false;
+    // (the host put his copy in by hand and the vault has not those files; nothing of that version is here: the vault's own of that
+    // version, as before the hash was sent. The game's check at the start decides)
+    if (r.ok && !r.item && !r.hidden && x.files && !x.content && !verHere) { r = await ask(Object.assign(modKey(x), { content: "" })); near = true; }
     if (!r.ok) return { state: "none" };
     const items = listFor(lobby);
-    if (r.item) { if (!items.some((y) => y.kind === "mod" && y.key === x.uid)) items.push({ kind: "mod", key: x.uid, id: r.item.id, name: r.item.name, uploader: r.item.uploader, bytes: r.item.bytes, state: "offer" }); }
-    else if (r.hidden) { if (!items.some((y) => y.kind === "mod" && y.key === x.uid)) items.push({ kind: "mod", key: x.uid, name: (x.info && x.info.name) || x.uid, state: "taken" }); }
-    else return { state: "none" };
+    // (TODO 245: the lobby's mod is another version now: the row for the one before goes)
+    const v = modWant(x), now = (((s.online && s.online.lobby) || {}).setup || {}).mods || [];
+    // (the host changed it while the vault was asked: this answer is an old one, the page asks again for what it is now)
+    if (!now.some((y) => y.uid === x.uid && modWant(y) === v)) return { state: "old" };
+    // (it came, and another version took its place since, from the Vault page for one: offered again)
+    const gone = items.findIndex((y) => y.kind === "mod" && y.key === x.uid && y.want === v && y.state === "done" && !H.verHere(x));
+    if (gone >= 0) items.splice(gone, 1);
+    const old = items.findIndex((y) => y.kind === "mod" && y.key === x.uid && y.want !== v), row = items[old];
+    // (the host's hash came after his entry, and it is the same item of the vault: its download goes on, it is not begun again)
+    if (row && r.item && row.id === r.item.id && (row.state === "busy" || (row.state === "done" && H.verHere(x)))) { row.want = v; row.near = near; }
+    else if (old >= 0) items.splice(old, 1);
+    if (r.item) { if (!items.some((y) => y.kind === "mod" && y.key === x.uid)) items.push({ want: v, near, kind: "mod", key: x.uid, id: r.item.id, name: r.item.name, uploader: r.item.uploader, bytes: r.item.bytes, state: "offer" }); }
+    else if (r.hidden) { if (!items.some((y) => y.kind === "mod" && y.key === x.uid)) items.push({ want: v, kind: "mod", key: x.uid, name: (x.info && x.info.name) || x.uid, state: "taken" }); }
+    else return { state: "none", asked: true };
     refresh();
     maybeAuto();
     return { state: r.item ? "vault" : "taken" };
@@ -489,15 +521,31 @@ window.CVault = (() => {
     ls.set(KEY_AUTO, st.auto ? "1" : "0");
     if (st.auto) maybeAuto();
   }
-  async function downloadItem(it) {
-    if (it.state !== "offer" && it.state !== "error") return;
+  // (TODO 245) One mod at a time: another item waits for the running one, the same item shares its answer. null: while it waited
+  // the lobby went on to something else
+  let modGet = null;  // { id, run }
+  async function getLobbyMod(it) {
+    while (modGet && modGet.id !== it.id) await modGet.run;
+    if (!st.lobby.items.includes(it)) return null;
+    if (!modGet) {
+      const g = modGet = { id: it.id };
+      g.run = Api.cvModGet(it.id).catch((e) => ({ ok: false, error: String(e) })).then((r) => { modGet = null; return r; });
+    }
+    return modGet.run;
+  }
+  function downloadItem(it) {
+    if (it.state !== "offer" && it.state !== "error") return null;
+    return (it.run = getItem(it));
+  }
+  async function getItem(it) {
     it.state = "busy";
     refresh();
-    const r = await (it.kind === "mod" ? Api.cvModGet(it.id) : Api.vaultMapGet(it.id)).catch((e) => ({ ok: false, error: String(e) }));
+    const r = await (it.kind === "mod" ? getLobbyMod(it) : Api.vaultMapGet(it.id, it.want).catch((e) => ({ ok: false, error: String(e) })));
+    if (!r) return;
+    if (r.ok && r.differs) { it.state = "other"; refresh(); H.mapNotInVault(it.key, it.want); return; }  // (TODO 253: the vault's is not the host's)
     if (!r.ok) { it.state = "error"; it.error = H.plainError(r.error, "It didn't come through"); refresh(); return; }
-    it.state = "done";
-    await H.afterInstall();
-    refresh();
+    // ("done" once the page's list has it: until then it is still on its way)
+    try { await H.afterInstall(); } finally { it.state = "done"; refresh(); }
   }
   function lobbyNotice() {
     const s = S();
@@ -506,6 +554,7 @@ window.CVault = (() => {
     const row = (it) => `<div class="cv-row" style="margin:4px 0"><span>This lobby uses</span> <b data-no-i18n>${esc(it.name)}</b> <span class="faint">(<span>${it.kind === "mod" ? "a mod" : "a map"}</span>)</span> <span>from the vault</span>${it.uploader ? ` · <span>Shared by</span> <span data-no-i18n>${esc(it.uploader)}</span>` : ""}.
       ${it.state === "offer" ? `<button type="button" class="btn primary tiny" data-cv="lobbyget" data-key="${esc(it.kind + ":" + it.key)}">Download</button>`
       : it.state === "busy" ? `<span class="tag gold">Downloading…</span>` : it.state === "done" ? `<span class="tag accent">Installed</span>`
+      : it.state === "other" ? `<span class="tag warn">The vault's copy of this map is not the host's</span>`
       : it.state === "taken" ? `<span class="tag warn">Taken out of the vault after a report: the host's launcher can't pass it on either.</span>`
       : `<span class="tag warn" data-no-i18n>${esc(it.error || "")}</span> <button type="button" class="btn ghost tiny" data-cv="lobbyget" data-key="${esc(it.kind + ":" + it.key)}">Download</button>`}</div>`;
     const modOffer = items.some((x) => x.kind === "mod" && x.state === "offer") && !warned();
@@ -536,7 +585,7 @@ window.CVault = (() => {
       case "sharemod": {
         const m = (S().mods || []).find((x) => x.uid === t.dataset.uid);
         if (!m) return;
-        const folder = String(m.folder || "").split(/[\\/]/).filter(Boolean).pop() || "";
+        const folder = String((ownCopy(m) || {}).path || m.folder || "").split(/[\\/]/).filter(Boolean).pop() || "";
         st.share = { uid: m.uid, folder, author: m.author || (S().online && S().online.user) || "", permission: "author", note: "", description: "", licence: "", terms: false, rights: false, busy: false };
         return refresh();
       }
@@ -568,5 +617,5 @@ window.CVault = (() => {
     if (t.dataset.cvAuto) setAuto(t.checked);
   }
 
-  return { init, creditBlock, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
+  return { init, creditBlock, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyItem, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
 })();

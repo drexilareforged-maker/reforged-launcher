@@ -396,44 +396,26 @@ pub(crate) fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A map of the vault into the player's maps folder (checked by its SHA-256, every file inside its own folder), then
-/// the map list made again.
+/// A map of the vault into our own maps folder (mapcopies.rs from_vault), then the map list made again. `want`: the hash of the
+/// files a lobby or a replay needs ({ differs } when the vault's are others). `chosen`: the player asked for it on the Map Vault page
 #[tauri::command]
-pub async fn vault_map_get(app: tauri::State<'_, App>, id: i64) -> Result<Value, String> {
+pub async fn vault_map_get(app: tauri::State<'_, App>, id: i64, want: Option<String>, chosen: Option<bool>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok((|| {
+    crate::online::off(move || ok((|| {
         let list = signed_call(&root, "GET", "/api/v1/maps?q=", None)?;
         let m = list["maps"].as_array().and_then(|l| l.iter().find(|m| m["id"].as_i64() == Some(id)).cloned()).ok_or("That map isn't in the vault.")?;
-        let folder = str_of(&m, "folder").to_string();
         let maps = player_maps().ok_or("Your Documents folder wasn't found.")?;
-        if maps.join(&folder).exists() {
-            return Err(format!("You have a map in the folder {} already.", folder));
-        }
-        let tmp = root.join("launcher").join("cache").join("vault").join(format!("{}.zip", id));
-        let sha = api(&root)?.download(&format!("/api/v1/maps/{}/file", id), Some(&token(&root)?), &tmp, &mut |_, _| {})?;
-        let fail_with = |e: String| {
-            let _ = fs::remove_file(&tmp);
-            e
-        };
-        if sc64_online::api::hex(&sha) != str_of(&m, "sha256") {
-            return Err(fail_with("The map fetched isn't the vault's (its SHA-256 differs).".into()));
-        }
-        let names = zip_names(&tmp).map_err(fail_with)?;
-        let prefix = format!("{}/", folder.to_ascii_lowercase());
-        if names.iter().any(|n| !safe_entry(n) || !n.to_ascii_lowercase().starts_with(&prefix)) {
-            return Err(fail_with("The map's zip holds files outside its folder: not unpacked.".into()));
-        }
-        unzip(&tmp, &maps).map_err(fail_with)?;
-        let _ = fs::remove_file(&tmp);
-        // (vault5: recorded as the vault's, so a newer version of it is noticed and the player's own maps are left alone)
-        crate::vaultupdates::record_map_install(&root, &folder, &m);
-        // (its whole-map picture, which the maps catalog takes for the picker in place of the one inside the map file)
-        if let Some(id) = m["id"].as_i64() {
+        let mut got = crate::mapcopies::from_vault(&root, &maps, &m, &want.unwrap_or_default(), chosen == Some(true), &|zip| {
+            let sha = api(&root)?.download(&format!("/api/v1/maps/{}/file", id), Some(&token(&root)?), zip, &mut |_, _| {})?;
+            Ok(sc64_online::api::hex(&sha))
+        })?;
+        if got["differs"] != json!(true) {
+            // (its whole-map picture, which the maps catalog takes for the picker in place of the one inside the map file)
             let _ = fetch_picture(&root, id);
+            got["catalog"] = json!(make_catalog(&root).unwrap_or_else(|e| e));
         }
-        let said = make_catalog(&root).unwrap_or_else(|e| e);
-        Ok(json!({ "folder": folder, "catalog": said }))
-    })()))
+        Ok(got)
+    })())).await
 }
 
 /// A vault item's picture, kept in launcher/cache/vault as <id>-pic.png (launcher 0.22.3: a new name, so a picture an older launcher
@@ -654,13 +636,22 @@ pub async fn mod_remove(app: tauri::State<'_, App>, uid: String) -> Result<Value
         let mods = player_mods_dir(&root)?;
         let found = crate::player_mods(&crate::mods_base(&root)).into_iter().find(|m| str_of(m, "uid") == uid).ok_or("That mod isn't installed.")?;
         let folder = PathBuf::from(str_of(&found, "folder"));
-        if !folder.is_dir() || folder.parent().map(|p| !p.eq(&mods)).unwrap_or(true) {
+        let own = crate::modcopies::own_dir(&mods);
+        let ours = folder.parent() == Some(own.as_path());
+        if !folder.is_dir() || !(ours || folder.parent() == Some(mods.as_path())) {
             return Err("Only mods in your own mods folder can be removed here.".into());
         }
         let aside = mods.parent().unwrap().join("mods-removed");
         fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
         let to = aside.join(format!("{}-{}", folder.file_name().unwrap().to_string_lossy(), crate::stamp()));
         sc64_online::place::rename(&folder, &to).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
+        if ours {
+            crate::vaultmods::forget_install(&root, &crate::vaultmods::own_key(&folder.file_name().unwrap().to_string_lossy()));
+        }
+        // (TODO 245: the other copy of it is still here, and stays on or off as it was)
+        if found["copies"].as_array().map_or(0, |l| l.len()) > 1 {
+            return Ok(json!({ "moved_to": to.display().to_string() }));
+        }
         // (and off: out of the launcher's list of the player's sim mods)
         let mut s = crate::read_settings(&root);
         if let Some(list) = s.get_mut("mods").and_then(Value::as_array_mut) {
@@ -674,16 +665,21 @@ pub async fn mod_remove(app: tauri::State<'_, App>, uid: String) -> Result<Value
 // --- Rehost: a replay's setup ---
 
 /// What a replay was: its map, the lobby's options, its mods, each army (name, faction, team, start, colour, AI or
-/// player). The page sets a battle up from it (Skirmish, or an online lobby).
+/// player). The page sets a battle up from it (Skirmish, or an online lobby). A saved game begins as its replay does. The options
+/// name the copy of the map also when only this launcher's record knows it (TODO 253, mapcopies.rs)
 #[tauri::command]
-pub async fn replay_setup(file: String) -> Result<Value, String> {
+pub async fn replay_setup(app: tauri::State<'_, App>, file: String) -> Result<Value, String> {
     Ok(ok((|| {
         let p = PathBuf::from(&file);
-        if !p.extension().map_or(false, |e| e.eq_ignore_ascii_case("SCFAReplay")) {
+        if !p.extension().map_or(false, |e| e.eq_ignore_ascii_case("SCFAReplay") || e.eq_ignore_ascii_case("SCFASaveGame")) {
             return Err("That isn't a replay file.".into());
         }
         let bytes = fs::read(&p).map_err(|e| format!("{}: {}", p.display(), e))?;
-        sc64_replay::summary(&bytes)
+        let mut v = sc64_replay::summary(&bytes)?;
+        if let Some(root) = app.root.as_deref() {
+            crate::mapcopies::name_copy(root, &p, &mut v["options"]);
+        }
+        Ok(v)
     })()))
 }
 

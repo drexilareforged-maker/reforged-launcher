@@ -49,7 +49,7 @@ window.Survival = (() => {
     "Sign in", "Ranked needs the game server. This copy has none set up. Practice works.",
     "This server has no Reforged Survival boards yet (it needs server 0.8.0). Practice works; Ranked and the boards come with the server's update.",
     "The game server can't be reached. Practice works; Ranked needs it for this week's seed.", "Try again",
-    "The map Reforged Survival: Crater isn't in your maps yet.", "Get the map from the vault", "Getting the map…", "The map is in your maps folder.",
+    "The map Reforged Survival: Crater isn't in your maps yet.", "Get the map from the vault", "Getting the map…", "You have the map now.",
     "Sign in to get the map from the vault, or put it in your maps folder by hand.",
     "The vault has no Reforged Survival: Crater yet.", "The game isn't installed yet: use the button at the bottom first.",
     "A game is running. Close it first.", "Starting…", "Starting the game…",
@@ -280,7 +280,7 @@ window.Survival = (() => {
         H.toast(say("Getting the map…"), 4000);
         const r = await H.Api.vaultMapGet(hits[0].id);
         if (!r.ok) st.installError = H.plainError(r.error, "Not got.");
-        else { await H.refreshLists(); H.toast(say("The map is in your maps folder."), 3000); }
+        else { await H.refreshLists(); H.toast(say("You have the map now."), 3000); }
       }
     } catch (e) { st.installError = String(e); }
     st.installing = false;

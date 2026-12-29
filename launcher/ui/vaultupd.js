@@ -9,7 +9,7 @@ window.VaultUpd = (() => {
   const st = {
     items: [],           // [{ kind: map|mod|vaultmod, id, name, folder, installed, from, to, bytes }]
     maps: {},            // the maps the vault gave this PC: { folder: { id, ver } }
-    modRec: {},          // the mods the vault gave this PC: { folder: { uid, version } }
+    modRec: {},          // the mods the vault gave this PC: { folder: { uid, version } } ("reforged:<folder>": in our own mods folder, TODO 245)
     checked: 0, error: "", busy: false,
     run: null,           // { text, done, total } while an update is being put in place
     said: "", saidBad: false, saidAt: 0,
@@ -80,14 +80,18 @@ window.VaultUpd = (() => {
   // The update (if any) that this vault item is the newer version of: for its card's button
   const updateFor = (kind, id) => st.items.find((i) => i.kind === kind && i.id === id) || null;
   // A vault map of this name's family that is installed from the vault in another folder (so another version would be a second copy)
+  // (TODO 253: the record's key of a map: "reforged:" before one in our own maps folder; the page's map m says which with m.ours)
+  const bareKey = (f) => String(f).replace(/^reforged:/, "");
+  const mapKey = (m) => (m.ours ? "reforged:" : "") + m.folder;
   function installedFamily(folder) {
-    const base = (f) => String(f).toLowerCase().replace(/\.v\d{1,6}$/, "");
-    return Object.keys(st.maps || {}).find((f) => f.toLowerCase() !== String(folder).toLowerCase() && base(f) === base(folder)) || "";
+    const base = (f) => bareKey(f).toLowerCase().replace(/\.v\d{1,6}$/, "");
+    return Object.keys(st.maps || {}).find((f) => bareKey(f).toLowerCase() !== String(folder).toLowerCase() && base(f) === base(folder)) || "";
   }
   const isVaultMap = (folder) => !!(st.maps && Object.keys(st.maps).some((f) => f.toLowerCase() === String(folder).toLowerCase()));
   const baseName = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || "";
-  const isVaultMod = (m) => !!(m && Object.keys(st.modRec || {}).some((f) => f.toLowerCase() === baseName(m.folder).toLowerCase()));
-  const updateOfMod = (m) => st.items.find((i) => i.kind !== "map" && baseName(m.folder).toLowerCase() === String(i.installed).toLowerCase()) || null;
+  const modKey = (m) => ((m.ours ? "reforged:" : "") + baseName(m.folder)).toLowerCase();
+  const isVaultMod = (m) => !!(m && Object.keys(st.modRec || {}).some((f) => f.toLowerCase() === modKey(m)));
+  const updateOfMod = (m) => st.items.find((i) => i.kind !== "map" && modKey(m) === String(i.installed).toLowerCase()) || null;
   const updateOfInstalled = (kind, folder) => st.items.find((i) => (kind === "map" ? i.kind === "map" : i.kind !== "map") && String(i.installed).toLowerCase() === String(folder).toLowerCase()) || null;
 
   async function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
@@ -168,5 +172,5 @@ window.VaultUpd = (() => {
     H = hooks;
     document.addEventListener("click", (e) => { if (onClick(e)) e.stopPropagation(); }, true);
   }
-  return { init, WORDS, PATTERNS, check, count, counts, items: () => st.items, words, barHtml, badges, updateFor, installedFamily, isVaultMap, isVaultMod, updateOfInstalled, updateOfMod, keyOf: key, apply, applyAll, state: st };
+  return { init, WORDS, PATTERNS, check, count, counts, items: () => st.items, words, barHtml, badges, updateFor, installedFamily, mapKey, isVaultMap, isVaultMod, updateOfInstalled, updateOfMod, keyOf: key, apply, applyAll, state: st };
 })();

@@ -347,13 +347,30 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-106", build: "e36c360b", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-107", build: "a951d553", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-29", title: "Game ui-107 · launcher 0.23.19", items: [
+      "Mods from the Mod Vault and from lobbies go into a folder of Reforged's own, mods-reforged. Your own mods folder is only read: nothing in it is changed or deleted. A battle uses exactly the host's copy of a mod.",
+      "Maps the same way: they go into maps-reforged, and a joining player gets exactly the host's map, also when another map of that name is there.",
+      "Move a group in formation: hold the right mouse button for half a second. A left click meanwhile changes the shape. Ctrl + right click does it at once.",
+      "G or Shift + G shares queued orders out among the selected units, in every key preset (WASD: Shift + Z). A key you set yourself stays as it is. The Key Bindings window is clearer.",
+      "Upgrades clicked one after another are done in a row. In Reforged games, a right click on one in the queue takes it out.",
+      "In Reforged games, planes on formation patrols and formation attack-moves go to refuel and repair by themselves when a staging platform is near.",
+      "Shells and missiles in flight are easier to see from far out: larger marks with a dark edge (Options > Interface > Projectile Marks).",
+      "Every commander shows its player's name. An enemy's unit under the mouse shows its life bar and its name, as in the original game.",
+      "AI: LOUD on a team with one of the game's own AIs plans its attacks again.",
+      "No dark bands past the map's edge any more, and lines drawn on the map follow the hills.",
+      "In Reforged games, the anti-nuke hits the nuke on its first pass. Standing artillery keeps its old order when you click a place out of its range. The Mantis has the symbol of a tier 1 tank.",
+      "Area reclaim no longer ends when you click fast with Shift held. A commander's or support commander's earlier upgrade is no longer offered again. A Cybran sonar finished without energy no longer causes a script error.",
+      "Mission 2 of the Forged Alliance campaign no longer freezes for seconds. In missions, support commanders with a preset have the mission's numbers.",
+      "Skirmish says when the start positions are drawn anew at every launch, and one button sets them back. The spawn window's search ignores capital letters.",
+      "Battles saved in ui-106 or older go on in the version that made them. The game offers it.",
+    ] },
     { date: "2026-12-29", title: "Game ui-106 · launcher 0.23.18", items: [
       "Online: when a player comes back into a battle but can't connect to everybody, the others no longer stand still for good. Coming back also works while somebody is watching. While a player is away, the others still wait until they vote the player out or the player returns.",
       "Online: the lobby says which game server the game uses, and the launcher keeps measuring the way to both. Large games can also start when some players reach only one of them.",
@@ -532,7 +549,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.18",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.19",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

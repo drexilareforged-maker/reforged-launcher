@@ -220,6 +220,16 @@ pub fn mod_names(mods: &Value) -> Vec<String> {
         .filter(|n| !n.is_empty()).take(40).collect()
 }
 
+fn mod_list(mods: &Value) -> Vec<Value> {
+    list(mods).iter().map(|m| json!({ "uid": m["uid"], "name": m["name"], "version": m["version"], "ui_only": m["ui_only"] == true, "content": m["content"] })).collect()
+}
+
+/// (TODO 245) The replay's mods, from its header alone: [{ uid, name, version, ui_only, content }]; content: the hash of the
+/// mod's files, when the launcher that started the battle wrote it there.
+pub fn mods_of(data: &[u8]) -> Result<Vec<Value>, String> {
+    Ok(mod_list(&header(data)?.mods))
+}
+
 /// A short account of a replay for lists: { map (its folder), players: [{ name, faction, team, ai, human }], options,
 /// mods: [{ uid, name, version, ui_only }], beats, minutes }.
 pub fn summary(data: &[u8]) -> Result<Value, String> {
@@ -228,7 +238,7 @@ pub fn summary(data: &[u8]) -> Result<Value, String> {
     Ok(json!({
         "map": map_folder(&h.map), "build": build_of(&h.scenario), "players": h.armies.iter().map(army_summary).collect::<Vec<_>>(),
         "options": h.scenario.get("Options").cloned().unwrap_or(Value::Null),
-        "mods": list(&h.mods).iter().map(|m| json!({ "uid": m["uid"], "name": m["name"], "version": m["version"], "ui_only": m["ui_only"] == true })).collect::<Vec<_>>(),
+        "mods": mod_list(&h.mods),
         "beats": st.beats, "minutes": (st.beats as f64 / 600.0 * 10.0).round() / 10.0,
     }))
 }

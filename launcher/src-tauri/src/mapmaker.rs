@@ -797,9 +797,11 @@ fn safe_folder(f: &str) -> bool {
 }
 
 /// The folders a save works between (the tests give their own): the generator's, the player's maps folder, the
-/// original game's maps (read for names only) and the launcher's cache
+/// original game's maps (read for names only) and the launcher's cache; `ours`: the maps read from our own folder (TODO 253: all
+/// that are only there, and those that are in both where the starts use ours)
 pub struct Dirs {
     pub generated: PathBuf,
+    pub ours: Vec<PathBuf>,
     pub maps: PathBuf,
     pub game_maps: Option<PathBuf>,
     pub cache: PathBuf,
@@ -807,9 +809,11 @@ pub struct Dirs {
 
 impl Dirs {
     pub fn of(root: &Path) -> Result<Dirs, String> {
+        let maps = player_maps().ok_or("Your Documents folder wasn't found.")?;
         Ok(Dirs {
             generated: crate::mapgen::generated_dir(root),
-            maps: player_maps().ok_or("Your Documents folder wasn't found.")?,
+            ours: crate::mapcopies::in_use(root, &maps),
+            maps,
             game_maps: crate::find_game(Some(root)).map(|(g, _)| g.join("maps")),
             cache: root.join("launcher").join("cache"),
         })
@@ -824,7 +828,8 @@ impl Dirs {
         if gen.is_dir() && crate::mapgen::is_generated(folder) {
             return Ok((gen, "generated"));
         }
-        let own = self.maps.join(folder);
+        let ours = self.ours.iter().find(|p| p.file_name().map_or(false, |n| n.to_string_lossy().eq_ignore_ascii_case(folder)));
+        let own = ours.cloned().unwrap_or_else(|| self.maps.join(folder));
         if own.is_dir() {
             return Ok((own, if crate::mapgen::is_generated(folder) { "generated" } else { "yours" }));
         }
@@ -1046,7 +1051,7 @@ mod tests {
     }
 
     fn dirs(root: &Path) -> Dirs {
-        Dirs { generated: root.join("gen"), maps: root.join("docs-maps"), game_maps: Some(root.join("game-maps")), cache: root.join("cache") }
+        Dirs { generated: root.join("gen"), ours: Vec::new(), maps: root.join("docs-maps"), game_maps: Some(root.join("game-maps")), cache: root.join("cache") }
     }
 
     fn sp(id: &str, x: f64, z: f64) -> Value {

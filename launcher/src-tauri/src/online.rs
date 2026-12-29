@@ -481,6 +481,18 @@ pub async fn online_replay_get(app: tauri::State<'_, App>, id: i64, engine: Stri
 
 // How this copy's game starts for an online battle (the engine's "online" launch), for `config` { engine,
 // fullscreen, size }: checked when hosting or joining, so that a missing game is said then, not at the launch
+// (TODO 245) A game's setup with the lobby's mods: the start finds the lobby's exact copy of each (modcopies.rs)
+fn with_mods(game: &Value, lobby: &Value) -> Value {
+    let mut g = game.clone();
+    if g.is_object() && lobby["setup"]["map"].is_string() {
+        g["lobby_map"] = json!(crate::mapcopies::of_setup(&lobby["setup"]));  // (TODO 253)
+    }
+    if g.is_object() && lobby["setup"]["mods"].is_array() {
+        g["lobby_mods"] = lobby["setup"]["mods"].clone();
+    }
+    g
+}
+
 fn game_plan(root: &Path, config: &Value) -> Result<session::Plan, String> {
     let m = online_engine(root, str_of(config, "engine"))?;
     let name = str_of(&m, "name").to_string();
@@ -504,6 +516,23 @@ fn game_plan(root: &Path, config: &Value) -> Result<session::Plan, String> {
 fn game_log(root: &Path) -> Arc<dyn Fn(&str) + Send + Sync> {
     let root = root.to_path_buf();
     Arc::new(move |line| crate::diag::log(&root, line))
+}
+
+// (TODO 253) A game started for a lobby that says no hash of its map's files: which copy it plays on is kept as soon as the game has
+// begun its replay, for that replay and the game's saves (mapcopies.rs remember)
+fn keep_map(root: &Path, online: &Online, lobby: &Value, replays: Option<PathBuf>) {
+    let (Some(replays), Some(maps)) = (replays, crate::player_maps()) else { return };
+    let (root, online, setup, since) = (root.to_path_buf(), online.clone(), lobby["setup"].clone(), std::time::SystemTime::now());
+    let _ = std::thread::Builder::new().name("sc64-online-map".into()).spawn(move || {
+        let Some((folder, files)) = crate::mapcopies::unsaid(&root, &maps, &setup) else { return };
+        loop {
+            let running = online.inner.lock().unwrap().running;
+            if session::newest_replay(&replays, since).map_or(false, |f| crate::mapcopies::remember(&root, &folder, &files, &f)) || !running {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
 }
 
 // The lobby's start (the server's "launch"): this member's game, on a thread of its own (launcher/online session.rs
@@ -607,7 +636,7 @@ fn start_now(root: &Path, online: &Online, lobby: Value) {
     };
     // (fix-launcher2, item 28: the lobby's generated map made as this game build's marker rule says, as every member's is; mapgen.rs)
     crate::mapgen::apply_marker_rule(root, lobby["setup"]["map"].as_str().unwrap_or(""));
-    let prepared = (|| -> Result<(session::Plan, Api, String), String> { Ok((game_plan(root, &game)?, api(root)?, token(root)?)) })();
+    let prepared = (|| -> Result<(session::Plan, Api, String), String> { Ok((game_plan(root, &with_mods(&game, &lobby))?, api(root)?, token(root)?)) })();
     let (plan, api, token) = match prepared {
         Ok(x) => x,
         Err(e) => {
@@ -626,6 +655,7 @@ fn start_now(root: &Path, online: &Online, lobby: Value) {
         s.running = true;
         s.stop = Some(stop.clone());
     }
+    keep_map(root, online, &lobby, plan.replays.clone());
     let inner = online.inner.clone();
     let _ = std::thread::Builder::new().name("sc64-online-game".into()).spawn(move || {
         let say = |line: &str| {
@@ -887,13 +917,12 @@ fn lobby_file_dir(root: &Path) -> PathBuf {
     root.join("launcher").join("cache").join("lobby")
 }
 
-// Where this PC keeps a map or a mod of that folder name (the player's own folders: never the game's install; 0.18.0:
-// the mods folder the mods list shows, main.rs player_mods_folder)
+// Where a map or a mod of that folder name that came from a lobby goes: our own maps folder (TODO 253), our own mods folder (TODO 245)
 fn own_folder(root: &Path, kind: &str, name: &str) -> Option<PathBuf> {
     if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
         return None;
     }
-    let base = if kind == "map" { crate::player_maps()? } else { crate::player_mods_folder(root).ok()? };
+    let base = if kind == "map" { crate::mapcopies::own_dir(&crate::player_maps()?) } else { crate::modcopies::own_folder(root).ok()? };
     Some(base.join(name))
 }
 
@@ -924,7 +953,10 @@ fn share_file(root: &Path, online: &Online, id: u64, want: Value) {
     let (kind, name) = (str_of(&want, "kind").to_string(), str_of(&want, "name").to_string());
     let (root, online) = (root.to_path_buf(), online.clone());
     let _ = std::thread::Builder::new().name("sc64-lobby-share".into()).spawn(move || {
-        let Some(dir) = own_folder(&root, &kind, &name).filter(|d| d.is_dir()) else { return };
+        // (TODO 245, 253: only as the lobby has it, from whichever folder holds that copy)
+        let setup = online.inner.lock().unwrap().lobby.as_ref().map(|l| l["setup"].clone()).unwrap_or(Value::Null);
+        let from = own_folder(&root, &kind, &name).and_then(|_| if kind == "mod" { crate::modcopies::to_share(&Base::light(&root), &setup, &name) } else { map_here(&root, &setup, &name) });
+        let Some(dir) = from.filter(|d| d.is_dir()) else { return };
         let tmp = lobby_file_dir(&root).join(format!("send-{}-{}.zip", kind, name.replace(' ', "_")));
         let sent = (|| -> Result<(), String> {
             // (0.18.0: the server takes 64 MB zipped at most; a mod folder of more than three times that isn't zipped
@@ -936,7 +968,7 @@ fn share_file(root: &Path, online: &Online, id: u64, want: Value) {
             let _ = fs::create_dir_all(tmp.parent().unwrap());
             let _ = fs::remove_file(&tmp);
             let mut c = Command::new(crate::diag::tar_exe());
-            c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(dir.parent().unwrap())).arg(&name);
+            c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(dir.parent().unwrap())).arg(dir.file_name().unwrap_or_default());
             if !hidden(&mut c).output().map(|o| o.status.success()).unwrap_or(false) {
                 return Err("it couldn't be zipped".into());
             }
@@ -954,6 +986,16 @@ fn share_file(root: &Path, online: &Online, id: u64, want: Value) {
     });
 }
 
+// (TODO 253) The lobby's map on this PC: the host's exact copy, or, when his launcher gives no hash, the one in use
+fn map_here(root: &Path, setup: &Value, name: &str) -> Option<PathBuf> {
+    let (folder, files) = crate::mapcopies::of_setup(setup);
+    let maps = crate::player_maps()?;
+    if !folder.eq_ignore_ascii_case(name) {
+        return None;
+    }
+    if files.is_empty() { crate::mapcopies::picked(root, &maps, name) } else { crate::mapcopies::exact(root, &maps, name, &files) }
+}
+
 // An error for a lobby's line: a coded one ("RF-205|the server ...") as its words, the code after them
 fn plain_error(e: &str) -> String {
     match e.split_once('|') {
@@ -969,10 +1011,20 @@ fn fetch_file(root: &Path, online: &Online, id: u64, file: Value) {
     let (root, online) = (root.to_path_buf(), online.clone());
     let _ = std::thread::Builder::new().name("sc64-lobby-fetch".into()).spawn(move || {
         let Some(dir) = own_folder(&root, &kind, &name) else { return };
-        if dir.exists() {
-            return;
-        }
-        let said = (|| -> Result<(), String> {
+        // (TODO 245: a mod of that folder name may be here and be another one: only the lobby's exact copy counts as here)
+        let setup = online.inner.lock().unwrap().lobby.as_ref().map(|l| l["setup"].clone()).unwrap_or(Value::Null);
+        let want = if kind == "mod" {
+            if crate::modcopies::to_share(&Base::light(&root), &setup, &name).is_some() {
+                return;
+            }
+            let Some(w) = crate::modcopies::in_lobby(&setup, &name) else { return };  // (not one of this lobby's)
+            Some(w)
+        } else if map_here(&root, &setup, &name).is_some() || !str_of(&setup, "map").eq_ignore_ascii_case(&name) {
+            return;  // (TODO 253: the lobby's own copy is here, not only one of that name; or it is on another map by now)
+        } else {
+            None
+        };
+        let said = (|| -> Result<String, String> {
             let tmp = lobby_file_dir(&root).join(format!("got-{}-{}.zip", kind, name.replace(' ', "_")));
             api(&root)?.download(&format!("/api/v1/lobbies/{}/files?kind={}&name={}", id, kind, crate::extras::q(&name)), Some(&token(&root)?), &tmp, &mut |_, _| {})?;
             let names = crate::extras::zip_names(&tmp)?;
@@ -981,18 +1033,40 @@ fn fetch_file(root: &Path, online: &Online, id: u64, file: Value) {
                 let _ = fs::remove_file(&tmp);
                 return Err("it holds files outside its folder".into());
             }
-            crate::extras::unzip(&tmp, dir.parent().unwrap())?;
-            let _ = fs::remove_file(&tmp);
-            if kind == "map" {
-                let _ = crate::make_catalog(&root);
+            if kind == "mod" {
+                // (beside our folder first, checked to be the lobby's, then put in place)
+                let aside = dir.parent().unwrap().with_file_name("mods-lobby-partial").join(format!("{}", id));
+                let _ = fs::remove_dir_all(&aside);
+                let put = crate::extras::unzip(&tmp, &aside).and_then(|_| {
+                    let top = fs::read_dir(&aside).ok().and_then(|mut l| l.next()).and_then(|e| e.ok()).ok_or("it is empty")?.path();
+                    crate::modcopies::put(&root, &top, want.as_ref())
+                });
+                let _ = fs::remove_file(&tmp);
+                let _ = fs::remove_dir_all(&aside);
+                let _ = fs::remove_dir(aside.parent().unwrap());
+                return put.map(|x| x.1);
             }
-            Ok(())
+            // (TODO 253: beside our folder first, checked to be the host's, then put in place; the player's own is not touched. The
+            // server passes on the vault's copy of a map, whatever the host's launcher sent)
+            let _one = crate::mapcopies::fetching();
+            let aside = dir.parent().unwrap().with_file_name("maps-lobby-partial");
+            let _ = fs::remove_dir_all(&aside);
+            let put = crate::mapcopies::unzip_map(&tmp, &name, &aside)
+                .and_then(|_| crate::mapcopies::put(&root, &crate::player_maps().ok_or("no Documents folder")?, &aside.join(&name), &crate::mapcopies::of_setup(&setup).1));
+            let _ = fs::remove_file(&tmp);
+            let _ = fs::remove_dir_all(&aside);
+            let said = put?;
+            let _ = crate::make_catalog(&root);
+            Ok(said)
         })();
         let mut s = online.inner.lock().unwrap();
         match said {
-            Ok(()) => {
+            Ok(aside) => {
                 s.fetched += 1;
                 chat_line(&mut s, "info", "", &format!("Got the {} {} from the lobby.", if kind == "map" { "map" } else { "mod" }, name));
+                if !aside.is_empty() {
+                    chat_line(&mut s, "warn", "", &aside);
+                }
             }
             Err(e) => chat_line(&mut s, "warn", "", &format!("The {} {} couldn't be fetched: {}", kind, name, e)),
         }
@@ -1097,6 +1171,7 @@ pub async fn online_resume(app: tauri::State<'_, App>, online: tauri::State<'_, 
         let mut resume = side.clone();
         resume["sha256"] = json!(sha);
         resume["bytes"] = json!(bytes.len());
+        crate::mapcopies::name_copy(&root, &file, &mut resume["options"]);  // (TODO 253: the lobby then says it, though the first one didn't)
         let title = str_of(&config, "name").trim().to_string();
         let title = if title.is_empty() { format!("{} (resumed)", side["lobby"].as_str().unwrap_or("Online game")) } else { title };
         let body = json!({ "name": title, "map": side["map"], "locked": config["locked"].as_bool().unwrap_or(true), "version": build, "mode": 2,
@@ -1298,7 +1373,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
     Ok(ok((|| {
         free_for_a_game(&root, &online)?;
         let game = game_of(&config);
-        let plan = game_plan(&root, &game)?;
+        let mut plan = game_plan(&root, &game)?;
         let (api, token) = (api(&root)?, token(&root)?);
         let v = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/rejoin", id), Some(&json!({ "version": game_version(&root), "relay_proto": sc64_online::seal::PROTO })))?;
         let ticket: [u8; 16] = sc64_online::api::unhex(v["ticket"].as_str().unwrap_or("")).and_then(|t| t.try_into().ok()).ok_or("The server's answer has no relay ticket.")?;
@@ -1306,6 +1381,9 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
         let mut lobby = v["lobby"].clone();
         crate::mapgen::apply_marker_rule(&root, lobby["setup"]["map"].as_str().or_else(|| lobby["map"].as_str()).unwrap_or(""));  // (fix-launcher2, item 28)
         lobby["game"] = v["game"].clone();
+        if lobby["setup"].is_object() {
+            plan = game_plan(&root, &with_mods(&game, &lobby))?;
+        }
         let dir = plan.replays.clone().unwrap_or_else(std::env::temp_dir);
         let _ = fs::create_dir_all(&dir);
         let file = dir.join(format!("rejoin-{}.SCFAReplay", v["game"].as_str().unwrap_or("game").replace(|c: char| !c.is_ascii_alphanumeric(), "")));
@@ -1319,6 +1397,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
             s.stop = Some(stop.clone());
             chat_line(&mut s, "info", "", "Back into the battle: your game catches up, then you play on");
         }
+        keep_map(&root, &online, &lobby, plan.replays.clone());
         let inner = online.inner.clone();
         let _ = std::thread::Builder::new().name("sc64-online-rejoin".into()).spawn(move || {
             let say = |line: &str| {

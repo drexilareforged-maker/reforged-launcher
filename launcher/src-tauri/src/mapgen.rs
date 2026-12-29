@@ -205,10 +205,45 @@ pub fn generated_dir(root: &Path) -> PathBuf {
     if game_mounts_it(root) {
         return root.join("maps-generated");
     }
-    crate::documents_dir().map(|d| crate::vault_dir(&d).join("maps")).unwrap_or_else(|| root.join("maps-generated"))
+    // (TODO 253: our own maps folder, no longer the player's, where another client may make the same map with other files)
+    crate::player_maps().map(|m| crate::mapcopies::own_dir(&m)).unwrap_or_else(|| root.join("maps-generated"))
 }
 
-/// The folder only when it is a folder of its own (not the player's maps folder): the catalog's third source
+/// (TODO 253) A generated map that is only in the player's maps folder (an older launcher put it there, or another client): copied to
+/// ours and made as ours are, so that every player's is the same. The one it is a copy of stays as it is
+fn adopt(root: &Path, map: &str) {
+    let to = generated_dir(root).join(map);
+    let Some(from) = crate::player_maps().map(|m| m.join(map)).filter(|f| f.is_dir() && !game_mounts_it(root)) else { return };
+    if to.exists() {
+        return;
+    }
+    let part = to.with_file_name(".adopting").join(map);
+    let _ = fs::remove_dir_all(&part);
+    let done = copy_folder(&from, &part).and_then(|_| {
+        let game = find_game(Some(root)).map(|(d, _)| d).ok_or("the game was not found")?;
+        strip_unknown_units(&part, map, &game_files(&game))?;
+        sc64_online::place::rename(&part, &to).map_err(|e| e.to_string())
+    });
+    let _ = fs::remove_dir_all(part.parent().unwrap_or(&part));
+    if let Err(e) = done {
+        crate::diag::log(root, &format!("map generator: {} could not be copied to {}: {}", map, to.display(), e));
+    }
+}
+
+fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {}", to.display(), e))?;
+    for e in fs::read_dir(from).map_err(|e| format!("{}: {}", from.display(), e))?.flatten() {
+        let (p, t) = (e.path(), to.join(e.file_name()));
+        if p.is_dir() {
+            copy_folder(&p, &t)?;
+        } else {
+            fs::copy(&p, &t).map_err(|e| format!("{}: {}", p.display(), e))?;
+        }
+    }
+    Ok(())
+}
+
+/// The folder only when it is <project>/maps-generated: the catalog's third source
 pub fn own_dir(root: &Path) -> Option<PathBuf> {
     game_mounts_it(root).then(|| root.join("maps-generated"))
 }
@@ -441,6 +476,9 @@ pub fn rename_expansion_markers(save: &[u8]) -> (Vec<u8>, usize) {
 /// above. Returns the entries renamed (0: not a generated map, an older game build, nothing to rename, or no such folder).
 /// Written whole through a file beside it, so a game that reads it never sees half a file.
 pub fn apply_marker_rule(root: &Path, map: &str) -> usize {
+    if is_generated(map) {
+        adopt(root, map);
+    }
     if !is_generated(map) || !build_number(&crate::online::game_version_pub(root)).map_or(false, |b| b >= MARKER_RULE_FROM_BUILD) {
         return 0;
     }

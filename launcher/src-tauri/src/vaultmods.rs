@@ -3,10 +3,10 @@
 // vault". The list is the update manifest's "mods" (each entry signed with the update key, as the game builds are); the
 // fetch, the checks and the unpacking are sc64_online::vault's (launcher/online/src/vault.rs), the same code the
 // command-line tool tests. One download at a time, in a thread of its own; the page polls its state.
-//   vault_mods        the vault's mods, each with where it stands on this PC: not here, here, an older version here,
-//                     or another mod's folder of that name in the way; the room on the drives
-//   vault_mod_get     one fetched (or taken from this copy's cache), its SHA-256 checked, unpacked into the player's
-//                     mods folder; after a check that both drives have the room
+//   vault_mods        the vault's mods, each with where it stands on this PC: not here, here, an older version here;
+//                     the room on the drives
+//   vault_mod_get     one fetched (or taken from this copy's cache), its SHA-256 checked, unpacked into our own
+//                     mods folder (modcopies.rs, TODO 245: never the player's); after a check that both drives have the room
 //   vault_mod_state   the download's state: { folder, name, phase, done, total, error }
 //   vault_mod_cancel  stopped; what was fetched is kept and taken up again by the next Install
 //   vault_mod_remove  a vault mod taken out of the mods folder and deleted (it can be fetched again)
@@ -33,6 +33,7 @@ struct Job {
     done: u64,
     total: u64,
     error: String,
+    aside: String, // (another mod that made room for it, for the player: modcopies.rs put)
     stop: Option<Arc<AtomicBool>>,
 }
 
@@ -71,6 +72,32 @@ pub(crate) fn installed(mods: &Path, folder: &str) -> Option<(String, String)> {
     Some((uid, version_text(f.get("version"))))
 }
 
+
+/// (TODO 245) The record's key of a mod in our own mods folder; one without the prefix is in the player's (before 0.23.19)
+pub(crate) fn own_key(folder: &str) -> String {
+    format!("reforged:{}", folder)
+}
+
+/// Where a key of the record points: the mods folder, and the folder in it
+pub(crate) fn place_of(mods: &Path, key: &str) -> (PathBuf, String) {
+    match key.strip_prefix("reforged:") {
+        Some(f) => (crate::modcopies::own_dir(mods), f.to_string()),
+        None => (mods.to_path_buf(), key.to_string()),
+    }
+}
+
+/// The vault's copy of a mod on this PC: its key in the record and its version. One in our folder first; one in the player's
+/// only while it is the copy the vault put there. A mod the player put there is not the vault's, whatever its uid
+pub(crate) fn vault_copy(root: &Path, mods: &Path, folder: &str, uid: &str) -> Option<(String, String)> {
+    let rec = read_record(root);
+    [own_key(folder), folder.to_string()].into_iter().find_map(|key| {
+        let (at, f) = place_of(mods, &key);
+        let (u, v) = installed(&at, &f)?;
+        let e = rec.get(&key);
+        let ours = key != folder;
+        (u == uid && (ours || e.map_or(false, |e| e["uid"] == json!(uid) && e["version"] == json!(v)))).then(|| (key, v))
+    })
+}
 
 /// launcher/state/vault-mods.json: { folder: { uid, version, content } }, one per vault mod this copy unpacked
 fn record_file(root: &Path) -> PathBuf {
@@ -118,8 +145,8 @@ pub(crate) fn forget_install(root: &Path, folder: &str) {
 pub(crate) fn manifest_updates(root: &Path) -> Vec<Value> {
     let (Ok(list), Ok(mods)) = (vault_list(root), crate::player_mods_folder(root)) else { return Vec::new() };
     list.iter()
-        .filter_map(|m| match installed(&mods, &m.folder) {
-            Some((uid, v)) if uid == m.uid && v != m.version => Some(json!({ "kind": "vaultmod", "id": 0, "name": m.name, "folder": m.folder, "installed": m.folder,
+        .filter_map(|m| match vault_copy(root, &mods, &m.folder, &m.uid) {
+            Some((key, v)) if v != m.version => Some(json!({ "kind": "vaultmod", "id": 0, "name": m.name, "folder": m.folder, "installed": key,
                                                                           "from": format!("v{}", v), "to": format!("v{}", m.version), "bytes": m.bytes })),
             _ => None,
         })
@@ -179,10 +206,8 @@ pub async fn vault_mods(app: tauri::State<'_, App>) -> Result<Value, String> {
         let out: Vec<Value> = list
             .iter()
             .map(|m| {
-                let state = match installed(&mods, &m.folder) {
-                    None if mods.join(&m.folder).exists() => "in_the_way",
+                let state = match vault_copy(&root, &mods, &m.folder, &m.uid) {
                     None => "absent",
-                    Some((uid, _)) if uid != m.uid => "in_the_way",
                     Some((_, v)) if v != m.version => "update",
                     Some(_) => "installed",
                 };
@@ -212,14 +237,7 @@ pub async fn vault_mod_get(app: tauri::State<'_, App>, folder: String) -> Result
             return Err("The vault names a file the launcher doesn't take.".into());
         }
         let mods = crate::player_mods_folder(&root)?;
-        if let Some((uid, _)) = installed(&mods, &m.folder) {
-            if uid != m.uid {
-                return Err(format!("Your mods folder has another mod in a folder named {}: move it out first.", m.folder));
-            }
-        } else if mods.join(&m.folder).exists() {
-            return Err(format!("Your mods folder has a folder named {} that isn't a mod: move it out first.", m.folder));
-        }
-        fs::create_dir_all(&mods).map_err(|e| format!("{}: {}", mods.display(), e))?;
+        // (TODO 245) into our own folder: whatever the player has of that name or uid stays as it is
         let cache = cache_dir(&root);
         fs::create_dir_all(&cache).map_err(|e| format!("{}: {}", cache.display(), e))?;
         let zip = cache.join(&m.file);
@@ -241,9 +259,9 @@ pub async fn vault_mod_get(app: tauri::State<'_, App>, folder: String) -> Result
                         return Err("The download doesn't match what the vault published: it was deleted, and nothing was installed.".into());
                     }
                     set(&f, |j| { j.phase = "unpack".into(); j.done = 0; j.total = m.unpacked; });
-                    vault::unpack(&zip, &m, &mods, &staging_dir(&mods), &mut |done, total| set(&f, |j| { j.done = done; j.total = total; }), &stop)?;
                     // (0.18.4: unpacked and its content hash checked: recorded, for the lobbies' check)
-                    write_record(&root2, &m.folder, Some(json!({ "uid": m.uid, "version": m.version, "content": m.content })));
+                    let aside = crate::modcopies::unpack(&root2, &zip, &m, &mut |done, total| set(&f, |j| { j.done = done; j.total = total; }), &stop)?;
+                    set(&f, |j| j.aside = aside);
                     // (the zip isn't kept: the mod is unpacked, and the zip is fetched again only for another version)
                     let _ = fs::remove_file(&zip);
                     Ok(())
@@ -262,7 +280,7 @@ pub async fn vault_mod_get(app: tauri::State<'_, App>, folder: String) -> Result
 #[tauri::command]
 pub fn vault_mod_state() -> Value {
     match JOB.lock().unwrap().as_ref() {
-        Some(j) => json!({ "ok": true, "folder": j.folder, "name": j.name, "phase": j.phase, "done": j.done, "total": j.total, "error": j.error,
+        Some(j) => json!({ "ok": true, "folder": j.folder, "name": j.name, "phase": j.phase, "done": j.done, "total": j.total, "error": j.error, "aside": j.aside,
                            "running": matches!(j.phase.as_str(), "download" | "check" | "unpack") }),
         None => json!({ "ok": true, "folder": null, "running": false }),
     }
@@ -276,8 +294,7 @@ pub fn vault_mod_cancel() -> Value {
     json!({ "ok": true })
 }
 
-/// A vault mod out of the mods folder: only the folder of that name holding that uid (a mod of the player's own
-/// in a folder of the same name stays), and off in the launcher's list; the cached download deleted too.
+/// A vault mod out of the mods folder: only the copy the vault put there (a mod of the player's own stays), and off in the launcher's list; the cached download deleted too.
 #[tauri::command]
 pub async fn vault_mod_remove(app: tauri::State<'_, App>, folder: String, uid: String) -> Result<Value, String> {
     let root = root_of(&app)?;
@@ -289,12 +306,16 @@ pub async fn vault_mod_remove(app: tauri::State<'_, App>, folder: String, uid: S
             return Err("That isn't a mod folder's name.".into());
         }
         let mods = crate::player_mods_folder(&root)?;
-        match installed(&mods, &folder) {
-            Some((u, _)) if u == uid && !uid.is_empty() => {}
-            _ => return Err("That mod isn't in your mods folder.".into()),
+        let (key, _) = vault_copy(&root, &mods, &folder, &uid).filter(|_| !uid.is_empty()).ok_or("That mod isn't one the vault put here.")?;
+        {
+            let _one = crate::modcopies::placing();
+            vault::remove(&place_of(&mods, &key).0, &folder, &staging_dir(&mods))?;
+            write_record(&root, &key, None);
         }
-        vault::remove(&mods, &folder, &staging_dir(&mods))?;
-        write_record(&root, &folder, None);
+        // (the player's own copy of it is still here: it stays on or off as it was)
+        if crate::player_mods(&crate::Base::light(&root)).iter().any(|m| m["uid"] == json!(uid)) {
+            return Ok(json!({ "folder": folder }));
+        }
         let mut s = crate::read_settings(&root);
         if let Some(list) = s.get_mut("mods").and_then(Value::as_array_mut) {
             list.retain(|u| u.as_str() != Some(uid.as_str()));

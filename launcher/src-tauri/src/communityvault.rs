@@ -9,7 +9,7 @@
 //   cv_counter     the uploader's counter-notice to a copyright report
 //   cv_withdraw    the uploader takes an item out
 //   cv_admin       the admins' tools: reports, restore / hide / remove
-//   cv_mod_get     a community mod fetched, its SHA-256 and content hash checked, unpacked into the mods folder
+//   cv_mod_get     a community mod fetched, its SHA-256 and content hash checked, unpacked into our own mods folder
 //   cv_mod_share   a mod of the player's mods folder put in the vault
 // Before anything is sent, every file of a shared map or mod is compared with the install's own: a file whose size and
 // CRC-32 are those of an entry in the game's gamedata .scd archives is the original game's and is never shared (the
@@ -24,6 +24,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
 
 /// The version of the upload terms (ui/legal/vault-terms-N.md); the server takes terms=<this>
 pub const TERMS_VERSION: &str = "1";
@@ -289,7 +290,33 @@ pub async fn cv_admin(app: tauri::State<'_, App>, action: String, body: Value) -
     .await
 }
 
-/// A community mod into the player's mods folder: its zip fetched, the SHA-256 the vault names checked, the files
+/// A mod's zip from the server to `to`; its SHA-256
+pub(crate) fn mod_file(root: &Path, id: i64, to: &Path) -> Result<[u8; 32], String> {
+    api(root)?.download(&format!("/api/v1/mods/{}/file", id), Some(&token(root)?), to, &mut |_, _| {})
+}
+
+/// (TODO 245) One community mod at a time, from the download to its place in our folder: two of the same item would write the same
+/// zip and .part (a lobby's notice, the vault page and an update can all ask). The second waits; nothing here waits for the page
+static FETCH: Mutex<()> = Mutex::new(());
+
+/// The mod's zip fetched, checked against `m`, unpacked into our folder; the zip is deleted whatever happens. `wrong`: the sentence when
+/// it isn't the vault's. Gives modcopies::unpack's sentence
+pub(crate) fn fetch_mod(root: &Path, id: i64, m: &Mod, wrong: &str, download: impl FnOnce(&Path, i64, &Path) -> Result<[u8; 32], String>) -> Result<String, String> {
+    let _one = FETCH.lock().unwrap_or_else(|e| e.into_inner());
+    let zip = root.join("launcher").join("cache").join("vault").join(format!("mod-{}.zip", id));
+    let done = download(root, id, &zip).and_then(|sha| {
+        if sc64_online::api::hex(&sha) != m.sha256 {
+            return Err(wrong.to_string());
+        }
+        // (and the record the lobby's mod check reads: this copy's uid, version and content hash)
+        crate::modcopies::unpack(root, &zip, m, &mut |_, _| {}, &AtomicBool::new(false))
+    });
+    let _ = fs::remove_file(&zip);
+    let _ = fs::remove_file(zip.with_extension("part"));
+    done
+}
+
+/// A community mod into our own mods folder (TODO 245: never into the player's; an older copy of ours is replaced; another mod of that folder name is kept in mods-removed, "aside" says so): its zip fetched, the SHA-256 the vault names checked, the files
 /// unpacked as the mod vault's are (names inside the folder, sizes, CRC-32, the content hash), put in place in one move
 #[tauri::command]
 pub async fn cv_mod_get(app: tauri::State<'_, App>, id: i64) -> Result<Value, String> {
@@ -304,20 +331,6 @@ pub async fn cv_mod_get(app: tauri::State<'_, App>, id: i64) -> Result<Value, St
             let folder = str_of(&m, "folder").to_string();
             if !valid_mod_folder(&folder) {
                 return Err("The vault names a folder the launcher doesn't take.".into());
-            }
-            let mods = crate::player_mods_folder(&root)?;
-            if mods.join(&folder).exists() {
-                return Err(format!("Your mods folder has {} already.", folder));
-            }
-            fs::create_dir_all(&mods).map_err(|e| format!("{}: {}", mods.display(), e))?;
-            let tmp = root.join("launcher").join("cache").join("vault").join(format!("mod-{}.zip", id));
-            let sha = api(&root)?.download(&format!("/api/v1/mods/{}/file", id), Some(&token(&root)?), &tmp, &mut |_, _| {})?;
-            let fail_with = |e: String| {
-                let _ = fs::remove_file(&tmp);
-                e
-            };
-            if sc64_online::api::hex(&sha) != str_of(&m, "sha256") {
-                return Err(fail_with("The mod fetched isn't the vault's (its SHA-256 differs).".into()));
             }
             let version = if str_of(&m, "version_text").is_empty() { m["version"].to_string() } else { str_of(&m, "version_text").to_string() };
             let item = Mod {
@@ -339,13 +352,8 @@ pub async fn cv_mod_get(app: tauri::State<'_, App>, id: i64) -> Result<Value, St
                 files: m["files"].as_u64().unwrap_or(0),
                 sig: String::new(),
             };
-            let staging = mods.parent().unwrap_or(&mods).join("mods-vault-partial");
-            let stop = AtomicBool::new(false);
-            vault::unpack(&tmp, &item, &mods, &staging, &mut |_, _| {}, &stop).map_err(fail_with)?;
-            let _ = fs::remove_file(&tmp);
-            // (the record the lobby's mod check reads: this copy's uid, version and content hash)
-            crate::vaultmods::record_install(&root, &folder, json!({ "uid": item.uid, "version": version, "content": item.content }));
-            Ok(json!({ "folder": folder, "name": item.name }))
+            let aside = fetch_mod(&root, id, &item, "The mod fetched isn't the vault's (its SHA-256 differs).", mod_file)?;
+            Ok(json!({ "folder": folder, "name": item.name, "aside": aside }))
         })())
     })
     .await
@@ -452,7 +460,7 @@ pub(crate) fn check_map_folder(root: &Path, folder: &str) -> Result<(), String> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -463,7 +471,7 @@ mod tests {
     }
 
     // a zip by hand with the real CRC-32 of each file (stored)
-    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    pub(crate) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut central = Vec::new();
         for (name, data) in files {
@@ -511,6 +519,76 @@ mod tests {
         let c = credit_query(&json!({ "orig_author": "Some One", "licence_name": "CC BY-SA 4.0", "source_url": "https://example.org/x?a=1&b=2" }));
         assert_eq!(c, "&orig_author=Some%20One&licence_name=CC%20BY-SA%204.0&source_url=https%3A%2F%2Fexample.org%2Fx%3Fa%3D1%26b%3D2");
         assert_eq!(credit_query(&json!({ "orig_author": " ", "licence_name": "" })), "", "empty parts are left out");
+    }
+
+    // (TODO 245) Two pages' presses at once, and an update: the made-up server writes the .part slowly, as a real download does
+    #[test]
+    fn community_mods_come_one_at_a_time() {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = scratch("one");
+        fs::create_dir_all(root.join("launcher").join("content")).unwrap();
+        fs::write(root.join("launcher").join("content").join("player-mods.json"),
+                  json!({ "manifest_version": 1, "id": "player-mods", "name": "Your mods folder", "kind": "mods", "version": "", "path": "{project}/docs/mods", "location": "/mods" }).to_string()).unwrap();
+        fs::create_dir_all(root.join("docs").join("mods")).unwrap();
+        let made = |folder: &str, uid: &str| {
+            let info = format!("name = \"{}\"\nuid = \"{}\"\nversion = 1\n", folder, uid);
+            let body = folder.repeat(9000);
+            let files = [(format!("{}/hook/a.lua", folder), body.into_bytes()), (format!("{}/mod_info.lua", folder), info.into_bytes())];
+            let mut h = Sha256::new();
+            let src = root.join("src").join(folder);
+            fs::create_dir_all(src.join("hook")).unwrap();
+            for (n, b) in &files {
+                fs::write(root.join("src").join(n), b).unwrap();
+            }
+            let bytes = zip(&files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect::<Vec<_>>());
+            h.update(&bytes);
+            let sha: [u8; 32] = h.finalize().into();
+            let m = Mod {
+                folder: folder.into(), uid: uid.into(), version: "1".into(), name: folder.into(), authors: String::new(), description: String::new(), licence: String::new(),
+                source: String::new(), page: String::new(), url: String::new(), file: String::new(), sha256: sc64_online::api::hex(&sha), bytes: bytes.len() as u64,
+                content: vault::content_of_folder(&root.join("src"), folder).unwrap().0, unpacked: files.iter().map(|f| f.1.len() as u64).sum(), files: 2, sig: String::new(),
+            };
+            (m, bytes, sha)
+        };
+        let (a, b) = (made("One", "one"), made("Two", "two"));
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let results: Vec<Result<String, String>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = [(7, &a), (7, &a), (8, &b), (7, &a), (8, &b)].into_iter().map(|(id, (m, bytes, sha))| {
+                let (root, running, most) = (&root, &running, &most);
+                s.spawn(move || fetch_mod(root, id, m, "wrong", |_, _, to| {
+                    most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    let part = to.with_extension("part");
+                    fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    let r = (|| -> std::io::Result<()> {
+                        let mut f = fs::File::create(&part)?;
+                        for piece in bytes.chunks(bytes.len() / 8 + 1) {
+                            f.write_all(piece)?;
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        drop(f);
+                        fs::rename(&part, to)
+                    })();
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    r.map(|_| *sha).map_err(|e| e.to_string())
+                }))
+            }).collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        assert!(results.iter().all(|r| r.as_deref() == Ok("")), "every one ends well: {:?}", results);
+        assert_eq!(most.load(Ordering::SeqCst), 1, "never two downloads at once");
+        let own = root.join("docs").join("mods-reforged");
+        for (m, folder) in [(&a.0, "One"), (&b.0, "Two")] {
+            assert_eq!(vault::content_of_folder(&own, folder).unwrap().0, m.content, "whole");
+        }
+        assert_eq!(fs::read_dir(root.join("launcher").join("cache").join("vault")).unwrap().count(), 0, "no zip and no .part left");
+        assert!(!root.join("docs").join("mods-removed").exists() && !root.join("docs").join("mods-vault-new").exists());
+        // (one that ended badly, a panic too, holds nobody up)
+        let _ = std::panic::catch_unwind(|| fetch_mod(&root, 7, &a.0, "wrong", |_, _, _| panic!("made up")));
+        assert_eq!(fetch_mod(&root, 7, &a.0, "wrong", |_, _, _| Ok([0; 32])), Err("wrong".to_string()));
+        assert_eq!(fetch_mod(&root, 7, &a.0, "wrong", |_, _, _| Err("off".into())), Err("off".to_string()));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

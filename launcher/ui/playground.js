@@ -149,7 +149,7 @@ window.Playground = (() => {
         H.toast(say("Getting the map…"), 4000);
         const r = await H.Api.vaultMapGet(hits[0].id);
         if (!r.ok) st.error[id] = H.plainError(r.error, "Not got.");
-        else { await H.refreshLists(); H.toast(say("The map is in your maps folder."), 3000); }
+        else { await H.refreshLists(); H.toast(say("You have the map now."), 3000); }
       }
     } catch (e) { st.error[id] = String(e); }
     st.installing = "";

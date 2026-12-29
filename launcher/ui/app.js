@@ -290,6 +290,11 @@
   // Survival on, which needs an AI slot for its waves. Online lobbies keep their two armies.
   const soloBattle = () => { const a = S.slots.filter(isArmy); return a.length === 1 && a[0].kind === "human" && !survivalOn(S.options); };
   const soloNote = () => soloBattle() ? `<div class="spectate-note" data-solo-note="1">You are alone on the map: no AI and no enemy. The victory condition of this battle is Sandbox, so it goes on until you leave it. For an opponent, pick an AI in one of the slots.</div>` : "";
+  // (TODO 239) Start positions other than Fixed are drawn again at every launch, and a balancing one makes the two teams too: said over the
+  // armies, with the way back, as an online lobby says it. Before, the page showed its own starts and teams as if the battle would have them.
+  const drawnNote = () => S.slots.filter(isArmy).length < 2 || !drawnNow(S.options.TeamSpawn, S.slots) ? "" : `<div class="spectate-note" data-draw-note="1" style="margin:0 0 10px"><div><b>Start positions:</b> <b>${esc(optText("TeamSpawn"))}</b></div>
+    <div>${balancingSpawn(S.options.TeamSpawn) ? "The starts and the teams are set anew at every launch, so the battle may differ from what you see here." : "The starts are drawn anew at every launch, so the battle may differ from what you see here."}</div>
+    <button type="button" class="btn tiny" data-fixstarts="1" style="margin-top:6px" title="Sets Start positions, in Game options, to Fixed">Start as shown here</button></div>`;
   const skirmishOptions = () => {
     const offered = new Set(optList(S.options.ReforgedMode).map((x) => x.key));
     const o = Object.assign({}, S.options);
@@ -570,14 +575,14 @@
               <div class="panel-title">Selected map</div>
               <h2 data-no-i18n>${esc(m ? m.name : S.map)}</h2>
               <div class="desc" data-no-i18n>${esc(m ? m.description : "")}</div>
-              <div class="facts">${m ? `<span class="tag accent">${m.km} km</span><span class="tag">${m.players} start spots</span>${m.source === "yours" ? `<span class="tag mag">Your map</span>` : ""}${m.generated ? `<span class="tag gold">Generated${m.generated.visibility && m.generated.visibility !== "casual" ? " · " + esc(genWord(m.generated.visibility)) : ""}</span>` : ""}` : ""}</div>
+              <div class="facts">${m ? `<span class="tag accent">${m.km} km</span><span class="tag">${m.players} start spots</span>${m.source === "yours" ? `<span class="tag mag">${m.ours || m.twice ? mapWhose(m) : "Your map"}</span>` : ""}${m.generated ? `<span class="tag gold">Generated${m.generated.visibility && m.generated.visibility !== "casual" ? " · " + esc(genWord(m.generated.visibility)) : ""}</span>` : ""}` : ""}</div>
             </div></div></div>
           ${m ? mapOptionsHtml(m, "skirmish", mapOptNow(m), true) : ""}
           <div class="panel"><div class="panel-head"><span class="panel-title">Armies</span>
             <div class="presets"><button class="btn ghost" data-preset="duel">1v1 vs AI</button><button class="btn ghost" data-preset="ffa">Free for all</button><button class="btn ghost" data-preset="big">Big battle</button><button class="btn ghost" data-preset="fill" title="An AI on every open start: the kind chosen last in the list. Teams and factions stay as they are.">Fill with AI</button>
               <button class="btn ${S.spectate ? "primary" : "ghost"}" id="spectate" title="Watch the battle instead of playing: no slot is yours">${S.spectate ? "Spectating ✓" : "Spectate"}</button></div></div>
             <div class="panel-body" style="padding-bottom:0">${presetsHtml()}</div>
-            <div class="panel-body"><table class="slots"><thead><tr><th>Start</th><th>Player</th><th>Faction</th><th>Team</th><th>Colour</th></tr></thead>
+            <div class="panel-body">${drawnNote()}<table class="slots"><thead><tr><th>Start</th><th>Player</th><th>Faction</th><th>Team</th><th>Colour</th></tr></thead>
               <tbody>${S.slots.map(slotRow).join("")}</tbody></table>
               ${loudNote()}${soloNote()}
               ${S.spectate ? `<div class="spectate-note"><b>You're spectating.</b> You'll see the whole map. In the game, click a player's name in the score list (top right) to see only what they see; click <i>Observer</i> to see everything again. To play, pick yourself in a slot, or press Spectating ✓.</div>` : ""}</div></div>
@@ -719,7 +724,8 @@
       if (here === "vault") return mapVaultView(tabs + bar);
       const q = S.filter.q.trim().toLowerCase();
       const list = own.filter((m) => !q || m.name.toLowerCase().includes(q) || m.folder.toLowerCase().includes(q));
-      return `${tabs}${bar}<p class="ph-note">${vaultOk ? "The maps in your maps folder: those you got from the vault and those you put there yourself. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)." : "The maps in your maps folder. Sign in on the Multiplayer page to see the Map Vault. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
+      return `${tabs}${bar}<p class="ph-note">${vaultOk ? "The maps on this PC: those you got from the vault and those you put there yourself. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)." : "The maps in your maps folder. Sign in on the Multiplayer page to see the Map Vault. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
+        ${S.mapsOwnFolder ? `<p class="faint" id="mapsWhereOwn"><span>Reforged's own maps folder, for maps from the vault and from lobbies:</span> <span data-no-i18n>${esc(S.mapsOwnFolder)}</span></p>` : ""}${(S.mapsAside || []).map((t) => `<div class="mod-warn" data-mapaside="1">${esc(t)}</div>`).join("")}
         ${mapProblemsHtml()}${shareFormHtml()}${S.share ? "" : ownMapsHtml()}
         <div class="filters"><input type="search" autocomplete="off" id="mapSearch" placeholder="Search ${own.length} maps" value="${esc(S.filter.q)}"></div>
         <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${list.map(installedMapCard).join("") || (own.length ? noMapHtml() : listState("empty", "No maps installed yet", vaultOk ? "Get one in the Map vault tab, or put a map's folder in your maps folder." : "Put a map's folder in your maps folder, then press Look for new maps."))}</div>`;
@@ -867,6 +873,7 @@
   async function continueSave(file) {  // (a saved game: the engine's "continue" launch, its --load)
     const r = ours(S.saves).find((x) => x.file === file);
     if (!r) return;
+    if (Api.replaySetup) await mapUnsaid(await Api.replaySetup(r.file).catch(() => null), true);
     const build = await gameForReplay(r.file, true);  // ([oldsave] the version that wrote it)
     const res = await Api.launch({ engine: r.engine, kind: "continue", save: r.file, game_build: build, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? (build ? `Continuing ${r.name} with game version ${build}, which saved it: it catches up first…` : `Continuing ${r.name}: it catches up first…`) : "Could not continue it: " + plainError(res.error, "try again in a moment."), res.ok ? 3200 : 6000);
@@ -946,10 +953,12 @@
     return S.view === "play" || hosting() ? render() : go("play");
   }
   // (attr: what a click does: data-map picks it for Skirmish, data-lmap for an online lobby's host)
+  // (TODO 253) whose copy it is: a map in the player's folder and in Reforged's, with other files, is on the list once
+  const mapWhose = (m) => (m.twice ? (m.ours ? "Reforged's copy" : "Your own copy") : m.ours ? "Downloaded" : "Yours");
   function mapCard(m, picked = S.map, attr = "data-map") {
     return `<button class="map-card ${m.folder === picked ? "sel" : ""}" ${attr}="${esc(m.folder)}" title="${esc(m.name)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
-      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">Yours</span>` : ""}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}${mapType(m) !== "standard" ? ` · <span class="kind-tag" data-kind="${esc(mapType(m))}">${esc(typeName(mapType(m)))}</span>` : ""}</div></div></button>`;
+      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km${m.source === "yours" ? ` · <span style="color:var(--mag)">${mapWhose(m)}</span>` : ""}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}${mapType(m) !== "standard" ? ` · <span class="kind-tag" data-kind="${esc(mapType(m))}">${esc(typeName(mapType(m)))}</span>` : ""}</div></div></button>`;
   }
   // (TODO 187, 0.23.16) The map chooser, one for the Skirmish page ("play"), a lobby ("lobby") and the page a lobby is made on ("host"): the
   // generator's button, the search and the filters, and every map that matches them
@@ -1310,20 +1319,20 @@
       // (launcher 0.18.0: a missing mod the vault has: fetched from there with one press)
       const fromVault = lobbyVaultMissing()[0];
       // (launcher 0.18.4: a mod here in another version than the lobby's: Update when the vault has the lobby's)
-      const diffs = lobbyModDiffs();
+      const diffs = lobbyModBlocks();
       const upd = (diffs.find((d) => d.vault) || {}).vault;
       // (lobby8: the game build differs from the lobby's: the update is the button when the launcher has it)
       const gap = buildGap(l.version);
       const button = gap && gap.update && !me.ready ? { label: "Update the game", update: "game" }
         : fromVault && !me.ready ? { label: "Get it from the vault", vault: fromVault.folder }
-        : upd && !me.ready ? { label: "Update", vault: upd.folder }
+        : upd && !me.ready ? { label: "Get it from the vault", vault: upd.folder }
         : { label: me.ready ? "Not ready" : "Ready", id: "lobbyReady", disabled: missing.length > 0 && !me.ready };
       if (gap && !me.ready) return { led: "warn", title: "Game build differs", sub: esc(buildGapText(gap)), button };
       if (diffs.length && missing.length === diffs.length && !me.ready) {
         const said = diffs.map((d) => d.text).join(" ");
         return { led: "warn", title: `RF-604 · ${RF.title("RF-604")}`, sub: esc(said), button, err: { code: "RF-604", detail: said, coded: true }, retry: "" };
       }
-      return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? (mapOf(st.map) ? "Missing a mod" : "Missing the map") : me.ready ? "You're ready" : "Not ready",
+      return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? (!mapOf(st.map) ? "Missing the map" : mapDiffers() ? "Another copy of the map" : "Missing a mod") : me.ready ? "You're ready" : "Not ready",
         sub: missing.length ? esc(missing.join(" ")) : me.ready ? (S.online.lobby.auto ? sub : `Waiting for the host to launch · ${sub}`) : `Press Ready when you're set · ${sub}`, button };
     }
     // (0.18.3: an install that failed says why, with Try again; a game program that was installed and is gone now is
@@ -1636,7 +1645,7 @@
     if (view === "settings") { loadShareSetting(); loadServerRoute(); }
     if (view === "multiplayer" && S.flag == null) loadShareSetting();  // (0.23.14: whether to offer a flag)
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
-    if (view === "maps") { loadMe(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); if (window.VaultUpd) VaultUpd.check(true); }
+    if (view === "maps") { loadMe(); if (Api.mapsOwnFolder) Api.mapsOwnFolder().then((p) => { if (p && p !== S.mapsOwnFolder) { S.mapsOwnFolder = p; if (S.view === "maps") render(); } }).catch(() => {}); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); if (window.VaultUpd) VaultUpd.check(true); }
     if (view === "mods") enterMods();
     if (view === "multiplayer") refreshLive();
     if (view === "multiplayer" && Api.lanInfo) {  // (this PC's address: it can change between visits, as on a laptop)
@@ -1819,6 +1828,7 @@
     if (t.dataset.lgopen !== undefined) return lobbyBrowse(+t.dataset.lgopen);
     if (t.id === "lgToggle") { S.lobbyGames = S.lobbyGames === false; store.set("lobbyGames", S.lobbyGames); return drawLobbyGames(); }
     if (t.dataset.leavejoin) return leaveAndJoin(+t.dataset.leavejoin);
+    if (t.dataset.fixstarts) { S.options.TeamSpawn = "fixed"; save(); return render(); }  // (TODO 239)
     if (t.dataset.preset) { applyPreset(t.dataset.preset); if (t.dataset.go) return go(t.dataset.go); return render(); }
     // (0.18.3: the dock's Try again, Report and Help; Settings' Report a problem)
     if (t.dataset.dockact) {
@@ -1902,6 +1912,10 @@
     if (t.id === "shSend") return shareMap();
     if (t.id === "modInstall") return installMods([($("#modPath") || {}).value || ""]);
     if (t.dataset.modremove) return removeMod(t.dataset.modremove);
+    if (t.dataset.modcopy) return useModCopy(t.dataset.uid, t.dataset.modcopy);
+    if (t.dataset.mapcopy) return useMapCopy(t.dataset.mapfolder, t.dataset.mapcopy);
+    if (t.dataset.hostmap) return hostVaultMap(t.dataset.hostmap);
+    if (t.dataset.hostvault) return hostVaultCopy(t.dataset.hostvault);
     // (launcher 0.18.0: the mod vault)
     if (t.dataset.vaultget) return getVaultMod(t.dataset.vaultget);
     if (t.dataset.vaultremove) return removeVaultMod(t.dataset.vaultremove, t.dataset.uid || "");
@@ -2531,16 +2545,23 @@
     const diffs = lobbyHost() ? [] : lobbyModDiffs();
     const vUpd = !vMiss && !starting ? (diffs.find((d) => d.vault) || {}).vault : null;
     const hUpd = lobbyHost() && !starting && !resume ? hostVaultNewer()[0] : null;
+    const hOdd = lobbyHost() && !starting && !resume ? hostForeign() : null;  // (TODO 245)
     const vaultHere = vJob ? `<span class="vault-inline"><span class="vault-job-text">${esc(vaultJobText(vJob))}</span><span class="vault-bar" data-vaultbar="${esc(vJob.folder)}"><i style="width:${vaultPct(vJob)}%"></i></span><button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button></span>`
       : vMiss ? `<button type="button" class="btn primary tiny" data-vaultget="${esc(vMiss.folder)}" title="${esc(vMiss.name)}: ${esc(mbOf(vMiss.bytes))} to download">Get it from the vault</button>`
-      : vUpd ? `<button type="button" class="btn primary tiny" data-vaultget="${esc(vUpd.folder)}" title="${esc(vUpd.name)} ${esc(vUpd.version)}: ${esc(mbOf(vUpd.bytes))} to download">Update</button>`
-      : hUpd ? `<span class="faint lobby-mod-old">The vault has “${esc(hUpd.v.name)}” version ${esc(modVer(hUpd.v.version))}; you have ${esc(hUpd.have)}.</span><button type="button" class="btn primary tiny" data-vaultget="${esc(hUpd.v.folder)}" title="${esc(mbOf(hUpd.v.bytes))} to download">Update</button>` : "";
+      : vUpd ? `<button type="button" class="btn primary tiny" data-vaultget="${esc(vUpd.folder)}" title="${esc(vUpd.name)} ${esc(vUpd.version)}: ${esc(mbOf(vUpd.bytes))} to download">Get it from the vault</button>`
+      : hUpd ? `<span class="faint lobby-mod-old">The vault has “${esc(hUpd.v.name)}” version ${esc(modVer(hUpd.v.version))}; you have ${esc(hUpd.have)}.</span><button type="button" class="btn primary tiny" data-vaultget="${esc(hUpd.v.folder)}" title="${esc(mbOf(hUpd.v.bytes))} to download">Update</button>`
+      : hOdd ? (hOdd.none ? `<span class="faint lobby-mod-odd">“${esc(hOdd.name)}” is not in the Mod Vault: only players who have the same version of it can join in.</span>`
+        : `<span class="faint lobby-mod-odd">Your copy of “${esc(hOdd.name)}” is not the one in the Mod Vault: other players can't get yours.</span><button type="button" class="btn primary tiny" data-hostvault="${esc(hOdd.x.uid)}" title="It goes beside yours, which stays as it is">Use the vault's</button>`) : "";
+    const hMap = lobbyHost() && !starting && !resume && !vaultHere ? hostMapOdd() : null;  // (TODO 253)
+    const mapOdd = hMap ? `<span class="faint lobby-mod-odd">Your copy of this map is not the one in the Map Vault: other players can't get yours.</span><button type="button" class="btn primary tiny" data-hostmap="${esc(st.map)}" title="It goes beside yours, which stays as it is">Use the vault's</button>` : "";
+    // (TODO 245: a line of its own under the bar: in the bar the sentence pushed the others out of the window)
+    const softHere = starting ? "" : diffs.filter((d) => d.soft).map((d) => `<div class="faint lobby-mod-soft" style="flex-basis:100%; font-size:12.5px">${esc(d.text)}</div>`).join("");
     const modsN = (st.mods || []).length;
     const bar = `<div class="lobby-bar" id="lobbyBar">
         <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}${startsHtml(st)}` : ""}${startVote}
           <button type="button" class="btn ${host && !starting ? "" : "ghost"}" id="openMods" data-for="lobby" title="${host && !starting ? "The mods in this battle: you pick, every player needs them" : "The mods in this battle"}">Mods${modsN ? ` · ${modsN} on` : ""}</button>
           ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
-        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${clock}${gameServerHtml(l)}${oldLaunchersHtml(l)}${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
+        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${clock}${gameServerHtml(l)}${oldLaunchersHtml(l)}${vaultHere}${mapOdd}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>${softHere}
       </div>`;
     const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel">${mapPickHtml("lobby", maps, st.map, "data-lmap")}</div>` : "";
     // (the armies by team, one row each, the team's average rating beside its name; the open and closed starts under them, or, in a
@@ -2585,7 +2606,7 @@
           ${quality != null ? `<div class="lobby-quality" data-quality="${(quality * 100).toFixed(2)}" title="The chance of a draw between the two teams as the ratings see them: the higher, the more even the game"><span>Game quality</span> <b data-no-i18n>${(quality * 100).toFixed(2)}%</b></div>` : ""}
           ${drawNote ? `<div class="faint lobby-draw-note" data-drawnote="1">${drawNote}</div>` : ""}
           ${loudLine ? `<div class="spectate-note loud-ai-fallback" data-loud-fallback="1">${esc(loudLine)}</div>` : ""}
-          ${m ? `<div class="lobby-desc of-map" data-no-i18n>${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
+          ${m && !host && mapDiffers() ? `<div class="lobby-desc" id="lobbyMapDiffers"><b style="color:var(--warn)">${esc(mapDiffersText())}</b></div>` : m ? `<div class="lobby-desc of-map" data-no-i18n>${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
           ${mapTools}
           ${paintBar}
           <div class="spot-hint${host && !starting && S.paint != null ? " now" : ""}">${host && !starting && S.paint != null ? "Click an army's marker to put it on the team you painted." : host && !starting ? "Numbers are teams. Click an open start to take it; drag an army onto another start to swap them (or click one, then the other); right-click a start to close or open it." : "Numbers are teams. Click an open start to take it."}</div></div></section>${bigMapHtml(m, st, starting)}`;
@@ -2598,7 +2619,7 @@
     const modList = (st.mods || []).map((x) => {
       const d = diffs.find((y) => y.uid === x.uid), want = lobbyModVer(x);
       const mineTag = !S.mods.some((y) => y.uid === x.uid) ? ` <span class="tag soon">You don't have it</span>`
-        : d ? ` <span class="tag soon" title="${esc(d.text)}">You have version ${esc(d.have || "?")}</span>${d.vault && !starting ? ` <button type="button" class="btn primary tiny" data-vaultget="${esc(d.vault.folder)}" ${vJob ? "disabled" : ""}>Update</button>` : ""}` : "";
+        : d ? ` <span class="tag soon" title="${esc(d.text)}">${d.content ? "Your copy differs" : `You have version ${esc(d.have || "?")}`}</span>${d.vault && !starting ? ` <button type="button" class="btn primary tiny" data-vaultget="${esc(d.vault.folder)}" ${vJob ? "disabled" : ""}>Get it</button>` : ""}` : "";
       return `<div class="pane-mod" data-lobbymod="${esc(x.uid)}"><b data-no-i18n>${esc(lobbyModName(x))}</b>${want ? ` <span class="faint">v${esc(want)}</span>` : ""}${mineTag}</div>`;
     }).join("");
     // (lobby8: the rules at a glance: only what differs from the standard, the unit restrictions and the mods; "All settings" opens the
@@ -3316,7 +3337,7 @@
     if (!list) return g.mods ? `<div class="lbl pane-lbl">Mods</div><p class="faint pane-p">${g.mods} sim mod${g.mods === 1 ? "" : "s"} on.</p>` : "";
     if (!list.length) return "";
     return `<div class="lbl pane-lbl">Mods</div>${list.map((x) => {
-      const mine = S.mods.find((m) => m.uid === x.uid), want = modVer(x.version), have = mine ? modVer(mine.version) : "";
+      const mine = S.mods.find((m) => m.uid === x.uid), want = modVer(x.version), have = !mine ? "" : copiesOf(mine).some((c) => sameVer(c.version, want)) ? want : modVer(mine.version);
       // (0.18.4: this PC's copy in another version: named, as the lobby asks for the game's version)
       const tag = !mine ? ` <span class="tag soon">You don't have it</span>` : want && have !== want ? ` <span class="tag soon">You have version ${esc(have || "?")}</span>` : "";
       return `<div class="pane-mod"><b data-no-i18n>${esc(x.name || x.uid)}</b>${x.version != null ? ` <span class="faint">v${esc(x.version)}</span>` : ""}${tag}</div>`;
@@ -3644,6 +3665,7 @@
       S.hostName = val("#onGameName"); store.set("hostName", S.hostName);
       fitSlots();
       const setup = hostSetup();
+      setup.options = await withMapHash(setup.options, S.map);  // (TODO 253)
       r = await Api.onlineHost(Object.assign({ name: S.hostName, map: S.map, locked: S.hostLocked, spots: Math.max(2, (mapOf(S.map) || {}).players || 8),
         setup, faction: myFaction() }, game));
       if (r && r.ok) S.hostPg = false;
@@ -4169,12 +4191,14 @@
     const vf = S.vmFilter, kmOf = (v) => Math.max(0, ...(String(v.size || "").match(/\d+/g) || []).map(Number));
     const shown = (list || []).filter((v) => (!vf.players || (vf.players === 8 ? v.players >= 8 : v.players === vf.players)) && (!vf.size || kmOf(v) === vf.size));
     const card = (v) => {
-      const have = !!mapOf(v.folder);
+      // (TODO 253: only a copy of the player's own of that name, which is not the vault's: the vault's goes beside it)
+      const hm = mapOf(v.folder), beside = !!(hm && hm.source === "yours" && !hm.ours && !hm.twice && window.VaultUpd && VaultUpd.state.checked && !VaultUpd.isVaultMap(hm.folder));
+      const have = !!hm && !beside;
       const img = S.vaultPreviews[v.id];
       // (vault5) the vault's newer version of a map you got from it: Update (it replaces the old folder); another version of
       // it already installed: no second copy from here
       const up = window.VaultUpd ? VaultUpd.updateFor("map", v.id) : null;
-      const other = !have && !up && window.VaultUpd ? VaultUpd.installedFamily(v.folder) : "";
+      const other = !have && !beside && !up && window.VaultUpd ? VaultUpd.installedFamily(v.folder) : "";
       return `<div class="vault-map panel"><div class="vm-img">${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : `<div class="noimg"></div>`}</div>
         <div class="vm-body"><b data-no-i18n>${esc(v.name)}</b><div class="faint" style="font-size:12px"><span data-no-i18n>${esc(v.author)}</span> · ${v.players || "?"} players${v.size ? " · " + esc(v.size) + " km" : ""} · ${fileSize(v.bytes)} · ${v.downloads} download${v.downloads === 1 ? "" : "s"}</div>
           ${CVault.sharedLine(v)}
@@ -4183,7 +4207,7 @@
             ${up ? `<button type="button" class="btn primary" data-vupd="${esc(VaultUpd.keyOf(up))}" title="You have ${esc(up.from)}: Update replaces it">Update</button>`
               : have ? `<span class="tag accent">You have it</span>`
               : other ? `<span class="tag" title="${esc(other)} is installed from the vault">You have another version</span>`
-              : v.status === "approved" ? `<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
+              : v.status === "approved" ? `${beside ? `<span class="tag" title="The vault's copy goes beside it: yours stays as it is">You have your own copy</span>` : ""}<button type="button" class="btn primary" data-vmget="${v.id}">Get it</button>` : ""}
             ${admin && v.status !== "approved" ? `<button type="button" class="btn" data-vmreview="${v.id}" data-status="approved">Approve</button>` : ""}${admin && v.status !== "rejected" ? `<button type="button" class="btn ghost" data-vmreview="${v.id}" data-status="rejected">Reject</button>` : ""}</div></div></div>`;
     };
     return `${tabs}<p class="ph-note">${CVault.introMaps()}</p>
@@ -4253,6 +4277,7 @@
   // the launcher itself is fetching from the vault is not waited for here. Coming back to the window looks at once (focus).
   function lobbyMapWatch() {
     const l = S.online && S.online.lobby, st = l && l.setup;
+    lobbyMapFiles();
     if (!st || !st.map || isGen(st.map)) { S.lobbyMapMissing = null; return; }
     if (mapOf(st.map)) return;
     S.lobbyMapMissing = st.map;
@@ -4263,7 +4288,7 @@
   }
   function ownMapsHtml() {
     if (!Api.vaultMapShare || !(S.online && S.online.user)) return "";
-    const own = S.maps.filter((m) => m.source === "yours");
+    const own = S.maps.filter((m) => m.source === "yours" && !m.ours);  // (TODO 253: not those Reforged fetched)
     // (vault3: players' uploads are off on the server for now; 0.22.1: every signed-in player is told, also one with no maps of their own)
     if (window.CVault && !CVault.canShare()) return CVault.soonLine();
     if (!own.length) return "";
@@ -4273,13 +4298,13 @@
   // (vault5, 0.22.3) A map of the Installed tab: where it came from, its Update (a newer version in the vault) and Remove
   // (only for what the vault gave: a map you put there yourself is not the launcher's to delete)
   function installedMapCard(m) {
-    const fromVault = !!(window.VaultUpd && VaultUpd.isVaultMap(m.folder));
-    const up = window.VaultUpd ? VaultUpd.updateOfInstalled("map", m.folder) : null;
+    const fromVault = !!(window.VaultUpd && VaultUpd.isVaultMap(VaultUpd.mapKey(m)));
+    const up = window.VaultUpd ? VaultUpd.updateOfInstalled("map", VaultUpd.mapKey(m)) : null;
     return `<div class="map-card inst" title="${esc(m.name)}" data-instmap="${esc(m.folder)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
-      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km · ${fromVault ? `<span>From the vault</span>` : `<span style="color:var(--mag)">Yours</span>`}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div>
+      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km · ${fromVault ? `<span>From the vault</span>` : `<span style="color:var(--mag)">${mapWhose(m)}</span>`}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div>
         ${up ? `<div class="mm" style="color:var(--gold, #e8b84a)">${esc(up.from)} → ${esc(up.to)}</div>` : ""}
-        <div class="row" style="gap:6px; margin-top:6px; flex-wrap:wrap">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${fromVault ? `<button type="button" class="btn ghost tiny" data-vmremove="${esc(m.folder)}" title="Out of your maps folder and deleted: the vault has it whenever you want it again">Remove</button>` : ""}</div></div></div>`;
+        <div class="row" style="gap:6px; margin-top:6px; flex-wrap:wrap">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${fromVault ? `<button type="button" class="btn ghost tiny" data-vmremove="${esc(VaultUpd.mapKey(m))}" title="Taken off this PC: the vault has it whenever you want it again">Remove</button>` : ""}</div>${mapCopiesHtml(m)}</div></div>`;
   }
   // (TODO 215) Back from the game: a mod the game's log names since (it was left out, or it stopped the start) is told at once, by its
   // name; until now the player found it only on the Installed tab. Asked only while a mod of the player's own is on, here or in the lobby.
@@ -4302,12 +4327,13 @@
     Api.mods().then((mods) => { if (JSON.stringify(mods) !== JSON.stringify(S.mods)) { S.mods = mods; if (S.view === "mods") render(); } });
     if (Api.modsHidden) Api.modsHidden().then((h) => { const k = JSON.stringify(h); if (k !== JSON.stringify(S.modsHidden || [])) { S.modsHidden = h; if (S.view === "mods") render(); } }).catch(() => {});
     if (Api.modsFolder) Api.modsFolder().then((p) => { if (p && p !== S.modsFolder) { S.modsFolder = p; if (S.view === "mods") render(); } }).catch(() => {});
+    if (Api.modsOwnFolder) Api.modsOwnFolder().then((p) => { if (p && p !== S.modsOwnFolder) { S.modsOwnFolder = p; if (S.view === "mods") render(); } }).catch(() => {});
     if (window.VaultUpd) VaultUpd.check(true);
   }
-  async function removeVaultMap(folder) {
-    const m = mapOf(folder);
-    const r = await Api.vaultMapRemove(folder).catch((e) => ({ ok: false, error: String(e) }));
-    toast(r.ok ? `${m ? m.name : folder} is out of your maps folder. The vault has it whenever you want it again.` : plainError(r.error, "Not removed."), 6000);
+  async function removeVaultMap(key) {
+    const folder = key.replace(/^reforged:/, ""), m = mapOf(folder);
+    const r = await Api.vaultMapRemove(key).catch((e) => ({ ok: false, error: String(e) }));
+    toast(r.ok ? `${m ? m.name : folder} is removed. The vault has it whenever you want it again.` : plainError(r.error, "Not removed."), 6000);
     S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
     if (!mapOf(S.map) && S.maps.length) S.map = S.maps[0].folder;
     if (window.VaultUpd) await VaultUpd.check(true);
@@ -4330,22 +4356,37 @@
     const row = (m) => {
       const fromVault = !!(window.VaultUpd && VaultUpd.isVaultMod(m));
       const up = window.VaultUpd ? VaultUpd.updateOfMod(m) : null;
-      return `<div class="mod-row" data-instmod="${esc(m.uid)}"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>${m.broken ? ` <span class="tag warn">Does not work here</span>` : ""}
+      return `<div class="mod-row" data-instmod="${esc(m.uid)}"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>${m.ours ? ` <span class="tag accent">Reforged's copy</span>` : ""}${m.broken ? ` <span class="tag warn">Does not work here</span>` : ""}
         ${m.broken ? `<div class="mod-warn"><span>${esc(m.broken.why)}</span>${m.broken.seen ? ` <span>The game said so the last time it was on.</span>` : ""}${m.enabled ? ` <span>It is on: turn it off.</span>` : ""}</div>` : ""}
         ${fromVault ? `<div class="faint" style="font-size:12.5px">From the vault</div>` : ""}
+        ${copiesHtml(m)}
         ${m.note ? `<div class="faint" style="font-size:12.5px" data-no-i18n>${esc(m.note)}</div>` : ""}
         ${up ? `<div class="mod-warn">${esc(up.from)} → ${esc(up.to)}: the vault has a newer version.</div>` : ""}</div>
-        <div class="row im-act">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${m.selectable === false || !Api.setMod ? "" : sw(m)}${m.removable && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Out of your mods folder (kept in mods-removed beside it)">Remove</button>` : ""}</div></div>`;
+        <div class="row im-act">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${m.selectable === false || !Api.setMod ? "" : sw(m)}${m.removable && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Kept in mods-removed, beside your mods folder">Remove</button>` : ""}</div></div>`;
     };
     const install = Api.modInstall ? `<div class="mod-install" style="margin-bottom:14px"><div class="lbl">Install a mod</div><div class="row" style="gap:8px"><input type="text" id="modPath" placeholder="Drop a mod's .zip or folder on this window, or paste its path here" style="flex:1"><button type="button" class="btn" id="modInstall">Install</button></div></div>` : "";
     return `<p class="ph-note">Switch your mods on and off here.${vaultOk ? "" : " Sign in on the Multiplayer page to see the Mod Vault."}</p>
       <div class="im-now" id="modsNow"><div><span class="lbl">Sim mods on now</span> ${names(onSim)}</div><div><span class="lbl">UI mods on now</span> ${names(onUi)}</div></div>
       ${S.modsFolder ? `<p class="faint" id="modsWhere"><span>Your mods folder, which other game clients use too:</span> <span data-no-i18n>${esc(S.modsFolder)}</span></p>` : ""}
+      ${S.modsOwnFolder ? `<p class="faint" id="modsWhereOwn"><span>Reforged's own mods folder, for mods from the vault and from lobbies:</span> <span data-no-i18n>${esc(S.modsOwnFolder)}</span></p>` : ""}
+      ${(S.modsAside || []).map((t) => `<div class="mod-warn" data-modaside="1">${esc(t)}</div>`).join("")}
       ${install}
       <p class="faint" id="modsRescanLine" role="status" aria-live="polite" style="font-size:12.5px; margin:0 0 10px"><span>${esc(S.modsRescanNote || "")}</span>${S.modsRescanNote && hid.length ? ` <span>${hid.length === 1 ? "1 folder in it can't be used (see below)." : `${hid.length} folders in it can't be used (see below).`}</span>` : ""}</p>
       ${hid.length ? `<div class="mod-missing" id="modsHiddenBox"><b>${hid.length === 1 ? "1 folder in your mods folder can't be used:" : `${hid.length} folders in your mods folder can't be used:`}</b>
         ${hid.map((h) => `<div><span data-no-i18n>${esc(h.folder)}</span><span>: </span><span>${esc(h.why)}</span></div>`).join("")}</div>` : ""}
       ${own.length ? group("Sim mods", "They change the battle. Those on here are in every skirmish you start; in an online lobby the host picks them.", sim) + group("UI mods", "They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.", ui) + group("Others", "The game uses them by itself.", rest) : listState("empty", "No mods installed yet", vaultOk ? "Get one in the Mod vault tab, or put a mod's folder in your mods folder and press Look for new mods." : "Put a mod's folder in your mods folder, then press Look for new mods.")}`;
+  }
+  // (TODO 245) A mod that is here twice, in the player's folder and in Reforged's: which one the games started here use
+  function copiesHtml(m) {
+    if (copiesOf(m).length < 2) return "";
+    return `<div class="faint" style="font-size:12.5px; margin-top:4px" data-modcopies="${esc(m.uid)}"><span>You have two copies.</span> ${copiesOf(m).map((c) => `<button type="button" class="btn tiny ${c.path === m.folder ? "primary" : "ghost"}" data-modcopy="${c.ours ? "reforged" : "mine"}" data-uid="${esc(m.uid)}" aria-pressed="${c.path === m.folder}" title="${esc(c.path)}">${c.ours ? "Reforged's copy" : "Your own copy"} · v${esc(c.version)}</button>`).join(" ")} <span>An online game always uses the host's version.</span></div>`;
+  }
+  async function useModCopy(uid, which) {
+    const r = await Api.modCopy(uid, which).catch((e) => ({ ok: false, error: String(e) }));
+    if (!r.ok) return toast(plainError(r.error, "Not saved"), 6000);
+    S.mods = await Api.mods();
+    drawMods();
+    render();
   }
   function shareFormHtml() {
     const f = S.share;
@@ -4377,10 +4418,10 @@
   async function getVaultMap(id, button) {
     button.disabled = true;
     toast("Getting the map…", 4000);
-    const r = await Api.vaultMapGet(id);
+    const r = await Api.vaultMapGet(id, "", true);
     if (!r.ok) { button.disabled = false; return toast(plainError(r.error, "Not got."), 7000); }
     S.maps = await Api.maps();
-    toast(`It's in your maps folder: ${r.folder}.`, 4000);
+    toast(`It's in Reforged's maps folder: ${r.folder}.`, 4000);
     render();
   }
   async function reviewMap(id, status) {
@@ -4424,7 +4465,7 @@
   async function removeMod(uid) {
     const m = S.mods.find((x) => x.uid === uid);
     const r = await Api.modRemove(uid);
-    toast(r.ok ? `${m ? m.name : "The mod"} is out of your mods folder (kept in mods-removed beside it).` : plainError(r.error, "Not removed."), 6000);
+    toast(r.ok ? `${m ? m.name : "The mod"} is removed (kept in mods-removed, beside your mods folder).` : plainError(r.error, "Not removed."), 6000);
     S.mods = await Api.mods();
     drawMods();
     if (S.view === "mods") { render(); if (window.VaultUpd) VaultUpd.check(true); }
@@ -5435,11 +5476,34 @@
     if (s && s.state === "failed") return `This generated map couldn't be made here: ${s.error}`;
     return S.gen.busy && s && s.state === "making" ? S.gen.busy : "Making this generated map from its name…";
   }
+  // (TODO 253) Nothing says which copy of its map this replay or saved game was played on (an older launcher's, another player's), and
+  // two different ones are here: it opens with the player's own, as always, and that is said
+  async function mapUnsaid(r, save) {
+    const i = r && r.ok && r.map && !mapHashIn(r.options, r.map) ? await readMapInfo(r.map, true) : null;
+    if (!i || i.copies.length < 2 || i.copies[0].files === i.copies[1].files) return;
+    toast(save ? "This saved game doesn't say which of your two copies of its map it was played on. It opens with your own copy."
+      : "This replay doesn't say which of your two copies of its map it was played on. It opens with your own copy.", 9000);
+    await new Promise((done) => setTimeout(done, 2500));  // (read before "Opening…" takes its place)
+  }
   // (a replay's map, when it isn't here: a generated one is made first, one the map vault has is fetched from there.
   // false: said why, and the replay isn't opened. A map neither can give goes on to the game, as before.)
-  async function mapForReplay(file) {
+  async function mapForReplay(file, quiet) {
     if (!Api.replaySetup) return true;
     const r = await Api.replaySetup(file).catch(() => null);
+    if (!quiet) await mapUnsaid(r);
+    // (TODO 253: the copy it was played on is here, or the vault's is looked at; not had: the one here plays it, as before)
+    const played = r && r.ok && r.map && !isGen(r.map) ? mapHashIn(r.options, r.map) : "";
+    if (played && mapOf(r.map)) {
+      const i = await readMapInfo(r.map, true);
+      if (!i || !i.copies.length || i.copies.some((c) => c.files === played)) return true;
+      const v = Api.vaultMaps && S.online && S.online.user ? await Api.vaultMaps(r.map).catch(() => null) : null;
+      const hit = v && v.ok && (v.maps || []).find((x) => String(x.folder).toLowerCase() === r.map.toLowerCase() && x.status === "approved");
+      const got = hit ? await toastWhile(() => "Getting the replay's map from the vault first…", Api.vaultMapGet(hit.id, played).catch(() => ({ ok: false }))) : null;
+      if (got && got.ok && !got.differs) { S.maps = await Api.maps(); return true; }
+      toast("This replay was played on another copy of its map, which isn't on this PC. It opens with your copy and can go differently from how the game went.", 9000);
+      await new Promise((done) => setTimeout(done, 2500));
+      return true;
+    }
     if (!r || !r.ok || !r.map || mapOf(r.map) || /^(SCMP|X1MP|SCCA|X1CA)_/i.test(r.map)) return true;  // (the game's own maps and missions are in the install)
     if (isGen(r.map)) {
       if (!Api.mapgenMake) return true;
@@ -5467,7 +5531,7 @@
   async function filesForReplay(file, quiet) {
     if (S.replayFiles) { toast("Still getting the files of the replay you opened before.", 4000); return false; }
     S.replayFiles = true;
-    try { return (await mapForReplay(file)) && (await modsForReplay(file, quiet)); } finally { S.replayFiles = false; }
+    try { return (await mapForReplay(file, quiet)) && (await modsForReplay(file, quiet)); } finally { S.replayFiles = false; }
   }
   // ([oldgame] TODO 97, part 3) The game version this replay is to be watched with: "" the installed one. A replay of another
   // version gets that version, fetched once by itself (about 45 MB; the last few are kept). With automatic downloads off, or
@@ -5492,6 +5556,14 @@
     const h = setInterval(() => toast(text(), 4000), 2000);
     try { return await job; } finally { clearInterval(h); }
   }
+  // (TODO 245) A mod that made room for a fetched one of the same folder name: said once the fetch's own words were read, and kept
+  // on the Installed page until the launcher closes
+  function tellAside(text) {
+    if (!(S.modsAside = S.modsAside || []).includes(text)) S.modsAside.push(text);
+    setTimeout(() => toast(text, 12000), 3500);
+  }
+  window.addEventListener("mod-aside", (e) => tellAside(e.detail));
+  window.addEventListener("map-aside", (e) => { S.mapsAside = (S.mapsAside || []).concat(e.detail); setTimeout(() => toast(e.detail, 12000), 3500); });
   // (0.23.11) A mod of the signed list (vaultmods.rs), fetched and waited for: { ok, error }
   async function signedModNow(folder) {
     const wait = () => new Promise((r) => setTimeout(r, 300));
@@ -5508,7 +5580,11 @@
     if (!Api.replaySetup || !Api.cvLookup || !Api.cvModGet) return true;
     const r = await Api.replaySetup(file).catch(() => null);
     if (!r || !r.ok || !(r.mods || []).length) return true;
-    const lacks = () => r.mods.filter((x) => x.uid && x.ui_only !== true && !S.mods.some((m) => m.uid === x.uid));
+    // (TODO 245: one that is here in another version only is lacking too: the replay plays out wrong with it)
+    const mineOf = (x) => S.mods.find((m) => m.uid === x.uid);
+    // (but not one the lobby this player sits in uses: our folder holds one version, and the lobby's would go for the replay's)
+    const inUse = (x) => inLobby() && (S.online.lobby.setup.mods || []).some((y) => y.uid === x.uid);
+    const lacks = () => r.mods.filter((x) => { const m = mineOf(x), v = modVer(x.version); return x.uid && x.ui_only !== true && !(m && (m.builtin || inUse(x) || !m.removable || !v || copiesOf(m).some((c) => sameVer(c.version, v)))); });
     S.mods = await Api.mods();  // (the folder as it is now: a mod put in or taken out since the list was read)
     const missing = lacks();
     if (!missing.length) return true;
@@ -5516,12 +5592,11 @@
     if (Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
     const look = (x, version) => Api.cvLookup({ kind: "mod", uid: x.uid, version, content: "" }).catch(() => null);
     for (const x of missing) {
-      const signed = vaultModOf(x.uid);
-      if (signed) { found.push({ name: signed.name, signed: signed.folder }); continue; }
-      const played = modVer(x.version);  // (the version played first, else the vault's newest)
+      const played = f32Ver(x.version), mine = mineOf(x), signed = vaultModOf(x.uid);  // (the version played first, else the vault's newest when there is none here)
+      if (signed && (!mine || sameVer(signed.version, played))) { found.push({ name: signed.name, signed: signed.folder }); continue; }
       let v = played ? await look(x, played) : null;
-      if (!(v && v.ok && v.item)) v = await look(x, "");
-      if (v && v.ok && v.item) found.push(v.item); else (v && v.ok ? none : unasked).push(x.name || x.uid);
+      if (!(v && v.ok && v.item) && !mine) v = await look(x, "");
+      if (v && v.ok && v.item) found.push(v.item); else (v && v.ok ? none : unasked).push(`${x.name || x.uid}${played ? ` v${played}` : ""}`);
     }
     const auto = !!(window.CVault && CVault.state.auto);
     let without = false;
@@ -5542,7 +5617,7 @@
   // "get", "without" or "" (closed)
   function askReplayMods(found, none, unasked) {
     const d = $("#replayModsDialog"), names = (l) => l.map((x) => `<li data-no-i18n>${esc(x)}</li>`).join("");
-    $("#replayModsBody").innerHTML = `<p>This replay was played with mods you don't have. Without them it plays out wrong.</p>
+    $("#replayModsBody").innerHTML = `<p>This replay was played with mods you don't have, or have in another version. Without them it plays out wrong.</p>
       ${found.length ? `<p class="muted">In the Mod Vault:</p><ul>${names(found.map((x) => x.name))}</ul>` : ""}
       ${none.length ? `<p class="muted">Not in the Mod Vault:</p><ul>${names(none)}</ul>` : ""}
       ${unasked.length ? `<p class="muted">The Mod Vault can't be reached now, so these were not looked for:</p><ul>${names(unasked)}</ul>` : ""}
@@ -5955,53 +6030,76 @@
   }
 
   // --- the lobby's map and mods: from the vault, or from the host's launcher ---
+  const lobbyAskKey = () => { const l = S.online.lobby, st = l.setup; return l.id + ":" + st.map + "|" + lobbyMapWant() + ":" + (st.mods || []).map(modAskKey).join(","); };
   async function fetchMissing() {
     if (!inLobby() || !Api.onlineWant) return;
-    const l = S.online.lobby, st = l.setup, key = l.id + ":" + st.map + ":" + (st.mods || []).map((x) => x.uid).join(",");
+    const st = S.online.lobby.setup, key = lobbyAskKey();
     if (S.askedFor === key) return;
     S.askedFor = key;
+    S.modsAsking = (S.modsAsking || 0) + 1;
+    try { await fetchMissingNow(st, key); } finally { S.modsAsking--; render(); }
+  }
+  async function fetchMissingNow(st, key) {
     S.needHow = { map: "", mods: "" };  // (lobby8: where the missing things come from, for the "need" the server shows the others)
     // [mapgen] (a generated map: made here from its name, never asked of the vault or the host's launcher)
+    if (mapOf(st.map)) await readMapInfo(st.map);
     if (!mapOf(st.map) && isGen(st.map) && Api.mapgenMake) genFromName(st.map);
-    else if (!mapOf(st.map)) {
+    else if (!mapOf(st.map) || mapDiffers()) {  // (TODO 253: one of that name with other files is here: the host's is fetched beside it)
+      const want = lobbyMapWant();
       let fromVault = false;
       // (vault3: the community vault's copy is offered in a notice in the lobby, or fetched when the player chose "always";
       // one a report took out is said so; any other answer goes on as before)
-      const offered = window.CVault && Api.cvLookup ? await CVault.lobbyMap(st.map) : { state: "none" };
+      const offered = window.CVault && Api.cvLookup ? await CVault.lobbyMap(st.map, want) : { state: "none" };
       if (offered.state !== "none") fromVault = true;
       if (!fromVault && Api.vaultMaps) {
         const v = await Api.vaultMaps(st.map);
         const hit = v.ok && v.maps.find((x) => x.folder.toLowerCase() === st.map.toLowerCase() && x.status === "approved");
         if (hit) {
           toast(`Getting ${hit.name} from the map vault…`, 4000);
-          const r = await Api.vaultMapGet(hit.id);
-          if (r.ok) { fromVault = true; S.maps = await Api.maps(); render(); }
+          const r = await Api.vaultMapGet(hit.id, want);
+          if (r.ok && r.differs) { fromVault = true; mapNotInVault(st.map, want); }  // (the host's launcher is not asked: the server passes on the vault's copy only)
+          else if (r.ok) { fromVault = true; S.maps = await Api.maps(); render(); }
         }
       }
       if (!fromVault) {
         const r = await Api.onlineWant("map", st.map);
-        if (r.ok) toast("You don't have this map: asking the host's launcher for it…", 5000);
+        if (r.ok && !mapOf(st.map)) toast("You don't have this map: asking the host's launcher for it…", 5000);
+        if (want) mapNotInVault(st.map, want);
         S.needHow.map = "host";
       } else S.needHow.map = "vault";
     }
-    const lacking = (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid));
+    // (TODO 245: a mod that is here with another version or other files is fetched too, beside the player's own copy)
+    await lobbyHashes();
+    const lacking = (st.mods || []).filter((x) => (lobbyHost() ? !S.mods.some((m) => m.uid === x.uid) : !modHere(x)));
     // (launcher 0.18.0: a mod the vault has is fetched from there, by the player's press: not asked of the host's launcher)
     if (lacking.length && Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
     const signed = [];
     for (const x of lacking) {
-      if (vaultModOf(x.uid)) { S.needHow.mods = "vault"; signed.push(x.uid); continue; }
-      if (window.CVault && Api.cvLookup && (await CVault.lobbyMod(x)).state !== "none") { S.needHow.mods = "vault"; continue; }  // (vault3: the community vault has it, or took it out)
+      // (TODO 245: the signed list's copy has the host's version but not his files: his exact ones first, if the community vault has them)
+      const near = signedOf(x);
+      if (near && lobbyHash(x) && lobbyHash(x) !== near.content && window.CVault && Api.cvLookup) {
+        while (S.modJob && S.modJob.running) await new Promise((r) => setTimeout(r, 500));  // (the signed copy already on its way would take the exact one's place)
+        if (S.askedFor !== key || !inLobby()) return;
+        if ((await CVault.lobbyMod(x, true)).state === "vault") { S.needHow.mods = "vault"; continue; }
+      }
+      if (signedOf(x)) { S.needHow.mods = "vault"; signed.push(x); continue; }
+      const cv = window.CVault && Api.cvLookup ? await CVault.lobbyMod(x, verHere(x)) : { state: "none" };
+      if (cv.state !== "none") { S.needHow.mods = "vault"; continue; }  // (vault3: the community vault has it, or took it out)
       const folder = ((x.info || {}).location || "").split("/").filter(Boolean).pop();
-      if (folder) { await Api.onlineWant("mod", folder); S.needHow.mods = S.needHow.mods || "host"; }
+      // (the same version with other files is here: played with, so the host's launcher is not made to send its copy, nor an admin
+      // asked to approve it, for what may be a stray file)
+      if (folder && !verHere(x)) { await Api.onlineWant("mod", folder); S.needHow.mods = S.needHow.mods || "host"; }
+      if (cv.asked) S.modNoVault = Object.assign({}, S.modNoVault, { [modAskKey(x)]: true });  // (it answered; not: it can't be reached)
     }
     // (0.23.11: those of the signed list by themselves too, one after another, while the player is still in this lobby; one
     // cancelled is not begun again)
     if (!(window.CVault && CVault.state.auto)) return;
-    for (const uid of signed) {
+    for (const x of signed) {
       while (S.modJob && S.modJob.running) await new Promise((r) => setTimeout(r, 500));
-      const v = lobbyVaultMissing().find((y) => y.uid === uid);
-      if (!v || S.askedFor !== key || v.state === "in_the_way") continue;
-      await signedModNow(v.folder);
+      const v = signedOf(x);
+      if (!v || modHere(x) || S.askedFor !== key || !inLobby()) continue;
+      // (the list read again before "asking" ends: the copy that is there now was said to differ)
+      if ((await signedModNow(v.folder)).ok) S.mods = await Api.mods();
     }
   }
   // (lobby8, server 0.7.9) What this PC lacks for the lobby, said to the server so every member's card shows it: the map and the
@@ -6011,9 +6109,9 @@
     if (!inLobby() || !Api.onlineChange) return;
     const l = S.online.lobby, st = l.setup;
     if (!l.need_ok || S.online.running || l.starting) return;
-    const mapMiss = !mapOf(st.map) && !isGen(st.map);
+    const mapMiss = (!mapOf(st.map) && !isGen(st.map)) || mapDiffers();
     const lack = (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid));
-    const diff = lobbyHost() ? [] : lobbyModDiffs().filter((d) => !lack.some((x) => x.uid === d.uid));
+    const diff = lobbyHost() ? [] : lobbyModBlocks().filter((d) => !lack.some((x) => x.uid === d.uid));
     const names = lack.map((x) => lobbyModName(x)).concat(diff.map((d) => d.name || d.uid)).slice(0, 8);
     const how = (S.needHow && (mapMiss ? S.needHow.map : S.needHow.mods)) || "";
     const job = S.modJob && S.modJob.running ? vaultPct(S.modJob) : null;
@@ -6029,7 +6127,7 @@
   // unpacked (src-tauri/src/vaultmods.rs); one download at a time, its state asked for twice a second while it runs ---
   const vaultModOf = (uid) => ((S.modVault && S.modVault.ok && S.modVault.mods) || []).find((v) => v.uid === uid);
   // (the lobby's mods this PC lacks that the vault has)
-  const lobbyVaultMissing = () => (inLobby() ? (S.online.lobby.setup.mods || []) : []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).map((x) => vaultModOf(x.uid)).filter(Boolean);
+  const lobbyVaultMissing = () => (inLobby() ? (S.online.lobby.setup.mods || []) : []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).map(signedOf).filter(Boolean);
   const vaultJobText = (j) => (j.phase === "download" ? `Downloading: ${mbOf(j.done || 0)} of ${mbOf(j.total || 0)}` : j.phase === "check" ? "Checking the download"
     : j.phase === "unpack" ? `Unpacking: ${mbOf(j.done || 0)} of ${mbOf(j.total || 0)}` : "");
   const vaultPct = (j) => (j && j.total ? Math.min(100, Math.round((j.done * 100) / j.total)) : 0);
@@ -6069,7 +6167,7 @@
       if (j.running) return drawVaultProgress();
       clearInterval(S.modJobTimer);
       S.modJobTimer = null;
-      if (j.phase === "done") toast(`${j.name} is installed.${inLobby() ? "" : " Turn it on in your sim mods."}`, 6000);
+      if (j.phase === "done") { toast(`${j.name} is installed.${inLobby() ? "" : " Turn it on in your sim mods."}`, 6000); if (j.aside) tellAside(j.aside); }
       else if (j.phase === "error") toast(vaultError(j.error), 10000);
       else if (j.phase === "cancelled") toast("Stopped. What was downloaded is kept: Install takes it up from there.", 6000);
       S.mods = await Api.mods();
@@ -6080,7 +6178,7 @@
   async function removeVaultMod(folder, uid) {
     const v = ((S.modVault && S.modVault.mods) || []).find((x) => x.folder === folder) || {};
     const r = await Api.vaultModRemove(folder, uid);
-    toast(r.ok ? `${v.name || folder} is out of your mods folder. The vault has it whenever you want it again.` : plainError(r.error, "Not removed."), 6000);
+    toast(r.ok ? `${v.name || folder} is deleted from this PC. The vault has it whenever you want it again.` : plainError(r.error, "Not removed."), 6000);
     S.mods = await Api.mods();
     await loadModVault();
   }
@@ -6095,7 +6193,9 @@
   // ---- (vault3) the community vault's part of the page: its hooks ----
   if (window.CVault) {
     CVault.init({ S, render, toast, plainError, loadVaultMaps,
-      afterInstall: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); S.mods = await Api.mods(); drawMods(); render(); } });
+      afterInstall: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); S.mods = await Api.mods(); drawMods(); render(); },
+      mapLacks: async (f) => { if (!mapOf(f)) return true; await readMapInfo(f); return mapDiffers(); }, mapNotInVault: (f, w) => mapNotInVault(f, w),  // (TODO 253)
+      verHere: (x) => verHere(x) });  // (an arrow: verHere is made further down)
   }
   // ---- (vault5, 0.22.3) update notices for what came from the vault: vaultupd.js asks, draws and applies; these are its hooks ----
   // ---- (launcher 0.23.0, rsurv1) the Reforged Survival tab: survival.js draws it and starts its games; these are its hooks ----
@@ -6333,7 +6433,7 @@
       button.textContent = "Get it";
       return toast(plainError(r.error, "The map couldn't be fetched."), 7000);
     }
-    toast(`The map is in your maps folder (${r.files} files, ${mb(r.bytes)}).`, 3500);
+    toast(`The map is in Reforged's maps folder (${r.files} files, ${mb(r.bytes)}).`, 3500);
     S.maps = await Api.maps();
     S.lanGames = null;
     refreshLanGames();
@@ -6418,7 +6518,9 @@
     const drawnConfig = skirmishDrawn(config);
     if (drawnConfig && drawnConfig.error) return toast(drawnConfig.error, 6000);
     if (drawnConfig) config = drawnConfig;
+    if (Api.mapContents) config = Object.assign({}, config, { options: await withMapHash(config.options, config.map) });  // (TODO 253: so the replay finds its copy)
     const drawnMap = config.map !== S.map ? `Map: ${(mapOf(config.map) || {}).name || config.map}. ` : "";
+    const drawnSaid = drawnNote() ? "The start positions were drawn. " : "";  // (TODO 239)
     if (isGen(config.map) && Api.mapgenUsed) Api.mapgenUsed(config.map).catch(() => {});  // ([mapgen] 0.19.0)
     const r = await Api.launch(config);
     if (r.preview) {
@@ -6429,7 +6531,7 @@
     } else if (r.ok) {
       // (what the engine could not take from the setup, said: its manifest's limits)
       const notes = r.notes || [];
-      toast(drawnMap + "Launching the battle…" + (notes.length ? " " + notes.join(" ") : ""), notes.length ? 9000 : 2600);
+      toast(drawnMap + drawnSaid + "Launching the battle…" + (notes.length ? " " + notes.join(" ") : ""), notes.length ? 9000 : 2600);
     } else {
       toast("Could not start: " + plainError(r.error, "try again in a moment."), 6000);
     }
@@ -6464,6 +6566,102 @@
   // ---- the mods window (requested: the mods as a window, to pick them in a multiplayer lobby
   // and in a skirmish lobby): the Skirmish page's (each sim mod on or off, kept for the battles started here) or
   // an online lobby's (the host's to pick; the others see them, and each player needs them)
+  // ---- (TODO 253) A map may be here twice: in the player's maps folder, which other game clients use too, and in Reforged's own. The
+  // host's launcher puts the hash of his copy's files that count in a battle among the lobby's options ("<map>|<hash>"); launchers
+  // before this pass it over, and so does the server. It goes into the game's options with the others, so a replay names its copy too.
+  // A map every player has (the game's own, a generated one) has no hash. (mapcopies.rs)
+  const MAP_KEY = "ReforgedMapFiles";
+  const mapHashIn = (options, folder) => { const v = String((options || {})[MAP_KEY] || ""), i = v.indexOf("|"); return i > 0 && v.slice(0, i).toLowerCase() === String(folder).toLowerCase() ? v.slice(i + 1) : ""; };
+  const lobbyMapWant = () => { const st = (S.online && S.online.lobby && S.online.lobby.setup) || {}; return mapHashIn(st.options, st.map); };
+  // What this PC has of a map: { copies: [{ ours, files, content }], ours }. Read again when the maps list was, and every 10 s in a lobby
+  const mapInfoOf = (folder) => (S.mapInfo && S.mapInfo.maps === S.maps && S.mapInfo.of[folder]) || null;
+  function readMapInfo(folder, again) {
+    if (!Api.mapContents || !mapOf(folder) || isGen(folder)) return Promise.resolve(null);
+    if (!S.mapInfo || S.mapInfo.maps !== S.maps) S.mapInfo = { maps: S.maps, of: {}, run: {}, at: {} };
+    const i = S.mapInfo;
+    if (i.run[folder]) return i.run[folder];
+    if (i.of[folder] && !again) return Promise.resolve(i.of[folder]);
+    i.at[folder] = Date.now();
+    return (i.run[folder] = Api.mapContents([folder]).catch(() => null).then((r) => {
+      const now = (r || {})[folder] || { copies: [] }, was = JSON.stringify(i.of[folder]);
+      i.of[folder] = now;
+      delete i.run[folder];
+      if (was !== JSON.stringify(now) && S.mapInfo === i && S.view === "multiplayer" && inLobby()) render();
+      return now;
+    }));
+  }
+  const usedMapCopy = (i) => (i && (i.copies.find((c) => !!c.ours === !!i.ours) || i.copies[0])) || null;
+  // (the lobby's map is here, but no copy has the host's files)
+  function mapDiffers() {
+    if (!inLobby() || lobbyHost()) return false;
+    const folder = S.online.lobby.setup.map, want = lobbyMapWant(), i = want && mapOf(folder) ? mapInfoOf(folder) : null;
+    return !!i && i.copies.length > 0 && !i.copies.some((c) => c.files === want);
+  }
+  function mapNotInVault(folder, want) { S.mapNoVault = Object.assign({}, S.mapNoVault, { [folder + "|" + want]: true }); render(); }
+  const mapDiffersText = () => ((S.mapNoVault || {})[S.online.lobby.setup.map + "|" + lobbyMapWant()]
+    ? "Your copy of this map differs from the host's, and the host's is not in the Map Vault, so it can't be downloaded: ask the host to use the vault's copy."
+    : "Your copy of this map differs from the host's. The host's goes beside yours, which stays as it is.");
+  // (a new game's options with the hash of the map's copy in use; a big map's is waited for 1 s at most)
+  async function withMapHash(options, folder) {
+    const c = usedMapCopy(await Promise.race([readMapInfo(folder), new Promise((r) => setTimeout(r, 1000))]).catch(() => null));
+    const out = Object.assign({}, options);
+    delete out[MAP_KEY];
+    return c && c.files ? Object.assign(out, { [MAP_KEY]: `${folder}|${c.files}` }) : out;
+  }
+  // Each refresh in a lobby: this PC's copies read; the host's word on his kept right; a member's Ready taken back while his differs
+  function lobbyMapFiles() {
+    if (!inLobby() || S.online.running || S.online.lobby.starting) return;
+    const l = S.online.lobby, st = l.setup;
+    if (!st || !st.map || st.resume) return;
+    const seen = S.mapInfo && S.mapInfo.maps === S.maps && S.mapInfo.at[st.map];
+    if (!seen || Date.now() - seen > 10000) readMapInfo(st.map, true);
+    if (lobbyHost()) {
+      const c = usedMapCopy(mapInfoOf(st.map));
+      if (!c || !c.files || l.auto || l.queue) return;
+      hostMapCheck(st.map, c);
+      if (lobbyMapWant() === c.files || Date.now() - (S.hostMapSyncAt || 0) < 5000) return;
+      S.hostMapSyncAt = Date.now();
+      return lobbyChange({ options: { [MAP_KEY]: `${st.map}|${c.files}` } }, false);
+    }
+    if (mapDiffers() && (lobbyMe() || {}).ready && Date.now() - (S.mapUnreadyAt || 0) > 3000) {
+      S.mapUnreadyAt = Date.now();
+      Api.onlineChange({ ready: false }, true).catch(() => {});
+    }
+  }
+  // (the host's: the vault has this map with other files than his, so players who lack it get another one than his)
+  async function hostMapCheck(folder, c) {
+    const k = folder + "|" + c.content;
+    S.hostMapAsked = S.hostMapAsked || {};
+    if (!Api.cvLookup || k in S.hostMapAsked) return;
+    S.hostMapAsked[k] = null;
+    const r = await Api.cvLookup({ kind: "map", folder }).catch(() => null);
+    if (r && r.ok && r.item && r.item.content && r.item.content !== c.content) { S.hostMapAsked[k] = r.item; render(); }
+  }
+  function hostMapOdd() {
+    const folder = S.online.lobby.setup.map, c = usedMapCopy(mapInfoOf(folder));
+    return (c && (S.hostMapAsked || {})[folder + "|" + c.content]) || null;
+  }
+  async function hostVaultMap(folder) {
+    const item = inLobby() && S.online.lobby.setup.map === folder ? hostMapOdd() : null;
+    if (!item) return;
+    if ((mapInfoOf(folder) || { copies: [] }).copies.some((c) => c.ours && c.content === item.content)) return useMapCopy(folder, "reforged");
+    const r = await toastWhile(() => `Getting ${item.name} from the map vault…`, Api.vaultMapGet(item.id, "", true).catch((e) => ({ ok: false, error: String(e) })));
+    if (!r.ok) return toast(plainError(r.error, "Not got."), 8000);
+    S.maps = await Api.maps();
+    render();
+  }
+  async function useMapCopy(folder, which) {
+    const r = await Api.mapCopy(folder, which).catch((e) => ({ ok: false, error: String(e) }));
+    if (!r.ok) return toast(plainError(r.error, "Not saved"), 6000);
+    S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+    render();
+  }
+  function mapCopiesHtml(m) {
+    if (!m.twice) return "";
+    const b = (which, on, text) => `<button type="button" class="btn tiny ${on ? "primary" : "ghost"}" data-mapcopy="${which}" data-mapfolder="${esc(m.folder)}" aria-pressed="${on}">${text}</button>`;
+    return `<div class="faint" style="font-size:12.5px; margin-top:4px" data-mapcopies="${esc(m.folder)}"><span>You have two copies.</span> ${b("reforged", !!m.ours, "Reforged's copy")} ${b("mine", !m.ours, "Your own copy")} <span>An online game always uses the host's version.</span></div>`;
+  }
+
   const lobbyModName = (x) => (S.mods.find((m) => m.uid === x.uid) || x.info || {}).name || x.uid;
   // What this PC lacks for the lobby's battle: its map, its mods (sentences)
   function lobbyMissing() {
@@ -6473,18 +6671,19 @@
     const gap = buildGap(S.online.lobby.version);
     if (gap) out.push(buildGapText(gap));
     if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : "You don't have this map.");  // ([mapgen] 0.19.0)
+    else if (mapDiffers()) out.push(mapDiffersText());
     (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => {
-      const v = vaultModOf(x.uid);
-      out.push(v ? `You don't have the mod “${v.name}”: get it from the vault (${mbOf(v.bytes)}).` : `You don't have the mod “${lobbyModName(x)}”.`);
+      const v = signedOf(x), ver = lobbyModVer(x);
+      out.push(v ? `You don't have the mod “${v.name}”: get it from the vault (${mbOf(v.bytes)}).` : `You don't have the mod “${lobbyModName(x)}”${ver ? ` (version ${ver})` : ""}.${noVaultText(x)}`);
     });
     // (0.18.4) one here in another version than the lobby's
-    lobbyModDiffs().forEach((d) => out.push(d.text));
+    lobbyModBlocks().forEach((d) => out.push(d.text));
     return out;
   }
   // ---- (launcher 0.18.4) A lobby's sim mods checked by version, and by content hash where both sides know it, not by uid
   // alone: two versions of a mod in one battle fall out of sync (Total Mayhem 1 and 2: a hangar's docking, three
   // bombers' refuelling). The host's lobby lists each mod's uid, version and content (setup.mods: { uid, info, version,
-  // content }; a 0.18.3 host's has info.version, checked the same way). A member whose copy differs sees both versions,
+  // content }; a 0.18.3 host's has info.version, checked the same way; TODO 245: "files" in place of "content", lobbyHash). A member whose copy differs sees both versions,
   // Update when the vault has the lobby's version, and Ready only once it matches; newer than the host's: the host must
   // update (no downgrade). Each member's launcher says it once in the lobby chat ("[mods] ..."): a 0.18.3 host reads the
   // line as it is, a 0.18.4 one turns it into its own words (lobbyModNotes, modChatText). UI mods change one screen only:
@@ -6497,38 +6696,113 @@
     for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (+pa[i] || 0) - (+pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
     return 0;
   }
+  // ---- (TODO 245) A mod may be here twice: the player's own (which another game client may have put there, with the same uid and
+  // other files) and Reforged's, in its own folder. The lobby's mod is here when one of them is the host's: the same files where
+  // the host's launcher says their hash, else the same version. The game started for the lobby finds that copy (modcopies.rs). ----
+  // (a replay keeps a version as a 32-bit number: 1.1 comes back as 1.10000002384)
+  const sameVer = (a, b) => { const x = modVer(a), y = modVer(b); return x === y || (x !== "" && y !== "" && !isNaN(+x) && !isNaN(+y) && Math.fround(+x) === Math.fround(+y)); };
+  const f32Ver = (v) => (typeof v === "number" ? String(+v.toPrecision(7)) : modVer(v));
+  const copiesOf = (m) => (m && m.copies && m.copies.length ? m.copies : m ? [{ ours: !!m.ours, version: m.version, content: m.content, path: m.folder }] : []);
+  const contentOf = (c) => (S.modHash || {})[c.path] || c.content || "";
+  // (the hash of the host's files. "content": a copy the vault gave, as every launcher since 0.18.4 says it. "files": any other copy;
+  // a launcher before this one does not know the word. It would hold Ready back over it with nothing to fetch: it has a hash only for
+  // what it unpacked from the vault itself, so a hand-installed copy's hash under "content" always differs from its own)
+  const lobbyHash = (x) => x.content || x.files || "";
+  // (a copy of the lobby's version is here, whatever its files)
+  const verHere = (x) => { const m = S.mods.find((y) => y.uid === x.uid); return !!m && copiesOf(m).some((c) => sameVer(c.version, lobbyModVer(x))); };
+  const fitsLobby = (x, c) => (lobbyHash(x) && contentOf(c) ? lobbyHash(x) === contentOf(c) : !lobbyModVer(x) || sameVer(c.version, lobbyModVer(x)));
+  const modHere = (x) => { const m = S.mods.find((y) => y.uid === x.uid); return !!m && copiesOf(m).some((c) => fitsLobby(x, c)); };
+  // (the community vault has the host's very files: they go before a signed copy that has only the version in common)
+  const exactOffered = (x) => { const it = window.CVault && CVault.lobbyItem ? CVault.lobbyItem(x) : null; return !!it && !it.near && ["offer", "busy"].includes(it.state); };
+  const signedOf = (x) => { const v = vaultModOf(x.uid), want = lobbyModVer(x); return v && (!want || sameVer(v.version, want)) && (!lobbyHash(x) || lobbyHash(x) === v.content || (!x.content && !verHere(x) && !exactOffered(x))) ? v : null; };  // (the last: the host put his in by hand, and nothing of that version is here: the vault's own is the nearest there is, as before "files")
+  const modAskKey = (x) => `${x.uid}|${lobbyModVer(x)}|${lobbyHash(x)}`;
+  const noVaultText = (x) => ((S.modNoVault || {})[modAskKey(x)] ? " The host's copy is not in the Mod Vault, so it can't be downloaded: ask the host." : "");
+  // The hashes of this PC's copies of the lobby's mods, read again when the mods list was
+  async function lobbyHashes() {
+    if (!inLobby() || !Api.modContents) return;
+    const uids = (S.online.lobby.setup.mods || []).map((x) => x.uid).filter((u) => S.mods.some((m) => m.uid === u && m.removable));
+    const key = uids.join(","), h = S.hashFor;
+    if (!uids.length) return;
+    if (h && h.mods === S.mods && h.key === key) return h.run;
+    const now = S.hashFor = { mods: S.mods, key };
+    now.run = Api.modContents(uids).then((r) => {
+      const all = Object.assign({}, S.modHash, r || {});
+      if (JSON.stringify(all) !== JSON.stringify(S.modHash || {})) { S.modHash = all; render(); }
+    }).catch(() => {});
+    return now.run;
+  }
+  // The host's mods that joiners can't get: this PC's copy is not the vault's. { x, name, item | signed (the vault's own of that version) | none }
+  async function hostVaultCheck() {
+    if (!Api.cvLookup || (Api.vaultMods && !(S.modVault && S.modVault.ok))) return;  // (both lists are needed to say what is in neither)
+    S.hostAsked = S.hostAsked || {};
+    for (const x of S.online.lobby.setup.mods || []) {
+      const m = S.mods.find((y) => y.uid === x.uid), k = modAskKey(x);
+      if (!m || !m.removable || !lobbyHash(x) || S.hostAsked[k]) continue;
+      const signed = vaultModOf(x.uid), say = S.hostAsked[k] = {};
+      if (signed && signed.content === lobbyHash(x)) continue;
+      const look = (content) => Api.cvLookup({ kind: "mod", uid: x.uid, version: lobbyModVer(x), content }).catch(() => ({ ok: false }));
+      const r = await look(lobbyHash(x));
+      if (!r.ok || r.item) continue;
+      const other = signed && sameVer(signed.version, lobbyModVer(x)) ? null : await look("");
+      if (other && !other.ok) continue;
+      Object.assign(say, other && other.item ? { item: other.item } : signed && !other ? { signed } : { none: true });
+      render();
+    }
+  }
+  function hostForeign() {
+    for (const x of (inLobby() && lobbyHost() && S.online.lobby.setup.mods) || []) {
+      const s = (S.hostAsked || {})[modAskKey(x)];
+      if (s && (s.item || s.signed || s.none)) return Object.assign({ x, name: lobbyModName(x) }, s);
+    }
+    return null;
+  }
+  async function hostVaultCopy(uid) {
+    const f = hostForeign();
+    if (!f || f.x.uid !== uid) return;
+    const got = await toastWhile(() => `Getting the mod ${f.name}…`, f.signed ? signedModNow(f.signed.folder) : Api.cvModGet(f.item.id).catch((e) => ({ ok: false, error: String(e) })));
+    if (!got.ok) { if (!got.said) toast(plainError(got.error, "Not got."), 8000); return; }
+    await useModCopy(uid, "reforged");
+  }
   const lobbyModVer = (x) => modVer(x.version != null ? x.version : (x.info || {}).version);
   // (one of the host's mods as the lobby lists it)
-  const lobbyModEntry = (m) => Object.assign({ uid: m.uid, info: m.info, version: modVer(m.version) }, m.content ? { content: m.content } : {});
-  // This PC's copy of each of the lobby's sim mods that isn't the lobby's: [{ uid, name, have, want, newer, content, vault, text }]
+  const lobbyModEntry = (m) => {
+    const hash = contentOf({ path: m.folder, content: m.content });
+    return Object.assign({ uid: m.uid, info: m.info, version: modVer(m.version) }, !hash ? {} : hash === m.content ? { content: hash } : { files: hash });
+  };
+  // This PC's copy of each of the lobby's sim mods that isn't the lobby's: [{ uid, name, have, want, newer, content, vault, soft, text }]
+  // (soft, TODO 245: the same version with other files, and the host's can't be had from the vault: said, and Ready works. The
+  // hash covers every file, a readme or a Thumbs.db too; the game's own check at the start only the kinds that count, and it decides)
   function lobbyModDiffs() {
     if (!inLobby()) return [];
     const out = [];
     for (const x of S.online.lobby.setup.mods || []) {
       if ((x.info || {}).ui_only) continue;
       const m = S.mods.find((y) => y.uid === x.uid);
-      if (!m) continue;  // (not here at all: lobbyMissing's own sentence)
-      const want = lobbyModVer(x), have = modVer(m.version);
-      const content = !!want && want === have && !!x.content && !!m.content && x.content !== m.content;
-      if ((!want || want === have) && !content) continue;
+      if (!m || modHere(x)) continue;  // (not here at all: lobbyMissing's own sentence)
+      const want = lobbyModVer(x), content = copiesOf(m).some((c) => sameVer(c.version, want)), have = content ? want : modVer(m.version);
       const v = vaultModOf(x.uid);
-      const newer = !content && verCmp(have, want) > 0;
-      // (the vault has the lobby's own version (and content): Update gets it; never an older one over a newer)
-      const vault = v && !newer && modVer(v.version) === want && (!x.content || x.content === v.content) && v.state !== "in_the_way" ? v : null;
+      // (TODO 245: the vault has the lobby's own version (and files): it goes beside the player's copy, an older one too)
+      const vault = signedOf(x), item = window.CVault && CVault.lobbyItem ? CVault.lobbyItem(x) : null;
+      const failed = !!(vault && S.modJob && S.modJob.folder === vault.folder && S.modJob.phase === "error") || !!(item && item.state === "error");
+      const offered = !!vault || !!(item && item.state !== "taken" && !(item.near && item.state === "done"));
+      const newer = !content && !offered && verCmp(have, want) > 0;
+      const coming = !!(vault && S.modJob && S.modJob.running && S.modJob.folder === vault.folder) || !!(item && item.state === "busy");
       const name = (v && v.name) || m.name || lobbyModName(x);
-      const text = content ? `“${name}”: your copy differs from the host's (both version ${have}).${vault ? " Update it from the vault." : ""}`
-        : newer ? `“${name}”: you have version ${have}; this lobby uses version ${want}. The host needs to update it.`
-        : `“${name}”: you have version ${have || "?"}; this lobby uses version ${want}.${vault ? ` Update it from the vault (${mbOf(vault.bytes)}).` : ""}`;
-      out.push({ uid: x.uid, name, have, want, newer, content, vault, text });
+      const soft = content && (failed || (!offered && !S.modsAsking && S.askedFor === lobbyAskKey()));
+      const text = soft ? `“${name}”: your files are not all the same as the host's (both version ${have}). You can play: the game checks the files that count when the battle starts.`
+        : (content ? `“${name}”: your copy differs from the host's (both version ${have}).` : `“${name}”: you have version ${have || "?"}; this lobby uses version ${want}.`)
+        + (offered ? " The Mod Vault has the lobby's copy: it goes beside yours, which stays as it is." : noVaultText(x) || (newer ? " The host needs to update it." : ""));
+      out.push({ uid: x.uid, name, have, want, newer, content, vault, coming, soft, text });
     }
     return out;
   }
+  const lobbyModBlocks = () => lobbyModDiffs().filter((d) => !d.soft);  // (those Ready waits for)
   // (the host's: a lobby mod the vault has a newer version of than the host's own copy)
   function hostVaultNewer() {
     const out = [];
     for (const x of (inLobby() && S.online.lobby.setup.mods) || []) {
       const v = vaultModOf(x.uid), m = S.mods.find((y) => y.uid === x.uid);
-      if (v && m && v.state === "update" && verCmp(modVer(v.version), modVer(m.version)) > 0) out.push({ v, have: modVer(m.version) });
+      if (v && m && (m.ours || copiesOf(m).length < 2) && v.state === "update" && verCmp(modVer(v.version), modVer(m.version)) > 0) out.push({ v, have: modVer(m.version) });
     }
     return out;
   }
@@ -6599,35 +6873,39 @@
     // (the vault's list, for Update: asked once, again after half a minute if it couldn't be had)
     const want = (l.setup.mods || []).length && Api.vaultMods && !(S.modVault && S.modVault.ok) && Date.now() - w.vaultAt > 30000;
     if (want) { w.vaultAt = Date.now(); loadModVault(); }
-    if (lobbyHost()) return hostModSync();
-    const diffs = lobbyModDiffs();
+    lobbyHashes();
+    if (lobbyHost()) { hostVaultCheck(); return hostModSync(); }
+    const diffs = lobbyModBlocks();
     // (Ready taken back while a copy differs, however it was set: at most every 3 s)
     if (diffs.length && lobbyMe().ready && Date.now() - (w.unreadyAt || 0) > 3000) {
       w.unreadyAt = Date.now();
       Api.onlineChange({ ready: false }, true).catch(() => {});
     }
     const key = diffs.map((d) => `${d.uid}:${d.have}:${d.want}:${d.content ? 1 : 0}`).join(",");
-    if (key === w.key) return;
+    // (TODO 245: nothing is said while the lobby's copy is looked for or on its way)
+    if (key === w.key || (diffs.length && (S.modsAsking || diffs.every((d) => d.coming)))) return;
     w.key = key;
     const say = (t) => (Api.onlineChat ? Api.onlineChat(t.slice(0, 300)).catch(() => {}) : null);
     if (diffs.length) {
       // (its Try again: the mods folder and the vault read again, for a copy put right by hand)
-      Problems.raise("RF-604|" + diffs.map((d) => d.text).join(" "), "lobby", { auto: true, retry: async () => { S.mods = await Api.mods(); await loadModVault(); render(); } });
+      Problems.raise("RF-604|" + diffs.map((d) => d.text).join(" "), "lobby", { auto: true, retry: async () => { S.askedFor = ""; S.mods = await Api.mods(); await loadModVault(); render(); } });
       say("[mods] " + diffs.map((d) => (d.content ? `${d.name}: my copy differs from the lobby's (v${d.want})` : `${d.name}: I have v${d.have || "?"}, the lobby has v${d.want}`)).join("; "));
       w.said = true;
     } else if (w.said) {
-      say("[mods] my mods match the lobby's now");
+      say("[mods] my mods match the lobby's now");  // (or are near enough for Ready: the word takes the "differs" back)
       w.said = false;
       Problems.clear("lobby");
     }
   }
+  // (one of the lobby's mods as the host's copy is now)
+  const asHere = (x) => { const m = S.mods.find((y) => y.uid === x.uid); return m && m.info ? lobbyModEntry(m) : x; };
   // (the host's: the lobby's list of mods as the host's copies are now: a version changed by an Update is sent, so the
   // members compare with it; at most every 5 s)
   function hostModSync() {
     const st = S.online.lobby.setup;
     if (st.resume || !(st.mods || []).length) return;
-    const list = st.mods.map((x) => { const m = S.mods.find((y) => y.uid === x.uid); return m && m.info ? lobbyModEntry(m) : x; });
-    const key = (a) => JSON.stringify(a.map((x) => [x.uid, lobbyModVer(x), x.content || ""]));
+    const list = st.mods.map(asHere);
+    const key = (a) => JSON.stringify(a.map((x) => [x.uid, lobbyModVer(x), x.content || "", x.files || ""]));
     if (key(list) === key(st.mods) || Date.now() - (S.hostModSyncAt || 0) < 5000) return;
     S.hostModSyncAt = Date.now();
     lobbyChange({ mods: list }, false);
@@ -6643,13 +6921,12 @@
     const job = S.modJob && S.modJob.running ? S.modJob : null;
     const row = (v) => {
       const mine = job && job.folder === v.folder;
-      const remove = !lobby && (v.state === "installed" || v.state === "update") ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Out of your mods folder and deleted: the vault has it whenever you want it again">Remove</button>` : "";
+      const remove = !lobby && (v.state === "installed" || v.state === "update") ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Deleted from this PC: the vault has it whenever you want it again">Remove</button>` : "";
       const act = mine ? `<button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button>`
         : v.state === "absent" ? `<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>${v.cached ? "Resume" : "Install"}</button>`
         : v.state === "update" ? `${remove}<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>Update</button>`
         : v.state === "installed" ? `${remove}<span class="tag accent">Installed</span>` : "";
-      const note = v.state === "in_the_way" ? `<div class="mod-warn">Your mods folder has another folder named ${esc(v.folder)}: move it out to install this one.</div>`
-        : v.state === "update" ? `<div class="mod-warn">You have an older version: Update replaces it.</div>` : "";
+      const note = v.state === "update" ? `<div class="mod-warn">You have an older version: Update replaces it.</div>` : "";
       const bar = mine ? `<div class="vault-progress"><span class="vault-bar" data-vaultbar="${esc(v.folder)}"><i style="width:${vaultPct(job)}%"></i></span><span class="vault-job-text faint">${esc(vaultJobText(job))}</span></div>` : "";
       return `<div class="mod-row vault-row" data-vaultmod="${esc(v.folder)}"><div><b data-no-i18n>${esc(v.name)}</b> <span class="faint" style="font-size:12px">v${esc(v.version)}</span>
         ${v.description ? `<div class="faint" style="font-size:12.5px" data-no-i18n>${esc(v.description)}</div>` : ""}
@@ -6678,13 +6955,12 @@
     const maker = (a) => String(a || "").split(/[;(]/)[0].trim();
     const card = (v) => {
       const mine = job && job.folder === v.folder;
-      const remove = v.state === "installed" || v.state === "update" ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Out of your mods folder and deleted: the vault has it whenever you want it again">Remove</button>` : "";
+      const remove = v.state === "installed" || v.state === "update" ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Deleted from this PC: the vault has it whenever you want it again">Remove</button>` : "";
       const act = mine ? `<button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button>`
         : v.state === "absent" ? `<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>${v.cached ? "Resume" : "Install"}</button>`
         : v.state === "update" ? `${remove}<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>Update</button>`
         : v.state === "installed" ? `${remove}<span class="tag accent">You have it</span>` : "";
-      const note = v.state === "in_the_way" ? `<div class="mod-warn">Your mods folder has another folder named ${esc(v.folder)}: move it out to install this one.</div>`
-        : v.state === "update" ? `<div class="mod-warn">You have an older version: Update replaces it.</div>` : "";
+      const note = v.state === "update" ? `<div class="mod-warn">You have an older version: Update replaces it.</div>` : "";
       const bar = mine ? `<div class="vault-progress"><span class="vault-bar" data-vaultbar="${esc(v.folder)}"><i style="width:${vaultPct(job)}%"></i></span><span class="vault-job-text faint">${esc(vaultJobText(job))}</span></div>` : "";
       const img = pics[v.folder] ? `<img loading="lazy" src="${esc(pics[v.folder])}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg'}))">` : `<div class="noimg"></div>`;
       const src = v.source ? String(v.source) : "";
@@ -6739,7 +7015,7 @@
     const others = own.filter((m) => !sim.includes(m) && !uiMods.includes(m));
     const install = "";
     // (0.18.0: those the vault has are one press away, in its part below)
-    const fromVault = missing.filter((x) => vaultModOf(x.uid));
+    const fromVault = missing.filter(signedOf);
     const where = fromVault.length === missing.length ? `Get ${missing.length > 1 ? "them" : "it"} from the vault below.`
       : `Put ${missing.length > 1 ? "them" : "it"} in your mods folder${fromVault.length ? " (or get those the vault has, below)" : ""}, then press Look for new mods.`;
     // (0.18.4: those here in another version than the lobby's)
@@ -6801,9 +7077,24 @@
     if (S.view === "mods") render();
     if (window.VaultUpd) VaultUpd.check(true);
   }
-  async function lobbyMod(uid, on) {
-    const list = (S.online.lobby.setup.mods || []).filter((x) => x.uid !== uid);
-    if (on) { const m = S.mods.find((x) => x.uid === uid); list.push(m && m.info ? lobbyModEntry(m) : { uid }); }
+  // (TODO 245) The hash of the host's files goes with the entry: sent after it, it is a second change of the setup, which takes
+  // back everybody's Ready. A large mod is not waited for longer than this; its hash follows (hostModSync).
+  const HASH_WAIT = 1000;
+  let lobbyModRun = Promise.resolve();  // (one click after another: each sends the whole list)
+  function lobbyMod(uid, on) {
+    const id = S.online.lobby.id, run = lobbyModRun.then(() => lobbyModNow(id, uid, on));
+    lobbyModRun = run.catch(() => {});
+    return run;
+  }
+  async function lobbyModNow(id, uid, on) {
+    const here = S.mods.find((x) => x.uid === uid);
+    if (on && here && here.removable && Api.modContents) {
+      const read = Api.modContents([uid]).then((r) => { S.modHash = Object.assign({}, S.modHash, r || {}); }).catch(() => {});
+      await Promise.race([read, new Promise((r) => setTimeout(r, HASH_WAIT))]);
+    }
+    if (!inLobby() || S.online.lobby.id !== id) return;
+    const st = S.online.lobby.setup, list = (st.mods || []).filter((x) => x.uid !== uid).map((x) => (st.resume ? x : asHere(x)));
+    if (on) list.push(asHere({ uid }));
     await lobbyChange({ mods: list }, false);
     drawMods();
   }

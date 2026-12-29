@@ -1,6 +1,6 @@
 // Maps passed between players on this network (G5: "sending a missing map"). A host's launcher can share the maps of
-// its player's own maps folder (Documents\My Games\...\maps: maps the player put there, never the game's own, which
-// every player has and which we never pass on); a joiner's launcher fetches one it lacks into its own maps folder.
+// Reforged's maps folder and its player's own (TODO 253: mapcopies.rs; of two copies the one in use there; Documents\My Games\...\maps: maps the player put there, never the game's own, which
+// every player has and which we never pass on); a joiner's launcher fetches one it lacks into Reforged's.
 //   GET /sc64/maps/<folder>/        the map's files: "<size> <name>" a line (only files at the folder's top)
 //   GET /sc64/maps/<folder>/<file>  one file's bytes
 // Plain HTTP on port 16012, answered only to addresses on this network (private IPv4 or this PC), only while the
@@ -32,14 +32,10 @@ pub fn on_this_network(ip: IpAddr) -> bool {
 }
 
 // The map's files at its folder's top: (name, size), or None when it isn't a map one may share
-pub fn map_files(maps: &Path, folder: &str) -> Option<Vec<(String, u64)>> {
-    if !plain_name(folder) {
-        return None;
-    }
-    let dir = maps.join(folder);
+pub fn map_files(dir: &Path) -> Option<Vec<(String, u64)>> {
     let mut out = Vec::new();
     let mut total = 0u64;
-    for e in fs::read_dir(&dir).ok()?.flatten() {
+    for e in fs::read_dir(dir).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let meta = e.metadata().ok()?;
         if !meta.is_file() || !plain_name(&name) {
@@ -71,8 +67,11 @@ impl Drop for Server {
     }
 }
 
-// Share `maps` (the player's maps folder) on `bind` until the Server is dropped
-pub fn serve(maps: PathBuf, bind: SocketAddr) -> Result<Server, String> {
+/// Where the map of a folder name is, when there is one
+pub type Find = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
+// Share the maps `find` gives on `bind` until the Server is dropped
+pub fn serve(find: Find, bind: SocketAddr) -> Result<Server, String> {
     let listener = TcpListener::bind(bind).map_err(|e| format!("port {} couldn't be opened: {}", bind.port(), e))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let stop = Arc::new(AtomicBool::new(false));
@@ -83,16 +82,16 @@ pub fn serve(maps: PathBuf, bind: SocketAddr) -> Result<Server, String> {
                 break;
             }
             let Ok(s) = conn else { continue };
-            let maps = maps.clone();
+            let find = find.clone();
             thread::spawn(move || {
-                let _ = answer(s, &maps);
+                let _ = answer(s, &find);
             });
         }
     });
     Ok(Server { stop, port })
 }
 
-fn answer(mut s: TcpStream, maps: &Path) -> std::io::Result<()> {
+fn answer(mut s: TcpStream, find: &Find) -> std::io::Result<()> {
     let peer = s.peer_addr()?;
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     s.set_write_timeout(Some(Duration::from_secs(60)))?;
@@ -118,7 +117,8 @@ fn answer(mut s: TcpStream, maps: &Path) -> std::io::Result<()> {
     let mut bits = decoded.splitn(2, '/');
     let folder = bits.next().unwrap_or("");
     let file = bits.next().unwrap_or("");
-    let Some(files) = map_files(maps, folder) else { return respond(&mut s, 404, "text/plain", b"no such map here") };
+    let dir = if plain_name(folder) { find(folder) } else { None };
+    let Some((dir, files)) = dir.and_then(|d| map_files(&d).map(|f| (d, f))) else { return respond(&mut s, 404, "text/plain", b"no such map here") };
     if file.is_empty() {
         let list: String = files.iter().map(|(n, size)| format!("{} {}\n", size, n)).collect();
         return respond(&mut s, 200, "text/plain; charset=utf-8", list.as_bytes());
@@ -126,7 +126,7 @@ fn answer(mut s: TcpStream, maps: &Path) -> std::io::Result<()> {
     if !files.iter().any(|(n, _)| n == file) {
         return respond(&mut s, 404, "text/plain", b"no such file in that map");
     }
-    let bytes = fs::read(maps.join(folder).join(file))?;
+    let bytes = fs::read(dir.join(file))?;
     respond(&mut s, 200, "application/octet-stream", &bytes)
 }
 
@@ -178,15 +178,11 @@ fn get(host: SocketAddr, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
-// Fetch the map `folder` from the host's launcher at `host` into `maps` (the player's maps folder): into a folder
-// beside it first, put in place whole. Returns the files' count and bytes. A map already there is not replaced.
-pub fn fetch(host: SocketAddr, folder: &str, maps: &Path) -> Result<(usize, u64), String> {
+// Fetch the map `folder` from the host's launcher at `host` into `into`, a folder of its own beside the maps folders (the caller
+// puts it in place: mapcopies.rs put). Returns the files' count and bytes.
+pub fn fetch(host: SocketAddr, folder: &str, into: &Path) -> Result<(usize, u64), String> {
     if !plain_name(folder) {
         return Err(format!("not a map's folder name: {}", folder));
-    }
-    let to = maps.join(folder);
-    if to.exists() {
-        return Err(format!("{} is in your maps folder already", folder));
     }
     let index = get(host, &format!("/sc64/maps/{}/", percent_encode(folder)), 64 * 1024)?;
     let mut files = Vec::new();
@@ -202,8 +198,7 @@ pub fn fetch(host: SocketAddr, folder: &str, maps: &Path) -> Result<(usize, u64)
     if files.is_empty() || files.len() > MAX_FILES || total > MAX_BYTES {
         return Err("the host's map is empty or too big to pass on".into());
     }
-    fs::create_dir_all(maps).map_err(|e| e.to_string())?;
-    let part = maps.join(format!("{}.part", folder));
+    let part = into.join(folder);
     let _ = fs::remove_dir_all(&part);
     fs::create_dir_all(&part).map_err(|e| e.to_string())?;
     let result = (|| {
@@ -214,7 +209,7 @@ pub fn fetch(host: SocketAddr, folder: &str, maps: &Path) -> Result<(usize, u64)
             }
             fs::write(part.join(name), &bytes).map_err(|e| e.to_string())?;
         }
-        sc64_online::place::rename(&part, &to).map_err(|e| e.to_string())
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&part);
@@ -251,13 +246,13 @@ mod tests {
         fs::write(map.join(".secret"), "no").unwrap();  // (a name we don't pass on)
         fs::create_dir_all(host_maps.join("NotAMap")).unwrap();
         fs::write(host_maps.join("NotAMap").join("readme.txt"), "x").unwrap();
-        let server = serve(host_maps.clone(), SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        let from = host_maps.clone();
+        let server = serve(Arc::new(move |f| Some(from.join(f))), SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
         let at = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
         let (n, bytes) = fetch(at, "My Map (v2)", &guest_maps).unwrap();
         assert_eq!((n, bytes), (2, 300_000 + 17));
         assert_eq!(fs::read(guest_maps.join("My Map (v2)").join("my_map.scmap")).unwrap(), vec![7u8; 300_000]);
         assert!(!guest_maps.join("My Map (v2)").join(".secret").exists());
-        assert!(fetch(at, "My Map (v2)", &guest_maps).unwrap_err().contains("already"));
         assert!(fetch(at, "NotAMap", &guest_maps).unwrap_err().contains("404"), "a folder without a scenario is no map");
         assert!(fetch(at, "../host", &guest_maps).is_err());
         assert!(get(at, "/sc64/maps/..%2Fhost/", 1000).is_err(), "no way out of the maps folder");

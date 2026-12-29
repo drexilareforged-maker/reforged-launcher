@@ -3092,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "sc64-launcher"
-version = "0.23.18"
+version = "0.23.19"
 dependencies = [
  "ed25519-dalek",
  "miniz_oxide 0.8.9",

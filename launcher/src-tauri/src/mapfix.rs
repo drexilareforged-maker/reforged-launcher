@@ -966,7 +966,7 @@ mod tests {
             for name in maps_names.iter() {
                 assert!(fs::read_dir(&maps).unwrap().flatten().any(|e| e.file_name().to_string_lossy() == *name), "{}: {} is a folder of the maps folder now: {:?}", parent, name, t.notes);
             }
-            let built = crate::catalog::build_all(&game.join("maps"), Some(&maps), None, &cache).unwrap();
+            let built = crate::catalog::build_all(&game.join("maps"), Some(&maps), None, &[], &cache).unwrap();
             assert_eq!((built.maps, built.yours), (maps_names.len(), maps_names.len()), "{}: {:?}", parent, built.problems);
             assert!(built.problems.is_empty(), "{}: {:?}", parent, built.problems);
             let list = fs::read_to_string(cache.join("maps-data.js")).unwrap();

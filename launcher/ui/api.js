@@ -16,6 +16,8 @@ window.MapScenarios = (() => {
 })();
 
 window.Api = (() => {
+  // (TODO 245) Another mod that made room for a fetched one (modcopies.rs put): the page says where it is kept (app.js)
+  const tellAside = (r, kind) => { if (r && r.aside) window.dispatchEvent(new CustomEvent(kind === "map" ? "map-aside" : "mod-aside", { detail: r.aside })); return r; };
   const tauri = window.__TAURI__ && window.__TAURI__.core;
   // (0.18.3: a call begun at the player's click is watched, so its error's window opens when it comes back)
   const invoke = (cmd, args) => { const p = tauri.invoke(cmd, args || {}); return window.Problems ? Problems.track(p) : p; };
@@ -92,6 +94,13 @@ window.Api = (() => {
     mods: () => invoke("mods").then((own) => D.mods.filter((m) => m.kind !== "Game").map((m) => Object.assign({ builtin: true }, m)).concat(own || [])),
     setMod: (uid, on, anyway) => invoke("set_mod", { uid, on, anyway: !!anyway }),  // (TODO 156: anyway: also one that does not work here)
     modsFolder: () => invoke("mods_folder"),
+    // (TODO 245, src-tauri/src/modcopies.rs: Reforged's own mods folder beside the player's, and a mod that is in both)
+    modsOwnFolder: () => invoke("mods_own_folder"),
+    modContents: (uids) => invoke("mod_contents", { uids }),
+    mapContents: (folders) => invoke("map_contents", { folders }),
+    mapCopy: (folder, which) => invoke("map_copy", { folder, which }),
+    mapsOwnFolder: () => invoke("maps_own_folder"),
+    modCopy: (uid, which) => invoke("mod_copy", { uid, which }),
     setMuted: (names) => invoke("set_muted", { names }),
     openFolder: (which) => invoke("open_folder", { which }),  // (the player's maps or mods folder, in Explorer; 2026-11-30)
     openLink: (which) => invoke("open_link", { which }),  // (Ko-fi, Patreon, Discord, YouTube in the browser: online.json's links; 2026-12-06)
@@ -191,7 +200,7 @@ window.Api = (() => {
     onlineLiveStop: () => invoke("online_live_stop"),
     netTest: () => invoke("net_test"),
     vaultMaps: (search) => invoke("vault_maps", { search }),
-    vaultMapGet: (id) => invoke("vault_map_get", { id }),
+    vaultMapGet: (id, want, chosen) => invoke("vault_map_get", { id, want: want || "", chosen: !!chosen }).then((r) => tellAside(r, "map")),
     vaultMapPreview: (id) => invoke("vault_map_preview", { id }),
     vaultMapShare: (o) => invoke("vault_map_share", o),
     // vault3 (src-tauri/src/communityvault.rs): the community vault for maps and mods; terms, reports, the lobby's notice
@@ -204,7 +213,7 @@ window.Api = (() => {
     cvCounter: (id, body) => invoke("cv_counter", { id, body }),
     cvWithdraw: (id) => invoke("cv_withdraw", { id }),
     cvAdmin: (action, body) => invoke("cv_admin", { action, body: body || {} }),
-    cvModGet: (id) => invoke("cv_mod_get", { id }),
+    cvModGet: (id) => invoke("cv_mod_get", { id }).then((r) => tellAside(r)),
     cvModShare: (req) => invoke("cv_mod_share", { req }),
     modInstall: (path) => invoke("mod_install", { path }),
     modRemove: (uid) => invoke("mod_remove", { uid }),
@@ -216,7 +225,7 @@ window.Api = (() => {
     vaultModRemove: (folder, uid) => invoke("vault_mod_remove", { folder, uid }),
     // vault5 (0.22.3, src-tauri/src/vaultupdates.rs): what the vault has newer than what is installed, and putting it in place
     vaultUpdates: () => invoke("vault_updates"),
-    vaultUpdateApply: (kind, id, installed) => invoke("vault_update_apply", { kind, id, installed }),
+    vaultUpdateApply: (kind, id, installed) => invoke("vault_update_apply", { kind, id, installed }).then((r) => tellAside(r, kind)),
     vaultMapRemove: (folder) => invoke("vault_map_remove", { folder }),
     vaultMapRecord: () => invoke("vault_map_record"),
     // rsurv1 (0.23.0, src-tauri/src/survival.rs): the Reforged Survival tab: the server's seed, boards and the player's own results,
