@@ -285,6 +285,11 @@
     hostChange({ mods: hostLast().mods.filter((x) => x !== uid).concat(on ? [uid] : []) });
     drawMods();
   }
+  // A battle alone on the map: the player's army and no other. The original game's lobby starts one only with the victory condition Sandbox, as
+  // any other ends it within seconds; so this page sends Sandbox and says so (the choice in Game options stays for the next battle). Not with
+  // Survival on, which needs an AI slot for its waves. Online lobbies keep their two armies.
+  const soloBattle = () => { const a = S.slots.filter(isArmy); return a.length === 1 && a[0].kind === "human" && !survivalOn(S.options); };
+  const soloNote = () => soloBattle() ? `<div class="spectate-note" data-solo-note="1">You are alone on the map: no AI and no enemy. The victory condition of this battle is Sandbox, so it goes on until you leave it. For an opponent, pick an AI in one of the slots.</div>` : "";
   const skirmishOptions = () => {
     const offered = new Set(optList(S.options.ReforgedMode).map((x) => x.key));
     const o = Object.assign({}, S.options);
@@ -417,11 +422,15 @@
   }
   function fitSlots() {
     const m = mapOf(S.map);
-    const n = Math.max(2, m ? m.players : 2);
     const old = Array.isArray(S.slots) ? S.slots : [];
+    // (0.23.18: a map not known, as before the maps' list is loaded: the starts stay as they are; until then a button of the
+    // Skirmish page pressed right after the launcher's start cut the saved setup to two)
+    const n = Math.max(2, m ? m.players : old.length);
     S.slots = Array.from({ length: n }, (_, i) => Object.assign(defaultSlot(i + 1), old[i] || {}, { spot: i + 1 }));
     // (an AI this launcher no longer offers, as the Reforged AI kept in a player's saved setup: the default AI instead)
-    S.slots.forEach((s) => { if (!aiList(S.options.ReforgedMode).some((x) => x.key === s.ai)) s.ai = nowAI(s.ai) !== s.ai ? nowAI(s.ai) : vanillaAI[s.ai] && isVanilla(S.options.ReforgedMode) ? vanillaAI[s.ai] : defaultAI(S.options.ReforgedMode); });
+    // (0.23.18: not before the game's build is known: until then every AI with a minimum build counts as not offered, and the
+    // page opened right after the launcher's start turned a saved setup's LOUD and Reforged AIs into the classic one)
+    if (buildNo() > 0) S.slots.forEach((s) => { if (!aiList(S.options.ReforgedMode).some((x) => x.key === s.ai)) s.ai = nowAI(s.ai) !== s.ai ? nowAI(s.ai) : vanillaAI[s.ai] && isVanilla(S.options.ReforgedMode) ? vanillaAI[s.ai] : defaultAI(S.options.ReforgedMode); });
     // (a colour past the list, or another army's: before 0.17 only the first was mended, so a saved setup, a preset or a
     // map with more starts could give two armies one colour)
     uniqueColors(S.slots);
@@ -565,12 +574,12 @@
             </div></div></div>
           ${m ? mapOptionsHtml(m, "skirmish", mapOptNow(m), true) : ""}
           <div class="panel"><div class="panel-head"><span class="panel-title">Armies</span>
-            <div class="presets"><button class="btn ghost" data-preset="duel">1v1 vs AI</button><button class="btn ghost" data-preset="ffa">Free for all</button><button class="btn ghost" data-preset="big">Big battle</button>
+            <div class="presets"><button class="btn ghost" data-preset="duel">1v1 vs AI</button><button class="btn ghost" data-preset="ffa">Free for all</button><button class="btn ghost" data-preset="big">Big battle</button><button class="btn ghost" data-preset="fill" title="An AI on every open start: the kind chosen last in the list. Teams and factions stay as they are.">Fill with AI</button>
               <button class="btn ${S.spectate ? "primary" : "ghost"}" id="spectate" title="Watch the battle instead of playing: no slot is yours">${S.spectate ? "Spectating ✓" : "Spectate"}</button></div></div>
             <div class="panel-body" style="padding-bottom:0">${presetsHtml()}</div>
             <div class="panel-body"><table class="slots"><thead><tr><th>Start</th><th>Player</th><th>Faction</th><th>Team</th><th>Colour</th></tr></thead>
               <tbody>${S.slots.map(slotRow).join("")}</tbody></table>
-              ${loudNote()}
+              ${loudNote()}${soloNote()}
               ${S.spectate ? `<div class="spectate-note"><b>You're spectating.</b> You'll see the whole map. In the game, click a player's name in the score list (top right) to see only what they see; click <i>Observer</i> to see everything again. To play, pick yourself in a slot, or press Spectating ✓.</div>` : ""}</div></div>
           <div class="panel"><div class="panel-head"><span class="panel-title">Game options</span></div>
             <div class="panel-body"><div class="opts">${groups.map((g) => { const rows = optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online && optShown(o, S.options, S.slots)).map(optField).join(""); return rows || g !== "Survival" ? `<div class="opt-group">${esc(g)}</div>` + rows + (g === "Survival" ? survivalNote(S.options) : "") : ""; }).join("")}</div>
@@ -1034,22 +1043,40 @@
   // page can tell from the map's catalog entry (path nodes counted in its save, the starts and the map's size), which slots will
   // play the Reforged AI Advanced instead (the game's rule, ui/data/loud/canplay.lua, CanPlay: an army's start less than 20 units from the
   // map's edge; a map without AI path markers gets them made when the game starts). Not shown in Vanilla (the slots there are the game's own AI).
-  // (why the page expects the Reforged AI Advanced in the LOUD slot s, number i: "edge", or "" when LOUD can play it or the page can't tell:
-  // a map with no starts known)
-  function loudWhy(s, i) {
-    if (s.kind !== "ai" || s.ai !== "loud" || isVanilla(S.options.ReforgedMode)) return "";
-    const m = mapOf(S.map);
-    if (!m) return "";
-    if (Array.isArray(m.size) && m.size[0] > 0) {
-      const [w, h] = m.size, p = (m.spots || [])[(s.spot || i + 1) - 1];
-      if (p && p.x !== undefined && p.z !== undefined && Math.min(p.x, p.z, w - p.x, h - p.z) < 20) return "edge";
-    }
-    return "";
+  // (TODO 226) The game's own number (MinEdge in that file), read from the installed game each time the Skirmish or Multiplayer page opens:
+  // what is said here is what the game will do.
+  const isLoud = (s) => s.kind === "ai" && nowAI(s.ai) === "loud";
+  const loudEdge = () => S.loudEdge || 20;
+  async function readLoudRule() {
+    const r = Api.loudRule ? await Api.loudRule().catch(() => null) : null;
+    if (!r || !(r.min_edge >= 0) || r.min_edge === loudEdge()) return;
+    S.loudEdge = r.min_edge;
+    if (S.view === "play" || S.view === "multiplayer") render();
   }
+  // The starts where the Reforged AI Advanced will play for an AI: LOUD, for the Skirmish page's setup and a lobby's: { drawn, spots }.
+  // Fixed starts: those an AI: LOUD sits in; drawn ones: every start near the edge it may get (drawn: true). None when there is no AI: LOUD,
+  // in Vanilla, for a map drawn at the launch, and for a map whose starts aren't known. With Survival on an enemy AI slot plays no AI at all:
+  // it is the wave army (the game's rule, survival_sim.lua, RolesOf: every AI that is not on a human's team, once a human plays).
+  function loudEdges(options, slots, folder) {
+    const drawn = drawnNow(options.TeamSpawn || "fixed", slots), m = mapOf(folder);
+    const humans = slots.filter((s) => s.kind === "human" || s.kind === "player"), waves = survivalOn(options) && humans.length > 0;
+    const plays = (s) => isLoud(s) && !(waves && !(s.team > 0 && humans.some((h) => h.team === s.team)));
+    if (isVanilla(options.ReforgedMode) || !slots.some(plays) || (options.LobbyRandomMap || "off") !== "off" || !m || !Array.isArray(m.size) || !(m.size[0] > 0)) return { drawn, spots: [] };
+    const [w, h] = m.size;
+    const near = (k) => { const p = (m.spots || [])[k - 1]; return !!p && p.x !== undefined && p.z !== undefined && Math.min(p.x, p.z, w - p.x, h - p.z) < loudEdge(); };
+    return { drawn, spots: slots.map((s, i) => [s, s.spot || i + 1]).filter(([s, k]) => (drawn ? s.kind !== "closed" : plays(s)) && near(k)).map(([, k]) => k) };
+  }
+  // (the same as one sentence, "" when LOUD plays everywhere it sits)
+  function loudEdgeLine(options, slots, folder) {
+    const { drawn, spots } = loudEdges(options, slots, folder);
+    return !spots.length ? "" : drawn ? `Start ${spots.join(", ")}: within ${loudEdge()} units of the map's edge. An AI: LOUD drawn there is played by the Reforged AI (Advanced) instead.`
+      : `Start ${spots.join(", ")}: within ${loudEdge()} units of the map's edge, so the Reforged AI (Advanced) will play it instead of LOUD.`;
+  }
+  const loudSlotWords = () => `Start too near the map's edge (under ${loudEdge()} units): the Reforged AI (Advanced) plays this slot.`;
   // (the same, in the slot's own cell: one short line under the choice)
   function loudSlotNote(s, i) {
-    const why = loudWhy(s, i);
-    return why === "edge" ? `<div class="faint" data-loud-slot-note="edge" style="font-size:12px; margin-top:4px">Start too near the map's edge (under 20 units): the Reforged AI (Advanced) plays this slot.</div>` : "";
+    const { drawn, spots } = loudEdges(S.options, S.slots, S.map);
+    return isLoud(s) && !drawn && spots.includes(s.spot || i + 1) ? `<div class="faint" data-loud-slot-note="edge" style="font-size:12px; margin-top:4px">${loudSlotWords()}</div>` : "";
   }
   // (117, 2026-12-26) The LOUD tab's "Play against AI: LOUD": the Skirmish page in the Reforged mode with LOUD's AI in every AI slot (in the
   // first slot that is not the player's when there is none). Nothing starts: the player sees the setup and presses Play.
@@ -1066,15 +1093,12 @@
     },
   };
   function loudNote() {
-    const mine = S.slots.map((s, i) => [s, i]).filter(([s]) => s.kind === "ai" && s.ai === "loud");
-    if (!mine.length || isVanilla(S.options.ReforgedMode)) return "";
-    const lines = [];
-    const starts = (why) => mine.filter(([s, i]) => loudWhy(s, i) === why).map(([s, i]) => s.spot || i + 1).join(", ");
-    if (starts("edge")) lines.push(`Start ${starts("edge")}: within 20 units of the map's edge, so the Reforged AI (Advanced) will play it instead of LOUD.`);
+    if (!S.slots.some(isLoud) || isVanilla(S.options.ReforgedMode)) return "";
+    const line = loudEdgeLine(S.options, S.slots, S.map);
     return `<div class="spectate-note" data-loud-ai-note="1"><div><b>AI: LOUD</b></div>
       <div data-loud-credit="1">LOUD AI by Sprouto and the LOUD team, used with permission.</div>
-      <div>Reforged games only. It plays on any map: a map without AI path markers gets them made when the game starts (the map file is not changed), and a start less than 20 units from the map's edge is played by the Reforged AI (Advanced) instead. Its two settings, LOUD AI Strength and LOUD AI Adaptive, are in Game options.</div>
-      ${lines.map((l) => `<div class="loud-ai-fallback" data-loud-fallback="1">${esc(l)}</div>`).join("")}</div>`;
+      <div>Reforged games only. It plays on any map: a map without AI path markers gets them made when the game starts (the map file is not changed), and a start less than ${loudEdge()} units from the map's edge is played by the Reforged AI (Advanced) instead. Its two settings, LOUD AI Strength and LOUD AI Adaptive, are in Game options.</div>
+      ${line ? `<div class="loud-ai-fallback" data-loud-fallback="1">${esc(line)}</div>` : ""}</div>`;
   }
   function slotRow(s, i) {
     const aiGroups = [...new Set(aiList(S.options.ReforgedMode).map((a) => a.group))];
@@ -1219,7 +1243,7 @@
   }
   function closeUnitMgr() { const d = $("#unitsDialog"); if (d && d.open) d.close(); }
   function optField(o) {
-    if (!optValues(o, S.options.ReforgedMode).some(([k]) => k === S.options[o.key])) S.options[o.key] = o.def;  // (a value this build lacks)
+    if (buildNo() > 0 && !optValues(o, S.options.ReforgedMode).some(([k]) => k === S.options[o.key])) S.options[o.key] = o.def;  // (a value this build lacks; not before the build is known)
     return `<div class="opt ${o.key === "RemasterSimOrder" ? "hl" : ""}"><label class="lbl" title="${esc(o.help || "")}">${esc(o.label)}</label>
       <select data-opt="${esc(o.key)}">${optValues(o, S.options.ReforgedMode).map(([k, t]) => `<option value="${esc(k)}" ${S.options[o.key] === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>`;
   }
@@ -1231,10 +1255,13 @@
 
   // (the battle presets; "Watch the AIs" was taken out on 2026-11-30, requested: Spectate is the one way to watch)
   function applyPreset(name) {
-    S.spectate = false;
+    if (name !== "fill") S.spectate = false;
     fitSlots();
     const n = S.slots.length;
-    if (name === "duel") {
+    if (name === "fill") {  // (0.23.18, TODO 221) the open starts only: the AI chosen last in the list; teams and factions stay
+      const last = S.slots.filter((s) => s.kind === "ai").map((s) => s.ai).pop() || defaultAI();
+      S.slots.forEach((s) => { if (s.kind === "open") Object.assign(s, { kind: "ai", ai: last }); });
+    } else if (name === "duel") {
       S.slots.forEach((s, i) => Object.assign(s, i === 0 ? { kind: "human", team: 0 } : i === 1 ? { kind: "ai", ai: defaultAI(), team: 0 } : { kind: "open" }));
       S.options.UnitCap = "1000";
     } else if (name === "ffa") {
@@ -1355,8 +1382,8 @@
   // The dock's Ready state, by the page
   function readyState(e, armies, nAi) {
     if (S.view === "play") {
-      return { led: "ok", title: "Ready", sub: `${armies} armies · ${nAi} AI${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${skirmishOptions().CheatsEnabled === "true" ? " · cheats on" : ""}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
-        button: { label: launchKind(e) === "menu" ? "Open" : "Launch", id: "launch", disabled: !launchKind(e) || (launchKind(e) === "skirmish" && armies < 2) } };
+      return { led: "ok", title: "Ready", sub: `${soloBattle() ? "you are alone · Sandbox" : `${armies} armies · ${nAi} AI`}${S.spectate ? " · you spectate" : ""} · ${esc(optText("RemasterSimOrder"))} · unit cap ${esc(S.options.UnitCap)}${skirmishOptions().CheatsEnabled === "true" ? " · cheats on" : ""}${modsOn().length ? ` · ${modsOn().length} mod${modsOn().length > 1 ? "s" : ""} on` : ""}`,
+        button: { label: launchKind(e) === "menu" ? "Open" : "Launch", id: "launch", disabled: !launchKind(e) || (launchKind(e) === "skirmish" && armies < 2 && !soloBattle()) } };
     }
     // (0.23.1: on the Reforged Survival tab the footer's Play starts the mode, never the Skirmish page's game)
     if (S.view === "survival" && window.Survival && Survival.dock) {
@@ -1580,6 +1607,7 @@
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
     render();
     if (view === "chat") chatEnter();
+    if (view === "play" || view === "multiplayer") readLoudRule();
     if (view === "maps" || view === "play" || view === "survival") checkMaps(true);  // ([B1] 0.18.5: maps added to the folder meanwhile)
     if (view === "survival" && window.Survival) Survival.enter();
     if (view === "loud" && window.Loud) Loud.enter();
@@ -1945,6 +1973,7 @@
     if (t.dataset.lpaint !== undefined) { S.paint = t.dataset.lpaint === "off" ? null : +t.dataset.lpaint; return render(); }
     if (t.dataset.lpaintspot !== undefined) return lobbyChange({ slot: +t.dataset.lpaintspot, team: S.paint }, false);
     if (t.dataset.lstarts) return lobbyChange({ starts: t.dataset.lstarts }, false);
+    if (t.dataset.lfill) return lobbyFill();
     if (t.id === "lobserve") return lobbyChange({ observe: true }, true);
     if (t.id === "lvoteStart") return lobbyVote({ start: t.dataset.on === "1" });
     if (t.dataset.lvote !== undefined) return lobbyVote({ out: +t.dataset.lvote, on: t.dataset.on === "1" });
@@ -2400,6 +2429,25 @@
     const names = l.members.filter((m) => m.old_launcher).map((m) => m.name);
     return names.length ? `<span class="faint">${esc(`Old launcher: ${names.join(", ")}. The game can't use the nearest relay until they update.`)}</span>` : "";
   }
+  // Which way the lobby's game will take, in one line. The server's "relay" is the relay of the game, and "relay_split" whether
+  // the two relays are joined for it. A server that does not send "relay_split" calls a joined game "main" before its start and by
+  // the remote relay's name after it, so then only a remote relay named before the start is sure: nothing is said otherwise.
+  // Before the start one relay is named only when every member's trip to it is known: the server leaves out a member who has said
+  // none yet, but its start counts them, and may then join the two relays.
+  function gameServer(l) {
+    const place = { main: "USA", moscow: "Moscow" }[l.relay] || l.relay;
+    if (!l.relay || !l.members.some((m) => m.ping != null)) return "";
+    const begun = l.starting || l.in_game;
+    const sure = begun || l.members.every((m) => m.ping != null);
+    if (l.relay_split === undefined) return l.relay !== "main" && !begun && sure ? `Game server: ${place}` : "";
+    if (l.relay_split) return "Game server: USA and Moscow, joined";
+    return sure ? `Game server: ${place}` : "";
+  }
+  function gameServerHtml(l) {
+    const way = gameServer(l);
+    return (way ? `<span class="faint" id="gameServer" title="Chosen for this game from the trips its players' launchers measured">${esc(way)}</span>` : "")
+      + (S.online && S.online.no_relay ? `<span class="tag warn" id="noRelay">This PC reaches neither game server. A VPN may help.</span>` : "");
+  }
   function lobbyProblems(l) {
     const st = l.setup;
     const out = [];
@@ -2492,7 +2540,7 @@
         <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}${startsHtml(st)}` : ""}${startVote}
           <button type="button" class="btn ${host && !starting ? "" : "ghost"}" id="openMods" data-for="lobby" title="${host && !starting ? "The mods in this battle: you pick, every player needs them" : "The mods in this battle"}">Mods${modsN ? ` · ${modsN} on` : ""}</button>
           ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
-        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${clock}${oldLaunchersHtml(l)}${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
+        <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${clock}${gameServerHtml(l)}${oldLaunchersHtml(l)}${vaultHere}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>
       </div>`;
     const chooser = host && !starting && S.lobbyMaps ? `<div class="panel lobby-maps" id="lobbyMapsPanel">${mapPickHtml("lobby", maps, st.map, "data-lmap")}</div>` : "";
     // (the armies by team, one row each, the team's average rating beside its name; the open and closed starts under them, or, in a
@@ -2527,13 +2575,16 @@
     const drawNote = resume ? "" : [drawnNow(options.TeamSpawn, st.slots) ? "The start positions are drawn when the host launches." : "",
       ffaOnly ? "Every army is on its own team, so there is nothing to balance: the starts stay as shown here." : "",
       options.LobbyRandomMap && options.LobbyRandomMap !== "off" ? "The map is drawn when the host launches." : "",
-      st.slots.some((x) => x.kind === "ai" && x.ai === "loud") ? "AI: LOUD runs on every player's PC; a game with an AI is never rated. On a map without AI path markers the game makes them when it starts; a start less than 20 units from the map's edge gets the Reforged AI (Advanced) instead." : ""].filter(Boolean).map((t) => `<span>${t}</span>`).join(" ");
+      st.slots.some(isLoud) ? `AI: LOUD runs on every player's PC; a game with an AI is never rated. On a map without AI path markers the game makes them when it starts; a start less than ${loudEdge()} units from the map's edge gets the Reforged AI (Advanced) instead.` : ""].filter(Boolean).map((t) => `<span>${t}</span>`).join(" ");
+    // (TODO 226: which starts those are on this map, to everyone in the lobby, before the start)
+    const loudLine = resume ? "" : loudEdgeLine(options, st.slots, st.map);
     // (the map with its starts: an open one taken with a click)
     const mapPanel = `<section class="panel lobby-map" aria-label="The map">${m && m.preview ? `<div class="map-spots lobby-spots"><img src="${esc(preview(m))}" alt=""${picAttrs(m)}>${resourceMarks(m, st)}${lobbySpots(m, st, starting)}</div>` : `<div class="pane-map noimg"><span data-no-i18n>${esc(m ? m.name : st.map)}</span></div>`}
         <div class="pane-body"><h2 class="pane-title" data-no-i18n title="${esc(m ? m.description : "")}">${esc(m ? m.name : st.map)}</h2>
           <div class="pane-sub">${m ? `${m.km} km · ${m.players} starts` : ""}</div>
           ${quality != null ? `<div class="lobby-quality" data-quality="${(quality * 100).toFixed(2)}" title="The chance of a draw between the two teams as the ratings see them: the higher, the more even the game"><span>Game quality</span> <b data-no-i18n>${(quality * 100).toFixed(2)}%</b></div>` : ""}
           ${drawNote ? `<div class="faint lobby-draw-note" data-drawnote="1">${drawNote}</div>` : ""}
+          ${loudLine ? `<div class="spectate-note loud-ai-fallback" data-loud-fallback="1">${esc(loudLine)}</div>` : ""}
           ${m ? `<div class="lobby-desc of-map" data-no-i18n>${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
           ${mapTools}
           ${paintBar}
@@ -2708,6 +2759,9 @@
     const voted = outs.includes(o.me);
     const vote = auto ? `<button type="button" class="btn tiny ${voted ? "primary" : "ghost"}" data-lvote="${x.user}" data-on="${voted ? 0 : 1}" aria-pressed="${voted}" title="More than half of the other players must vote for it">${voted ? "Take the vote back" : "Vote to remove"}</button>` : "";
     const outChip = outs.length ? `<span class="need-chip build" data-outs="${outs.length}"><i aria-hidden="true"></i>${outs.length} of ${auto.need_out} votes to remove</span>` : "";
+    // (TODO 226: an AI: LOUD the game will replace here is said on its row)
+    const loudAt = resume || !isLoud(x) ? null : loudEdges(l.setup.options || {}, l.setup.slots, l.setup.map);
+    const loudChip = loudAt && !loudAt.drawn && loudAt.spots.includes(x.spot) ? `<div class="ls-need"><span class="need-chip" data-loud-slot-note="edge" title="${esc(loudSlotWords())}"><i aria-hidden="true"></i>Reforged AI (Advanced) plays here</span></div>` : "";
     const edit = kick + (army && pick && !picked && !own ? `<label class="lr-pick"><span class="faint">Who plays</span>${pick}</label>` : "") + (facs || "") + facts + vote;
     const can = !!(pick && army && !picked && !own) || !!facs || !!facts || !!vote;
     // (0.23.14, a player: "quite inconvenient to close or move bots/players") what the host does most is on the row itself: its team, taking
@@ -2726,7 +2780,7 @@
     const pc = army ? D.colors[(x.color || 1) - 1] || "" : "";
     return `<div class="lr ${own ? "you" : ""} ${army ? "" : "open"} ${openRow ? "shown" : ""}" data-lrow="${i}"${grab ? ` data-lgrab="${i}"` : ""}${pc ? ` style="--pc:${pc}"` : ""}>
         <div class="lr-main"${grab ? ` title="Drag it onto another row to change places, or onto a team's name"` : ""}>${does ? `<i class="lr-grip${grab ? "" : " none"}" aria-hidden="true"></i>` : ""}${does ? `<button type="button" class="ls-spot ls-swap ${S.swapFrom === i ? "on" : ""}" data-lswap="${i}" title="${S.swapFrom === i ? "Press another start's number to swap with it" : "Swap with another start: press this number, then the other's"}" aria-label="Start ${x.spot}: swap">${x.spot}</button>` : `<span class="ls-spot" title="Start ${x.spot}">${x.spot}</span>`}${colour}${badge}<span class="ls-name">${name}</span>${rated}${trip}${slow}${team}${sit}${state}${quick}${can ? `<button type="button" class="lr-more${does && !own ? " extra" : ""}" id="lrm-${i}" data-lropen="${i}" aria-expanded="${openRow}" title="${openRow ? "Close" : own ? "Your faction, colour and team" : "More about this start"}" aria-label="Start ${x.spot}: more">${openRow ? "–" : "⋯"}</button>` : does && !army ? "" : `<span class="lr-more" aria-hidden="true"></span>`}</div>
-        ${outChip ? `<div class="ls-need">${outChip}</div>` : ""}${chips}${openRow ? `<div class="lr-edit">${edit}</div>` : ""}</div>`;
+        ${outChip ? `<div class="ls-need">${outChip}</div>` : ""}${loudChip}${chips}${openRow ? `<div class="lr-edit">${edit}</div>` : ""}</div>`;
   }
   // The starts on the map's preview, as the Skirmish page shows them; an open one taken with a click
   // (U2, 2026-12-11) The map's mass points and hydrocarbon vents as small icons under the start markers (the catalog's "x,z x,z" lists)
@@ -2801,6 +2855,15 @@
     const st = S.online.lobby.setup, list = aiList((st.options || {}).ReforgedMode, true).map((a) => a.key);
     const last = st.slots.filter((x) => x.kind === "ai").map((x) => nowAI(x.ai)).filter((k) => list.includes(k)).pop();
     return last || list[0] || "easy";
+  }
+  // (0.23.18, TODO 221) every open start gets that AI too, one change each (looked at again before each: a player may have sat down)
+  async function lobbyFill() {
+    const ai = lobbyNextAi(), id = S.online.lobby.id;
+    for (const spot of S.online.lobby.setup.slots.filter((x) => x.kind === "open").map((x) => x.spot)) {
+      const l = S.online && S.online.lobby, x = l && l.id === id && l.setup.slots.find((y) => y.spot === spot);
+      if (!l || l.id !== id) return;
+      if (x && x.kind === "open") await lobbyChange({ slot: spot, kind: "ai", ai }, false);
+    }
   }
   // (0.23.14) A row dropped: on a team's name it joins that team; on another army of another team the two change places whole, start and
   // team; on one of its own team, or on an open or closed start, it changes starts and keeps its team. False: nothing to change.
@@ -4027,7 +4090,10 @@
     const m = mapOf(r.map);
     S.map = r.map;
     const known = new Set(D.options.map((o) => o.key));
-    for (const [k, v] of Object.entries(r.options || {})) if (known.has(k) && v != null && typeof v !== "object") S.options[k] = String(v);
+    // (0.23.18: a battle played alone was Sandbox because it was alone: the player's own victory condition stays, or a battle
+    // with an AI added would never end)
+    const alone = (r.players || []).length < 2;
+    for (const [k, v] of Object.entries(r.options || {})) if (known.has(k) && v != null && typeof v !== "object" && !(alone && k === "Victory")) S.options[k] = String(v);
     const players = (r.players || []).slice();
     const teams = players.map((p) => p.team);
     const ffa = new Set(teams).size === teams.length;
@@ -4214,6 +4280,20 @@
       <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km · ${fromVault ? `<span>From the vault</span>` : `<span style="color:var(--mag)">Yours</span>`}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div>
         ${up ? `<div class="mm" style="color:var(--gold, #e8b84a)">${esc(up.from)} → ${esc(up.to)}</div>` : ""}
         <div class="row" style="gap:6px; margin-top:6px; flex-wrap:wrap">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${fromVault ? `<button type="button" class="btn ghost tiny" data-vmremove="${esc(m.folder)}" title="Out of your maps folder and deleted: the vault has it whenever you want it again">Remove</button>` : ""}</div></div></div>`;
+  }
+  // (TODO 215) Back from the game: a mod the game's log names since (it was left out, or it stopped the start) is told at once, by its
+  // name; until now the player found it only on the Installed tab. Asked only while a mod of the player's own is on, here or in the lobby.
+  let brokenAsked = 0;
+  async function tellBrokenMods() {
+    const inUse = (m) => !m.builtin && (m.enabled || (inLobby() && (S.online.lobby.setup.mods || []).some((x) => x.uid === m.uid)));
+    if (Date.now() - brokenAsked < 3000 || !S.mods.some(inUse)) return;
+    brokenAsked = Date.now();
+    const was = modsSwitched, mods = await Api.mods().catch(() => null);
+    if (!mods || was !== modsSwitched) return;
+    const knew = new Set(S.mods.filter((m) => m.broken && m.broken.seen).map((m) => m.uid));
+    const now = mods.filter((m) => m.broken && m.broken.seen && !knew.has(m.uid) && inUse(m));
+    if (JSON.stringify(mods) !== JSON.stringify(S.mods)) { S.mods = mods; drawMods(); if (S.view === "mods") render(); }
+    if (now.length) toast(`Not working with this game: ${now.map((m) => m.name).join(", ")}. The Mod Vault's Installed tab says why.`, 10000);
   }
   // The Mod Vault opens: the community vault's list, the signed vault's, the mods folder read again, the updates asked for
   function enterMods() {
@@ -4456,8 +4536,9 @@
     return `<div class="panel"><div class="panel-head"><span class="panel-title">Server connection</span></div><div class="panel-body">
       ${r.env ? `<p class="faint" style="font-size:12.5px; margin:0">This PC names its own server (the SC64_SERVER setting): the launcher uses that one.</p>`
         : `<div class="seg" id="routeSeg">${[["auto", "Automatic"], ["direct", "Direct"], ["mirror", "Through Moscow"]].map(([k, n]) => `<button type="button" data-route="${k}" class="${r.mode === k ? "on" : ""}">${n}</button>`).join("")}</div>
-      <p class="faint" style="font-size:12.5px; margin:10px 0 0">Automatic: the main server, and through Moscow when the main server can't be reached from here. Your account, games and updates are the same either way.</p>
-      <p class="faint" style="font-size:12.5px; margin:6px 0 0">Direct: the main server only. Through Moscow: always through the relay in Moscow (for a network that slows the main server down).</p>
+      <p class="faint" style="font-size:12.5px; margin:10px 0 0">This choice is only for your account, the lobbies and updates. It does not move your games: the way of each game is chosen for that game, from the trips its players' launchers measured.</p>
+      <p class="faint" style="font-size:12.5px; margin:6px 0 0">Automatic: the main server, and through Moscow when the main server can't be reached from here. Your account and updates are the same either way.</p>
+      <p class="faint" style="font-size:12.5px; margin:6px 0 0">Direct: the main server only. Through Moscow: account, lobbies and updates always go through Moscow (for a network that slows the main server down).</p>
       ${now ? `<p class="faint" style="font-size:12.5px; margin:6px 0 0">${now}</p>` : ""}`}</div></div>`;
   }
   async function loadServerRoute() {
@@ -5205,7 +5286,7 @@
   // (U1, 2026-12-11) The host's "close every open start" / "open every closed one": one change each, for the starts there are
   function startsHtml(st) {
     const open = st.slots.filter((x) => x.kind === "open").length, closed = st.slots.filter((x) => x.kind === "closed").length;
-    return `${open ? `<button type="button" class="btn ghost" data-lstarts="close" title="Close the ${open} open start${open === 1 ? "" : "s"}: nobody can sit there">Close open starts</button>` : ""}${closed ? `<button type="button" class="btn ghost" data-lstarts="open" title="Open the ${closed} closed start${closed === 1 ? "" : "s"}">Open closed starts</button>` : ""}`;
+    return `${open && !st.resume ? `<button type="button" class="btn ghost" data-lfill="1" title="An AI on ${open === 1 ? "the open start" : "each of the " + open + " open starts"}: the kind used last in this lobby">Fill with AI</button>` : ""}${open ? `<button type="button" class="btn ghost" data-lstarts="close" title="Close the ${open} open start${open === 1 ? "" : "s"}: nobody can sit there">Close open starts</button>` : ""}${closed ? `<button type="button" class="btn ghost" data-lstarts="open" title="Open the ${closed} closed start${closed === 1 ? "" : "s"}">Open closed starts</button>` : ""}`;
   }
   // (starts: the page a lobby is made on: the teams of the starts, before anybody sits there; by rating only once the players are here)
   function balanceHtml(starts = false) {
@@ -6332,6 +6413,7 @@
     // (flow fields, 2026-12-09: skirmishOptions, the options this page offers; Pathfinding left out where it is not offered)
     let config = { map: S.map, playerName: S.playerName, slots: S.slots, options: skirmishOptions(), fullscreen: S.fullscreen, size: S.size,
       engine: S.engine, kind: launchKind(e), mods: modsOn().map((m) => ({ uid: m.uid, info: m.info })) };
+    if (soloBattle()) { config.allowSingle = true; config.options.Victory = "sandbox"; }
     // (U3, 2026-12-11: the start positions and the map drawn now, when the page's options say so; the page keeps its setup)
     const drawnConfig = skirmishDrawn(config);
     if (drawnConfig && drawnConfig.error) return toast(drawnConfig.error, 6000);
@@ -6822,6 +6904,8 @@
     // comes back (the player was in Explorer)
     checkMaps(true);
     window.addEventListener("focus", () => checkMaps(false));
+    window.addEventListener("focus", tellBrokenMods);
+    readLoudRule();
     // (0.13.0: the players muted here are hidden in battle too: the game gets them at the launch)
     if (Api.setMuted) Api.setMuted(S.mutedNames);
     const wv =window.__TAURI__ && window.__TAURI__.webview && window.__TAURI__.webview.getCurrentWebview ? window.__TAURI__.webview.getCurrentWebview() : null;

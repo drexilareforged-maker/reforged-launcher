@@ -227,9 +227,11 @@ pub fn follow_live_as(api: &Api, token: &str, game: &str, file: &Path, stop: &At
 }
 
 /// The relay's echo, `count` times `gap` apart (server/src/relay.rs PING): the round trips that came back, in ms.
+/// The socket never waits: Windows loses a datagram that comes just as a limited wait ends. With a wait of 50 ms and a test
+/// relay whose answers left on Windows' timer tick, up to 8 of 20 answers were lost that way, and a good line tested "poor".
 pub fn relay_ping(relay: SocketAddr, count: usize, gap: Duration) -> Result<Vec<f64>, String> {
     let s = UdpSocket::bind(if relay.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).map_err(|e| format!("no UDP port for the test: {}", e))?;
-    s.set_read_timeout(Some(Duration::from_millis(50))).ok();
+    s.set_nonblocking(true).map_err(|e| format!("no UDP port for the test: {}", e))?;
     let start = Instant::now();
     let mut sent_at = vec![None; count];
     let mut rtts = Vec::new();
@@ -246,14 +248,18 @@ pub fn relay_ping(relay: SocketAddr, count: usize, gap: Duration) -> Result<Vec<
             }
             next += 1;
         }
-        if let Ok((n, _)) = s.recv_from(&mut buf) {
-            if n == 11 && &buf[..3] == b"S6\x06" {
-                let k = u64::from_le_bytes(buf[3..11].try_into().unwrap()) as usize;
-                if let Some(Some(t)) = sent_at.get(k) {
-                    rtts.push(t.elapsed().as_secs_f64() * 1000.0);
-                    sent_at[k] = None;
+        match s.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                if n == 11 && &buf[..3] == b"S6\x06" {
+                    let k = u64::from_le_bytes(buf[3..11].try_into().unwrap()) as usize;
+                    if let Some(Some(t)) = sent_at.get(k) {
+                        rtts.push(t.elapsed().as_secs_f64() * 1000.0);
+                        sent_at[k] = None;
+                    }
                 }
             }
+            // (nothing there yet, or Windows' report of an unreachable send)
+            Err(_) => std::thread::sleep(Duration::from_millis(1)),
         }
     }
     Ok(rtts)
@@ -291,6 +297,32 @@ mod tests {
         let rtts = relay_ping(addr, 5, Duration::from_millis(10)).unwrap();
         assert_eq!(rtts.len(), 5);
         assert!(rtts.iter().all(|r| *r < 1000.0));
+    }
+
+    /// Every answer of a relay 50 to 62 ms away is counted, sent as the connection test sends (20, 50 ms apart). The echo waits
+    /// with a channel's time limit, which ends on Windows' timer tick as a socket's does: that is when answers were lost
+    #[test]
+    fn relay_ping_loses_no_answer_near_fifty_ms() {
+        let echo = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = echo.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            for i in 0u64.. {
+                let Ok((n, from)) = echo.recv_from(&mut buf) else { continue };
+                let (mut p, back, came) = (buf[..n].to_vec(), echo.try_clone().unwrap(), Instant::now());
+                p[2] = 6;
+                std::thread::spawn(move || {
+                    let (_held, never) = std::sync::mpsc::channel::<()>();
+                    let _ = never.recv_timeout(Duration::from_millis(50 + i * 5 % 13).saturating_sub(came.elapsed()));
+                    back.send_to(&p, from).unwrap();
+                });
+            }
+        });
+        for round in 0..4 {
+            let rtts = relay_ping(addr, 20, Duration::from_millis(50)).unwrap();
+            assert_eq!(rtts.len(), 20, "round {}: {:?}", round, rtts);
+            assert!(rtts.iter().all(|r| *r >= 49.0), "round {}: {:?}", round, rtts);
+        }
     }
 
     /// (0.19.1) A server that drops the first live part's connection unanswered, then keeps the stream as the real one

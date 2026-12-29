@@ -18,6 +18,7 @@
 // call off (another version, a missing map) brings everyone back to the lobby. The game's steps are lines the page
 // shows.
 use crate::{engine_manifests, engine_vars, fail, fill, find_engine, hidden, inside, plan, session_ok, sha256_hex, str_of, App, Base};
+use crate::lobbypings::Phase;
 use sc64_online::session::{self, DirectRole};
 use sc64_online::{place, update, Api};
 use serde_json::{json, Value};
@@ -42,6 +43,8 @@ struct Inner {
     chat: Vec<Value>,
     /// The last start called off, and why (said on the page until the next start)
     notice: String,
+    /// No game relay answers this PC (lobbypings.rs, while in a lobby): the page says so
+    no_relay: bool,
     /// (0.13.0) Maps and mods fetched from the lobby's host so far: the page reads its lists again when it changes
     fetched: u64,
 }
@@ -389,7 +392,7 @@ pub fn online_info(app: tauri::State<'_, App>, online: tauri::State<'_, Online>)
         "ok": true, "configured": !c.server.is_empty(), "server": c.server, "user": account(&root).map(|a| a.0),
         "lobby": s.lobby, "lines": s.lines, "running": s.running, "progress": s.progress, "phase": s.phase,
         "dev": dev_checkout(&root), "game": game_version(&root), "launcher": env!("CARGO_PKG_VERSION"),
-        "member": s.member.is_some(), "me": s.member.as_ref().map(|m| m.me["id"].clone()), "chat": s.chat, "notice": s.notice, "fetched": s.fetched,
+        "member": s.member.is_some(), "me": s.member.as_ref().map(|m| m.me["id"].clone()), "chat": s.chat, "notice": s.notice, "fetched": s.fetched, "no_relay": s.no_relay,
     })
 }
 
@@ -497,6 +500,12 @@ fn game_plan(root: &Path, config: &Value) -> Result<session::Plan, String> {
     Ok(session::Plan { exe: p.program.clone(), args: p.args.clone(), cwd: Some(p.cwd.clone()), replays, tail: p.tail.clone() })
 }
 
+// A game's lines in the launcher's own log (session.rs traffic: the relay used and packet counts, no address, ticket or key)
+fn game_log(root: &Path) -> Arc<dyn Fn(&str) + Send + Sync> {
+    let root = root.to_path_buf();
+    Arc::new(move |line| crate::diag::log(&root, line))
+}
+
 // The lobby's start (the server's "launch"): this member's game, on a thread of its own (launcher/online session.rs
 // run_direct). The host's starts with the session it launched; a joiner's from the host's game.
 fn start_direct(root: &Path, online: &Online, lobby: Value) {
@@ -560,7 +569,7 @@ fn start_now(root: &Path, online: &Online, lobby: Value) {
     let is_host = lobby["host_id"].as_i64() == me["id"].as_i64();
     // A resumed game (task F): only its seats play (a member watching starts no game); each game catches up from its
     // own copy of the save, the joiners' fetched now
-    let mut extras = session::DirectExtras { resume: None, build: game_version(root) };
+    let mut extras = session::DirectExtras { resume: None, build: game_version(root), log: Some(game_log(root)) };
     if lobby["setup"]["resume"].is_object() {
         let seated = lobby["setup"]["slots"].as_array().map_or(false, |l| l.iter().any(|x| x["user"].as_i64() == me["id"].as_i64()));
         if !seated {
@@ -792,11 +801,12 @@ fn enter(root: &Path, online: &Online, answer: &Value, game: Value) -> Result<Va
         s.lobby = Some(answer["lobby"].clone());
         s.chat.clear();
         s.notice.clear();
+        s.no_relay = false;
         s.lines.clear();
         chat_line(&mut s, "info", "", &format!("You're in {}.", answer["lobby"]["name"].as_str().unwrap_or("the lobby")));
     }
-    watch_lobby(root.to_path_buf(), online.clone(), id, answer["lobby"]["seq"].as_u64().unwrap_or(0), me["id"].as_i64().unwrap_or(-1), watch);
-    send_stats(root.to_path_buf(), id);
+    watch_lobby(root.to_path_buf(), online.clone(), id, answer["lobby"]["seq"].as_u64().unwrap_or(0), me["id"].as_i64().unwrap_or(-1), watch.clone());
+    send_stats(root.to_path_buf(), online.clone(), id, watch);
     Ok(json!({ "lobby": answer["lobby"] }))
 }
 
@@ -838,51 +848,38 @@ fn median_ping(addr: std::net::SocketAddr) -> Option<Option<u64>> {
     Some(rtts.get(rtts.len() / 2).map(|m| m.round() as u64))
 }
 
-/// (relay3) The lobby stats' pings: the main relay's trip as "ping", or "main_relay": "unreachable" when it did not answer
-/// at all (the server then puts the game on a remote relay that every member reaches); each remote relay's trip in
-/// "relay_pings", null for one that did not answer (a server reads only numbers there)
-fn add_pings(stats: &mut Value, main: Option<Option<u64>>, remote: Vec<(String, Option<Option<u64>>)>) {
-    match main {
-        Some(Some(m)) => stats["ping"] = json!(m),
-        Some(None) => stats["main_relay"] = json!("unreachable"),
-        None => {}
-    }
-    let mut pings = serde_json::Map::new();
-    for (id, p) in remote {
-        match p {
-            Some(Some(ms)) => {
-                pings.insert(id, json!(ms));
-            }
-            Some(None) => {
-                pings.insert(id, Value::Null);
-            }
-            None => {}
-        }
-    }
-    if !pings.is_empty() {
-        stats["relay_pings"] = Value::Object(pings);
-    }
-}
-
 // (server 0.8.2) What goes to the lobby with the ping: the PC's speed and this launcher's version (a number, nothing of the
 // player's), for the server's count of how online starts end. A server before 0.8.2 ignores the version.
-fn stats_base(cpu: u32) -> Value {
+fn stats_base() -> Value {
     // (next launcher, server 0.9.0) relay_proto: this launcher seals the game's traffic and can use a remote relay; a server before it ignores that
-    json!({ "cpu": cpu, "launcher": env!("CARGO_PKG_VERSION"), "relay_proto": sc64_online::seal::PROTO })
+    json!({ "launcher": env!("CARGO_PKG_VERSION"), "relay_proto": sc64_online::seal::PROTO })
 }
 
-// The ping (the middle of eight trips to the relay) and the PC's speed, sent to the lobby once
-fn send_stats(root: PathBuf, id: u64) {
+// This member's trips to the relays and the PC's speed, told to the lobby and kept current until its game begins (lobbypings.rs)
+fn send_stats(root: PathBuf, online: Online, id: u64, watch: Arc<AtomicBool>) {
     let _ = std::thread::Builder::new().name("sc64-lobby-stats".into()).spawn(move || {
-        let mut stats = stats_base(cpu_score());
-        if let Ok((main, remote)) = relay_targets(&root) {
-            // (next launcher) the remote relays are measured at the same time (each on its own thread), so the lobby learns every ping at once
-            let threads: Vec<_> = remote.into_iter().map(|(id, addr)| std::thread::spawn(move || (id, median_ping(addr)))).collect();
-            let m = median_ping(main);
-            let remote: Vec<_> = threads.into_iter().filter_map(|t| t.join().ok()).collect();
-            add_pings(&mut stats, m, remote);
-        }
-        let _ = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/me", id), Some(&json!({ "stats": stats })));
+        let phase = || {
+            let s = online.inner.lock().unwrap();
+            let lobby = s.lobby.as_ref();
+            let is = |key: &str| lobby.map_or(false, |l| l[key].as_bool() == Some(true));
+            // (`watch` is this stay's own: set, or not the member's any more, when the lobby was left. The server says "in_game"
+            // from the start on, with "starting" beside it until the battle runs: such a start may still fail)
+            if watch.load(Ordering::Relaxed) || !s.member.as_ref().map_or(false, |m| Arc::ptr_eq(&m.watch, &watch)) || (is("in_game") && !is("starting")) {
+                Phase::Over
+            } else if s.running || is("starting") {
+                Phase::Starting
+            } else {
+                Phase::Waiting
+            }
+        };
+        let tell = |stats: &Value| signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/me", id), Some(&json!({ "stats": stats }))).map(|_| ());
+        let none = |none: bool| {
+            let mut s = online.inner.lock().unwrap();
+            if s.member.as_ref().map_or(false, |m| Arc::ptr_eq(&m.watch, &watch)) {
+                s.no_relay = none;
+            }
+        };
+        crate::lobbypings::keep(&phase, &|| relay_targets(&root), &median_ping, &tell, &none, stats_base(), cpu_score(), &Default::default());
     });
 }
 
@@ -1312,7 +1309,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
         let dir = plan.replays.clone().unwrap_or_else(std::env::temp_dir);
         let _ = fs::create_dir_all(&dir);
         let file = dir.join(format!("rejoin-{}.SCFAReplay", v["game"].as_str().unwrap_or("game").replace(|c: char| !c.is_ascii_alphanumeric(), "")));
-        let extras = session::DirectExtras { resume: None, build: game_version(&root) };
+        let extras = session::DirectExtras { resume: None, build: game_version(&root), log: Some(game_log(&root)) };
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut s = online.inner.lock().unwrap();
@@ -1544,21 +1541,93 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
 mod tests {
     use super::*;
 
-    // (relay3) a main relay that did not answer is said as such ("main_relay": "unreachable", no "ping"); a remote relay that
-    // did not answer is null; one not measured is left out
+    // The lobby's own thread, with lobby views as the server sends them ("in_game" from the start on): a start that is called off,
+    // the relay silent since: measured again at once and told; the battle running: over
     #[test]
-    fn lobby_stats_say_a_relay_that_does_not_answer() {
-        let mut v = json!({});
-        add_pings(&mut v, Some(None), vec![("moscow".into(), Some(Some(31))), ("berlin".into(), Some(None)), ("x".into(), None)]);
-        assert_eq!((v["main_relay"].as_str(), v.get("ping").is_none()), (Some("unreachable"), true));
-        assert_eq!((v["relay_pings"]["moscow"].as_u64(), v["relay_pings"]["berlin"].is_null(), v["relay_pings"].get("x").is_none()), (Some(31), true, true));
-        let mut v = json!({});
-        add_pings(&mut v, Some(Some(48)), vec![]);
-        assert_eq!((v["ping"].as_u64(), v.get("main_relay").is_none(), v.get("relay_pings").is_none()), (Some(48), true, true));
-        let mut v = json!({});
-        add_pings(&mut v, None, vec![]);
-        assert!(v.get("ping").is_none() && v.get("main_relay").is_none());
-        // a relay address where nothing answers: none of the eight came back
+    fn after_a_start_called_off_the_trips_are_measured_again() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let root = std::env::temp_dir().join(format!("sc64-lobby-stats-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("launcher")).unwrap();
+        // a stand-in relay that can go silent, and counts the pings
+        let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let relay_port = relay.local_addr().unwrap().port();
+        let (quiet, pings) = (Arc::new(AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicU64::new(0)));
+        let (q, p) = (quiet.clone(), pings.clone());
+        std::thread::spawn(move || {
+            let mut b = [0u8; 64];
+            loop {
+                let Ok((n, from)) = relay.recv_from(&mut b) else { continue };
+                p.fetch_add(1, Ordering::SeqCst);
+                if !q.load(Ordering::SeqCst) {
+                    b[2] = 6;
+                    let _ = relay.send_to(&b[..n], from);
+                }
+            }
+        });
+        // a stand-in server: the relay's port for every call, and what it was told
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        fs::write(root.join("launcher/online.json"), json!({ "server": format!("http://127.0.0.1:{}", l.local_addr().unwrap().port()) }).to_string()).unwrap();
+        fs::write(root.join("launcher/account.json"), json!({ "name": "P1", "id": 1, "token": "t" }).to_string()).unwrap();
+        let told = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let t = told.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut line, mut post, mut len) = (String::new(), false, 0u64);
+                while r.read_line(&mut line).unwrap_or(0) > 2 {
+                    post |= line.starts_with("POST");
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut b = Vec::new();
+                let _ = r.take(len).read_to_end(&mut b);
+                if post {
+                    t.lock().unwrap().push(serde_json::from_slice(&b).unwrap());
+                }
+                let body = json!({ "relay_port": relay_port }).to_string();
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes());
+            }
+        });
+        let until = |n: usize| {
+            let t0 = std::time::Instant::now();
+            while told.lock().unwrap().len() < n && t0.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            told.lock().unwrap().clone()
+        };
+        let online = Online::default();
+        let watch = Arc::new(AtomicBool::new(false));
+        let show = |starting: bool, in_game: bool| online.inner.lock().unwrap().lobby = Some(json!({ "id": 7, "in_game": in_game || starting, "starting": starting }));
+        online.inner.lock().unwrap().member = Some(Member { id: 7, ticket: [0; 16], me: json!({ "id": 1 }), game: json!({}), session: None, watch: watch.clone(), resume: None });
+        show(false, false);
+        send_stats(root.clone(), online.clone(), 7, watch.clone());
+        let first = until(1);
+        assert!(first.len() == 1 && first[0]["stats"]["ping"].is_u64(), "{:?}", first);
+        show(true, false);
+        std::thread::sleep(Duration::from_secs(1));
+        quiet.store(true, Ordering::SeqCst);
+        show(false, false);
+        let then = until(2);
+        assert_eq!(then.len(), 2, "not told after the failed start: {:?}", then);
+        assert_eq!(then[1]["stats"]["main_relay"], "unreachable");
+        // (the battle runs: the thread is over, so a lobby shown after it has nothing measured)
+        show(false, true);
+        std::thread::sleep(Duration::from_secs(1));
+        let n = pings.load(Ordering::SeqCst);
+        show(true, false);
+        std::thread::sleep(Duration::from_millis(600));
+        show(false, false);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(pings.load(Ordering::SeqCst), n);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // (relay3) a relay address where nothing answers: none of the eight came back; one that answers: its trip
+    #[test]
+    fn a_relay_that_does_not_answer_is_not_an_error() {
         let quiet = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         assert_eq!(median_ping(quiet.local_addr().unwrap()), Some(None));
     }
@@ -1566,8 +1635,7 @@ mod tests {
     // (server 0.8.2) the stats a launcher sends a lobby carry its version, a plain word
     #[test]
     fn lobby_stats_carry_the_launchers_version() {
-        let v = stats_base(1234);
-        assert_eq!(v["cpu"], 1234);
+        let v = stats_base();
         assert_eq!(v["relay_proto"], 1, "(next launcher) says it seals the game's traffic");
         let l = v["launcher"].as_str().unwrap();
         assert_eq!(l, env!("CARGO_PKG_VERSION"));

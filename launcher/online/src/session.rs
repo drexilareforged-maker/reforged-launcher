@@ -11,6 +11,7 @@
 // Every player is reached through the relay: the game sees them at local ports (link.rs).
 use crate::api::Api;
 use crate::gpgnet::{self, Arg, Message};
+use crate::keys::Keys;
 use crate::link::{self, Link, Route};
 use crate::seal::Seal;
 use serde_json::Value;
@@ -180,12 +181,16 @@ pub(crate) fn relay_plan(api: &Api, token: &str, lobby_id: u64, me_id: i64, main
     Ok(RelayPlan { first, fallback, seal, label: format!("{}, {}", which, if sealed { "sealed" } else { "plain" }), warning: unreached_line(&doc), hold })
 }
 
-/// (next launcher) A player came back into a sealed game: the server made new keys for the pairs with them; take them
-fn refresh_seal(api: &Api, token: &str, lobby_id: u64, seal: &Seal, say: &(dyn Fn(&str) + Sync)) {
-    match api.call("GET", &format!("/api/v1/lobbies/{}/relay", lobby_id), Some(token), None) {
-        Ok(doc) => seal.update(&doc),
-        Err(e) => say(&format!("The game's new keys could not be fetched: {}", e)),
-    }
+/// What the link carried, for the launcher's log: which relay, the packets sent, received and refused (counts only: no
+/// address, ticket or key)
+fn traffic(link: &Link, seal: Option<&Seal>, label: &str) -> String {
+    let (o, i) = link.counts();
+    let refused = match seal.map(Seal::counts) {
+        Some(c) if link.refused() > 0 => format!("{} refused ({} without a key for them, {} that did not open, {} twice or late)", link.refused(), c.no_key, c.refused, c.replayed.saturating_sub(link.copies())),
+        _ => format!("{} refused", link.refused()),
+    };
+    format!("relay: {}{}{}; packets: {} sent, {} received, {}", label, if link.fell_back() { ", switched to the main server" } else { "" },
+        if link.bound() { "" } else { ", which never answered" }, o, i, refused)
 }
 
 /// Runs the game to its end. `say` gets a line for each step (for the launcher's page and its log); `stop` set
@@ -224,11 +229,15 @@ pub fn run(api: &Api, token: &str, role: Role, joined: &Value, plan: &Plan, stop
     }
 
     // the game, with the GPGNet link
-    let server = gpgnet::Server::listen().map_err(|e| format!("the game's link: {}", e))?;
+    let server = gpgnet::Server::listen().map_err(|e| {
+        link.stop();
+        format!("the game's link: {}", e)
+    })?;
     let (tx, rx) = mpsc::channel::<Ev>();
     let started = SystemTime::now();
     let mut cmd = game_command(plan, server.port());
     let mut child = cmd.spawn().map_err(|e| {
+        link.stop();
         leave();
         format!("the game could not be started: {}", e)
     })?;
@@ -461,6 +470,8 @@ pub enum DirectRole {
 pub struct DirectExtras {
     pub resume: Option<(String, String)>,
     pub build: String,
+    /// the launcher's own log: a line when a game begins and ends (its relay and packet counts), and when its relay or keys change
+    pub log: Option<Arc<dyn Fn(&str) + Send + Sync>>,
 }
 
 /// The seats beside a saved online game (`<save>.sc64.json`, task F): what the launcher resumes it from. The armies
@@ -636,6 +647,13 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
         e
     })?;
     say(&format!("The relay: {}", relay_plan.label));
+    let log = |line: &str| {
+        if let Some(l) = &extras.log {
+            l(&format!("online game, lobby {}: {}", lobby_id, line));
+        }
+    };
+    let label = relay_plan.label.clone();
+    log(&format!("{}, {} players, relay: {}", if rejoining_now { "coming back" } else { "starting" }, members.len(), label));
     if let Some(w) = &relay_plan.warning {
         say(w);
     }
@@ -646,6 +664,8 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
             let _ = link.peer_port(id);
         }
     }
+    // (a player who comes back gets new keys: a thread of their own keeps them current, until the link stops)
+    let keys = seal.clone().map(|s| Keys::keep(api.clone(), token.to_string(), lobby_id, s, link.clone(), Default::default()));
 
     // (0.13.0, rejoining: the battle's replay so far, kept growing from the server while the game catches up from it)
     let follow_stop = Arc::new(AtomicBool::new(false));
@@ -669,16 +689,27 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
         if n == 0 {
             follow_stop.store(true, Ordering::Relaxed);
             link.stop();
+            log("ended before the battle: its replay could not be had from the server");
             return Err("the battle's replay could not be had from the server".into());
         }
         say(&format!("The battle's replay so far: {} KB; the game catches up from it", n / 1024));
     }
-    let server = gpgnet::Server::listen().map_err(|e| format!("the game's link: {}", e))?;
+    // (a start that ends here stops what it had begun: a link left running went on binding this member's ticket, beside the next start's)
+    let end_early = || {
+        link.stop();
+        follow_stop.store(true, Ordering::Relaxed);
+    };
+    let server = gpgnet::Server::listen().map_err(|e| {
+        end_early();
+        format!("the game's link: {}", e)
+    })?;
     let (tx, rx) = mpsc::channel::<Ev>();
     let started = SystemTime::now();
     let mut cmd = game_command(plan, server.port());
     let rejoining = matches!(role, DirectRole::Rejoin { .. });
     let mut child = cmd.spawn().map_err(|e| {
+        end_early();
+        log("ended before the battle: the game program could not be started");
         let why = format!("{}'s game could not be started: {}", me_name, e);
         if !rejoining {
             cancel(&why);
@@ -694,8 +725,8 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
             // ended here, as before)
             let ended = child.try_wait().ok().flatten();
             let _ = child.kill();
-            link.stop();
-            follow_stop.store(true, Ordering::Relaxed);
+            end_early();
+            log(&format!("ended before the battle: the game {}; {}", if ended.is_some() { "closed" } else { "did not connect to the launcher" }, traffic(&link, seal.as_deref(), &label)));
             if let Some(status) = ended {
                 let closed = crate::closed::of_run(&plan.args, status.code());
                 let why = format!("{}'s game closed before the battle. {}", me_name, closed.sentence());
@@ -767,6 +798,7 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
         }
         for n in link.take_notes() {
             say(&n);
+            log(&n);
         }
         let ev = match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(e) => e,
@@ -810,6 +842,7 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                             say(&format!("Back into the battle: catching up, then playing on with {} player(s)", n));
                             send(Message::new("ReforgedRejoin", args), say);
                             launched = true;
+                            log(&format!("back in the battle; {}", traffic(&link, seal.as_deref(), &label)));
                             if let (Some(dir), Some(game)) = (plan.replays.as_ref(), lobby["game"].as_str()) {
                                 live = Some(crate::extra::LiveSender::start(api.clone(), token.to_string(), game.to_string(), dir.clone(), started));
                             }
@@ -854,6 +887,7 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                     "Launching" if !launched => {
                         launched = true;
                         say("The battle has begun");
+                        log(&format!("the battle began after {} s; {}", game_from.elapsed().as_secs(), traffic(&link, seal.as_deref(), &label)));
                         if is_host {
                             let _ = api.call("POST", &format!("/api/v1/lobbies/{}/launched", lobby_id), Some(token), None);
                         }
@@ -929,8 +963,8 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                     if id >= 0 && id != me_id {
                         members.insert(id, name.clone());
                         gone.remove(&id);
-                        if let Some(s) = &seal {
-                            refresh_seal(api, token, lobby_id, s, say);
+                        if let Some(k) = &keys {
+                            k.want(id);
                         }
                         match link.peer_port(id) {
                             Ok(port) => {
@@ -951,8 +985,8 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
                     if id >= 0 && id != me_id {
                         members.insert(id, name.clone());
                         gone.remove(&id);
-                        if let Some(s) = &seal {
-                            refresh_seal(api, token, lobby_id, s, say);
+                        if let Some(k) = &keys {
+                            k.want(id);
                         }
                         let _ = link.peer_port(id);
                         say(&format!("{} is coming back into the battle too", name));
@@ -981,6 +1015,10 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
     polling.store(false, Ordering::Relaxed);
     follow_stop.store(true, Ordering::Relaxed);
     let (o, i) = link.counts();
+    for n in link.take_notes() {
+        log(&n);
+    }
+    log(&format!("ended{} after {} s; {}", if launched { "" } else { " before the battle" }, game_from.elapsed().as_secs(), traffic(&link, seal.as_deref(), &label)));
     say(&format!("The game closed; the relay carried {} packets out and {} in{}", o, i, if link.refused() > 0 { format!(" ({} refused: they did not open)", link.refused()) } else { String::new() }));
     link.stop();
     // (closed before the battle, and not because the start was called off: this member's game is gone, so the
@@ -1072,6 +1110,57 @@ mod tests {
         assert!(unreached_line(&json!({ "unreached": 1, "you_unreached": true })).unwrap().starts_with("This PC can't reach the game's relay"));
         assert_eq!(unreached_line(&json!({ "unreached": 1, "you_unreached": false })).unwrap(), "A player can't reach the game's relay: the game may not connect for them");
         assert_eq!(unreached_line(&json!({ "unreached": 2, "you_unreached": false })).unwrap(), "2 players can't reach the game's relay: the game may not connect for them");
+    }
+
+    // A start whose game program can't be run: its link stops (it went on binding the ticket beside the next start's, for good), the
+    // start is called off, and the launcher's log has the begin and the end with the relay, and nothing secret
+    #[test]
+    fn a_game_that_can_not_be_started_leaves_no_link_behind() {
+        use serde_json::json;
+        use std::io::{BufRead, BufReader, Read, Write};
+        let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        relay.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+        let port = relay.local_addr().unwrap().port();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = Api::new(&format!("http://127.0.0.1:{}", l.local_addr().unwrap().port()), "").unwrap();
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let a = asked.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut line, mut first, mut len) = (String::new(), String::new(), 0usize);
+                while r.read_line(&mut line).unwrap_or(0) > 2 {
+                    if first.is_empty() {
+                        first = line.clone();
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let _ = r.take(len as u64).read_to_end(&mut Vec::new());
+                a.lock().unwrap().push(first.clone());
+                let body = if first.contains("/info") { json!({ "relay_port": port }) } else { json!({ "sealed": true, "relay": null, "send": {}, "recv": {} }) }.to_string();
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes());
+            }
+        });
+        let lobby = json!({ "id": 7, "host_id": 1, "starting": true, "members": [{ "id": 1, "name": "Kestrel" }, { "id": 2, "name": "Ostrava" }] });
+        let plan = Plan { exe: std::env::temp_dir().join("sc64-no-such-program.exe"), args: vec![], cwd: None, replays: None, tail: vec![] };
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let l2 = log.clone();
+        let extras = DirectExtras { log: Some(Arc::new(move |x: &str| l2.lock().unwrap().push(x.to_string()))), ..Default::default() };
+        let r = run_direct(&api, "tok", DirectRole::Join, &lobby, [0xAB; 16], &json!({ "id": 2, "name": "Ostrava" }), &plan, Arc::default(), &extras, &|_| {});
+        assert!(r.is_err());
+        assert!(asked.lock().unwrap().iter().any(|x| x.contains("/cancel")));
+        // (what it sent before it stopped is read away; then nothing more comes, though a link binds twice a second)
+        std::thread::sleep(Duration::from_millis(400));
+        relay.set_nonblocking(true).unwrap();
+        while relay.recv_from(&mut [0u8; 64]).is_ok() {}
+        relay.set_nonblocking(false).unwrap();
+        assert!(relay.recv_from(&mut [0u8; 64]).is_err(), "the link still binds");
+        let log = log.lock().unwrap().join("\n");
+        assert!(log.contains("lobby 7: starting, 2 players, relay: the main server, sealed") && log.contains("could not be started"), "{}", log);
+        assert!(!log.contains("127.0.0.1") && !log.contains("abab") && !log.contains("Kestrel") && !log.contains("Ostrava"), "{}", log);
     }
 
     // (PR-21) A program the session starts has no console: it can't open CON. Before 0.20.2 the game inherited the

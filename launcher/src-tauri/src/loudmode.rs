@@ -215,6 +215,19 @@ pub fn loud_fingerprint(app: tauri::State<'_, crate::App>) -> Value {
     }
 }
 
+// (TODO 226) The game's rule for its own "AI: LOUD" (no LOUD install in it): how far from the map's edge a start must be, the line
+// "MinEdge = 20" of the installed game's loud/canplay.lua. The launcher says before a start where the game will let the Reforged AI play
+// instead, with the game's own number. None when the game has no such line (an older build): the page keeps its own.
+fn min_edge_of(lua: &str) -> Option<f64> {
+    lua.lines().find_map(|l| l.trim().strip_prefix("MinEdge")?.trim_start().strip_prefix('=')?.split_whitespace().next()?.parse().ok())
+}
+
+#[tauri::command(async)]
+pub fn loud_rule(app: tauri::State<'_, crate::App>) -> Value {
+    let file = app.root.as_deref().map(|r| r.join("releases").join("play").join("ui").join("data").join("loud").join("canplay.lua"));
+    json!({ "min_edge": file.and_then(|f| fs::read_to_string(f).ok()).and_then(|t| min_edge_of(&t)) })
+}
+
 // [loudreal, 2026-12-21] The maps LOUD mode can play: those LOUD's own list of files reaches (see catalog::list_maps). The live install has its
 // own `maps` (and `usermaps`) folder inside the LOUD folder; the loose development layout (Git-LOUD) takes them from the LOUD folder beside it.
 // { ok, dir, maps: [catalog entries] }
@@ -538,6 +551,15 @@ mod tests {
         assert_eq!(set_dir(&root, "")["ok"], true);
         find_by_itself(&root, Some(&game));
         assert_eq!(loud_info(&root, Some(game))["how"], "found");
+    }
+
+    #[test]
+    fn the_games_rule_for_a_start_near_the_edge_is_read() {
+        let lua = "-- the start\r\nlocal x = MinEdge\r\nMinEdge = 20\r\n\r\nfunction Edge(brain)\r\n    if margin < MinEdge then\r\n";
+        assert_eq!(min_edge_of(lua), Some(20.0));
+        assert_eq!(min_edge_of("MinEdge = 24.5 -- units\n"), Some(24.5));
+        assert_eq!(min_edge_of("MinEdgeOther = 3\n"), None);
+        assert_eq!(min_edge_of("function CanPlay(brain)\nend\n"), None);
     }
 
     // [loudreal] LOUD mode lists the maps of LOUD's own folder, one entry per scenario file (the live install's Seton's Clutch has three), and

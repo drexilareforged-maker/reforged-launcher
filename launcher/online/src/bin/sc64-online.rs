@@ -376,7 +376,7 @@ fn main() {
                     }
                 };
                 // (a resumed game: its seats only; the host's own save, a joiner's fetched)
-                let mut extras = session::DirectExtras { resume: None, build: version.clone() };
+                let mut extras = session::DirectExtras { build: version.clone(), ..Default::default() };
                 if lobby["setup"]["resume"].is_object() {
                     let my = me["id"].as_i64();
                     if !lobby["setup"]["slots"].as_array().map_or(false, |l| l.iter().any(|x| x["user"].as_i64() == my)) {
@@ -449,7 +449,7 @@ fn main() {
             let dir = plan.replays.clone().unwrap_or_else(std::env::temp_dir);
             let _ = std::fs::create_dir_all(&dir);
             let file = dir.join(format!("rejoin-{}.SCFAReplay", v["game"].as_str().unwrap_or("game")));
-            let extras = session::DirectExtras { resume: None, build: version.clone() };
+            let extras = session::DirectExtras { build: version.clone(), ..Default::default() };
             let out = session::run_direct(&api, &token, DirectRole::Rejoin { file }, &lobby, ticket, &me, &plan, Arc::new(AtomicBool::new(false)), &extras, &say)
                 .unwrap_or_else(|e| fail(&e));
             say(&format!("done: rejoined {}, replay {}, the game's exit code {}", out.launched, out.replay_id.map(|i| i.to_string()).unwrap_or_else(|| "none".into()),

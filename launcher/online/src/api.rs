@@ -588,6 +588,12 @@ impl Api {
         })))
     }
 
+    /// A GET that has its whole answer within `limit`, or fails: one try, for a caller that asks again by itself (keys.rs: the
+    /// usual 45 s of waiting for an answer that never comes would keep two players deaf to each other that long)
+    pub fn get_within(&self, path: &str, token: Option<&str>, limit: Duration) -> Result<Value, String> {
+        self.noted(Self::answer(self.request("GET", path, token).timeout(limit).call()))
+    }
+
     /// (lobby8) A JSON call that is tried again while the CONNECTION fails: a TLS handshake cut ("tls connection init
     /// failed: unexpected end of file", players' report 17.12), a reset, a time-out, a server busy for a moment (RF-201,
     /// RF-202, RF-204, RF-205). `waits` is the pause before each further try; `note(try, tries, why)` is told before each

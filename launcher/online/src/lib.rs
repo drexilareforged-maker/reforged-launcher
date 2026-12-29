@@ -3,6 +3,7 @@ pub mod api;
 pub mod closed;
 pub mod extra;
 pub mod gpgnet;
+pub mod keys;
 pub mod link;
 pub mod place;
 pub mod seal;

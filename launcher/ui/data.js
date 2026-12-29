@@ -347,13 +347,28 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-105", build: "5d0e9951", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-106", build: "e36c360b", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-29", title: "Game ui-106 · launcher 0.23.18", items: [
+      "Online: when a player comes back into a battle but can't connect to everybody, the others no longer stand still for good. Coming back also works while somebody is watching. While a player is away, the others still wait until they vote the player out or the player returns.",
+      "Online: the lobby says which game server the game uses, and the launcher keeps measuring the way to both. Large games can also start when some players reach only one of them.",
+      "The connection test counts every answer: it could call a good line \"poor\". On a busy PC the launcher no longer stops half-way at its start, before it offers the game or an update.",
+      // (the next two lines, about the AI, follow the final build; their Russian ones are in lang/ru.json)
+      "Reforged AI, level Advanced: an economy that grows faster, one large, planned attack with waves behind it, and anti-air guns and fighters by what the enemy flies.",
+      "The new AI is least tested in team games and on maps with much water. With ideas from M28AI by maudlin27.",
+      "New button \"Fill with AI\": the same AI on every open start, in lobbies and in Skirmish. Skirmish can also be started with only you on the map.",
+      "Choose the game's language in Options, Interface. Mass and hydrocarbon icons keep their size when you zoom out.",
+      "In Reforged games, a launch order to an empty silo is kept until the missile is ready, and a radar, sonar or stealth building without energy says \"Low power\".",
+      "If the graphics card drops out during a game, the picture comes back with simpler graphics in more cases. If it can't, the game says what to do.",
+      "Lobby option Survival: attack waves march facing their target, with tanks in front.",
+      "The launcher names more of the mods that stop the game from starting, and says before the battle when AI: LOUD can't play a start near the map's edge.",
+      "Battles saved in ui-105 or older go on in the version that made them. The game offers it.",
+    ] },
     { date: "2026-12-28", title: "Game ui-105 · launcher 0.23.17", items: [
       "The unit panel no longer stretches over the whole screen after the pointer was over a unit without abilities.",
       "Actions can be put on mouse buttons: the wheel's, 4 and 5, in the game and on the launcher's Hotkeys page.",
@@ -517,7 +532,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.17",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.18",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

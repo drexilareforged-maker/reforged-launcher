@@ -31,6 +31,8 @@ pub const UNREACHABLE_FALLBACK: &str = "The main server's relay has never answer
 /// (relay3) A held link (the main relay is no fallback for the whole game) also sends through the main relay for this long
 /// after a packet came through it (a player whose remote route broke sends there: it must hear us there too)
 pub const FOLLOW_FOR: Duration = Duration::from_secs(10);
+/// So many packets of one player in a row that do not open: the keys held are old, not one packet forged or late
+pub const UNOPENED_FEW: u32 = 3;
 /// (relay3) The held link's lines
 pub const HELD_BOTH: &str = "sending through the main server's relay too until the remote relay answers";
 pub const HELD_BACK: &str = "The remote relay answers again: the game goes through it alone";
@@ -72,6 +74,8 @@ struct Inner {
     both: AtomicBool,
     /// (relay3, held) the second copy of a packet sent through both relays (dropped as a replay: not counted as refused)
     copies: AtomicU64,
+    /// each player's packets that did not open since their last one that did (keys.rs: many mean that the keys held are old)
+    unopened: Mutex<HashMap<i64, u32>>,
 }
 
 #[derive(Clone)]
@@ -120,6 +124,7 @@ impl Link {
             main_heard_ms: AtomicU64::new(0),
             both: AtomicBool::new(false),
             copies: AtomicU64::new(0),
+            unopened: Mutex::new(HashMap::new()),
         });
         let link = Link { inner };
         {
@@ -145,7 +150,7 @@ impl Link {
         self.inner.heard_ms.store(self.inner.started.elapsed().as_millis() as u64, Ordering::Relaxed);
     }
 
-    fn note(&self, text: String) {
+    pub(crate) fn note(&self, text: String) {
         self.inner.notes.lock().unwrap().push(text);
     }
 
@@ -245,6 +250,7 @@ impl Link {
                             let replays = if self.inner.hold { s.counts().replayed } else { 0 };
                             match s.open(peer, &buf[7..n]) {
                                 Some(p) => {
+                                    self.inner.unopened.lock().unwrap().remove(&peer);
                                     opened = p;
                                     &opened
                                 }
@@ -255,6 +261,11 @@ impl Link {
                                         self.inner.copies.fetch_add(1, Ordering::Relaxed);
                                     } else {
                                         self.inner.bad.fetch_add(1, Ordering::Relaxed);
+                                        let mut un = self.inner.unopened.lock().unwrap();
+                                        // (a relay can name any player: the list stays short)
+                                        if un.len() < 64 || un.contains_key(&peer) {
+                                            *un.entry(peer).or_insert(0) += 1;
+                                        }
                                     }
                                     continue;
                                 }
@@ -359,6 +370,16 @@ impl Link {
         self.inner.bad.load(Ordering::Relaxed)
     }
 
+    /// A player's packets keep arriving that do not open with the keys held (UNOPENED_FEW in a row)
+    pub fn unopened(&self) -> bool {
+        self.inner.unopened.lock().unwrap().values().any(|n| *n >= UNOPENED_FEW)
+    }
+
+    /// Counted from nothing again: the keys were just fetched
+    pub fn forget_unopened(&self) {
+        self.inner.unopened.lock().unwrap().clear();
+    }
+
     /// Whether the game now goes through the main relay although a remote relay was chosen
     pub fn fell_back(&self) -> bool {
         self.inner.routes.len() > 1 && self.inner.current.load(Ordering::Relaxed) == 1
@@ -367,6 +388,10 @@ impl Link {
     /// Lines to tell the player or the log (a switch of relay), once each
     pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut *self.inner.notes.lock().unwrap())
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.inner.stop.load(Ordering::Relaxed)
     }
 
     pub fn stop(&self) {

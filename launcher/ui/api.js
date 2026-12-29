@@ -124,6 +124,7 @@ window.Api = (() => {
     loudSetDir: (dir) => invoke("loud_set_dir", { dir }),
     loudBrowse: () => invoke("loud_browse"),
     loudFingerprint: () => invoke("loud_fingerprint"),
+    loudRule: () => invoke("loud_rule"),   // (TODO 226: how far from the map's edge the installed game's AI: LOUD needs its start)
     loudMaps: () => invoke("loud_maps"),   // (loudreal: the maps LOUD's own install carries, not the Forged Alliance folder's)
     // (a log's start: the launch's stamp in its name, YYYYMMDD-HHMMSS; its file's time is when it was last written)
     logs: () => invoke("logs").then((list) => dated(list).map((l) => {

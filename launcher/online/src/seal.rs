@@ -81,8 +81,9 @@ impl Seal {
     }
 
     /// A newer document (a player came back): new keys are taken; a key already held, with the same generation and bytes, is
-    /// left as it is (its counter goes on); the generation before is kept for what is still in flight.
-    pub fn update(&self, doc: &Value) {
+    /// left as it is (its counter goes on); the generation before is kept for what is still in flight. True when a key was new.
+    pub fn update(&self, doc: &Value) -> bool {
+        let mut new = false;
         if let Some(o) = doc["send"].as_object() {
             let mut send = self.send.lock().unwrap();
             for (peer, v) in o {
@@ -90,6 +91,7 @@ impl Seal {
                 if send.get(&peer).map_or(false, |k| k.gen == gen && k.key == key) {
                     continue;
                 }
+                new = true;
                 send.insert(peer, SendKey { gen, key, cipher: ChaCha20Poly1305::new((&key).into()), counter: 0 });
             }
         }
@@ -101,6 +103,7 @@ impl Seal {
                 if list.iter().any(|k| k.gen == gen && k.key == key) {
                     continue;
                 }
+                new = true;
                 list.retain(|k| k.gen != gen);
                 list.push(RecvKey { gen, key, cipher: ChaCha20Poly1305::new((&key).into()), salt: None, top: 0, seen: 0, started: false });
                 // (the two newest generations)
@@ -108,6 +111,7 @@ impl Seal {
                 list.truncate(2);
             }
         }
+        new
     }
 
     pub fn counts(&self) -> SealCounts {

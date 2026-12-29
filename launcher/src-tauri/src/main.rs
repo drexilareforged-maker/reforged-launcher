@@ -28,6 +28,7 @@ mod extras;
 mod extras2;
 mod hotkeys;
 mod keyimport;
+mod lobbypings;
 mod loudmode;
 mod settingsbackup;
 mod factions;
@@ -99,7 +100,7 @@ fn local_app_data() -> String {
     std::env::var("LOCALAPPDATA").unwrap_or_default()
 }
 
-// --- programs run hidden (reg, tasklist, tar, curl, powershell) ---
+// --- programs run hidden (tar, curl, powershell) ---
 
 // (launcher 0.18.3: their error output is read now, not thrown away: a download or an unpacking that failed said
 // nothing after its colon. Every caller reads them with .output(), diag::run gives them as text.)
@@ -130,25 +131,50 @@ fn reg_line(line: &str) -> Option<(String, String)> {
     None
 }
 
-// The programs running now, by name, lower case (tasklist's first column)
+// The programs running now, by name, lower case
 fn running_programs() -> HashSet<String> {
     processes().into_iter().map(|(name, _)| name).collect()
 }
 
-// The processes running now: (name in lower case, process id), tasklist's first two columns
+// The processes running now: (name in lower case, process id).
+// (0.23.18: Windows' own snapshot, a few milliseconds. Until then tasklist.exe, which asks Windows' management service (WMI): 0.6 s at
+// best, and on a busy PC, or one whose service is ill, half a minute or no answer at all. The launcher's start waits for the logs' list,
+// which asks this, so Home stayed at "Not installed" and offered neither the game nor an update.)
+#[cfg(windows)]
+#[repr(C)]
+struct ProcessEntry {
+    size: u32,
+    usage: u32,
+    pid: u32,
+    heap: usize,
+    module: u32,
+    threads: u32,
+    parent: u32,
+    priority: i32,
+    flags: u32,
+    exe: [u16; 260],
+}
+
 fn processes() -> Vec<(String, u32)> {
-    let mut c = Command::new("tasklist");
-    c.args(["/FO", "CSV", "/NH"]);
     let mut out = Vec::new();
-    if let Ok(o) = hidden(&mut c).output() {
-        for line in String::from_utf8_lossy(&o.stdout).lines() {
-            let mut cols = line.split("\",\"");
-            let name = cols.next().unwrap_or("").trim_matches('"').to_ascii_lowercase();
-            let pid = cols.next().and_then(|p| p.trim_matches('"').parse().ok()).unwrap_or(0);
-            if !name.is_empty() {
-                out.push((name, pid));
-            }
+    #[cfg(windows)]
+    unsafe {
+        let all = CreateToolhelp32Snapshot(0x2, 0); // (TH32CS_SNAPPROCESS)
+        if all.is_null() || all as isize == -1 {
+            return out;
         }
+        let mut e: ProcessEntry = std::mem::zeroed();
+        e.size = std::mem::size_of::<ProcessEntry>() as u32;
+        let mut more = Process32FirstW(all, &mut e);
+        while more != 0 {
+            let n = e.exe.iter().position(|c| *c == 0).unwrap_or(e.exe.len());
+            let name = String::from_utf16_lossy(&e.exe[..n]).to_ascii_lowercase();
+            if !name.is_empty() {
+                out.push((name, e.pid));
+            }
+            more = Process32NextW(all, &mut e);
+        }
+        CloseHandle(all);
     }
     out
 }
@@ -164,6 +190,9 @@ extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
     fn QueryFullProcessImageNameW(process: *mut std::ffi::c_void, flags: u32, name: *mut u16, size: *mut u32) -> i32;
     fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    fn CreateToolhelp32Snapshot(what: u32, pid: u32) -> *mut std::ffi::c_void;
+    fn Process32FirstW(all: *mut std::ffi::c_void, entry: *mut ProcessEntry) -> i32;
+    fn Process32NextW(all: *mut std::ffi::c_void, entry: *mut ProcessEntry) -> i32;
 }
 
 // The program file a process runs, when this user may ask
@@ -1190,7 +1219,8 @@ fn lobby_vars(config: &Value, kind: &Value, engine: &str, v: &mut Vars, notes: &
     slots.retain(|s| str_of(s, "kind") != "open");
     slots.sort_by_key(|s| s.get("spot").and_then(Value::as_u64).unwrap_or(0));
     // (0.23.3, pg-launcher: the survival playground's cards start a battle with one army when the player picks no AI teammate: the game takes it,
-    // many survival maps scale their waves by the number of armies. `allowSingle` is set by those cards only; everywhere else the check stays.)
+    // many survival maps scale their waves by the number of armies. The Skirmish page sets `allowSingle` too for a player alone on the map, with
+    // the victory condition Sandbox, as the game's own lobby does; everywhere else the check stays.)
     let single_ok = config.get("allowSingle").and_then(Value::as_bool).unwrap_or(false);
     if slots.len() < 2 && !(single_ok && slots.len() == 1 && str_of(&slots[0], "kind") == "human") {
         return Err("A battle needs at least two armies.".into());
@@ -3096,7 +3126,7 @@ fn main() {
                                                  online::online_lobbies, online::online_lobby_view, online::online_replays, online::online_replay_get,
                                                  online::online_host, online::online_join, online::online_leave, online::online_rejoinable, online::online_rejoin,
                                                  online::online_change, online::online_chat, online::online_launch, online::online_kick, online::online_vote, online::online_session, online::online_draw,
-                                                 online::online_resume, loudmode::loud_status, loudmode::loud_set_dir, loudmode::loud_browse, loudmode::loud_fingerprint, loudmode::loud_maps,
+                                                 online::online_resume, loudmode::loud_status, loudmode::loud_set_dir, loudmode::loud_browse, loudmode::loud_fingerprint, loudmode::loud_rule, loudmode::loud_maps,
                                                  online::update_check, online::update_install,
                                                  extras::online_me, extras::online_players, extras::online_player, extras::online_games,
                                                  extras::online_replay_search, extras::online_settings, extras::online_settings_set, extras::windows_country, extras::online_replay_about, extras::online_report, extras::online_admin, extras::online_notice,
@@ -3268,12 +3298,21 @@ mod tests {
         let me = std::env::current_exe().unwrap();
         let name = me.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
         let procs = processes();
-        assert!(procs.iter().any(|(n, pid)| *n == name && *pid == std::process::id()), "{} {} not in tasklist", name, std::process::id());
+        assert!(procs.iter().any(|(n, pid)| *n == name && *pid == std::process::id()), "{} {} not in the list", name, std::process::id());
         assert!(program_running(&procs, &name, &me));
         assert!(program_running(&procs, &name.to_ascii_uppercase(), Path::new(&me.to_string_lossy().replace('\\', "/"))), "case and slashes");
         let elsewhere = std::env::temp_dir().join("sc64-another-copy").join("build-ui").join(me.file_name().unwrap());
         assert!(!program_running(&procs, &name, &elsewhere), "the same name in another folder");
         assert!(!program_running(&procs, "sc64-no-such-program.exe", &me));
+        // (0.23.18: Windows' own list, not tasklist.exe: the whole of it, quickly)
+        assert!(procs.len() > 20 && procs.iter().any(|(n, _)| n == "explorer.exe" || n == "svchost.exe"), "{} processes", procs.len());
+        #[cfg(windows)]
+        assert_eq!(std::mem::size_of::<ProcessEntry>(), 568, "PROCESSENTRY32W on 64-bit Windows");
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            processes();
+        }
+        assert!(t.elapsed().as_millis() < 5000, "ten lists took {} ms", t.elapsed().as_millis());
     }
 
     // (0.18.5) Open mods folder opens the folder the launcher keeps mods in (its content's "mods" entry), not always
@@ -3990,7 +4029,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    // (0.23.3, pg-launcher) The survival playground's cards play alone: one human army is taken when the config says allowSingle (those cards only);
+    // (0.23.3, pg-launcher) The survival playground's cards play alone: one human army is taken when the config says allowSingle (those cards, and Skirmish alone on the map);
     // anything else with one army, or with one army that is an AI, is refused as before.
     #[test]
     fn one_army_only_where_allowed() {
