@@ -470,6 +470,20 @@ window.RF = (() => {
     const m = /^(RF-\d{3})\|([\s\S]*)$/.exec(s);
     return m ? { code: m[1], detail: m[2], coded: true } : { code: "RF-900", detail: s, coded: false };
   };
+  // Is an error's text the network's? Its number says so in any Windows language: 10000 to 11099 (Windows sockets, the names that are not
+  // found; the service providers' 10101 to 10112 among them), 101 and 113 (Linux: no
+  // network, no route to the host), 64, 121 and 1236 (Windows: the connection is gone, the time is up, the connection was broken off). A file's
+  // error names the file, or has another number: it stays a file's, whatever words are in it ("...\\network\\a.lua: Access is denied")
+  const isNet = (err) => {
+    const s = String(err == null ? "" : err);
+    if (/^RF-(2\d\d|601)\|/.test(s)) return true;
+    const os = (/\bos error (\d+)\b/i.exec(s) || [])[1], file = /(^|[\s"'(])([a-z]:[\\/]|\\\\\w)/i.test(s);
+    if (os && /^1[01]0\d\d$|^101(0\d|1[0-2])$/.test(os)) return true;
+    if (os && file) return false;
+    if (/can't be reached|cannot be reached|error sending request|connection refused|connection reset|tcp connect|failed to fetch|could not connect/i.test(s)) return true;
+    if (file) return false;
+    return os ? /^(64|101|113|121|1236)$/.test(os) || /timed out/i.test(s) : /timed out|timeout|\bdns\b|network|unreachable|no answer/i.test(s);
+  };
   const entry = (code) => E[code] || E["RF-900"];
   const pick = (code) => entry(code)[lang()] || entry(code).en;
   const known = (code) => !!E[code];
@@ -529,5 +543,5 @@ window.RF = (() => {
     if (cert) f.issuer = `"${cert[1]}"`;
     return f;
   };
-  return { lang, parse, known, title, mean, tryit, steps, w, fill, facts, size, all: () => Object.keys(E) };
+  return { lang, parse, isNet, known, title, mean, tryit, steps, w, fill, facts, size, all: () => Object.keys(E) };
 })();

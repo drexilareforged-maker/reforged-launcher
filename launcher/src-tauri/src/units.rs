@@ -37,26 +37,47 @@ pub fn parse_bp(id: &str, text: &str) -> Option<Value> {
     }))
 }
 
-/// (TODO 273) The text without its comments: each line cut at a # or -- that is outside quotes. The game's three quantum gate
-/// beacons have their BUILTBY category in a comment: they can't be built, and stood in the grid
+/// (TODO 273) The text without its comments: each line cut at a # or -- that is outside quotes, and --[[ ... ]] left out over
+/// its lines (as in Lua 5.0, a [[ inside it needs its own ]]). The game's three quantum gate beacons have their BUILTBY category
+/// in a comment: they can't be built, and stood in the grid. The mods' units are read with this too
 fn no_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut deep = 0;  // (inside --[[: how many ]] are still to come)
     for line in text.lines() {
-        let (mut quote, mut skip, mut end) = (0u8, false, line.len());
-        for (i, b) in line.bytes().enumerate() {
-            if skip {
-                skip = false;
+        let b = line.as_bytes();
+        let (mut quote, mut from, mut i) = (0u8, 0, 0);  // (from: where the part not yet copied starts)
+        while i < b.len() {
+            let two = &b[i..(i + 2).min(b.len())];
+            if deep > 0 {
+                match two {
+                    b"[[" => deep += 1,
+                    b"]]" => deep -= 1,
+                    _ => {
+                        i += 1;
+                        continue;
+                    }
+                }
+                i += 2;
+                from = i;
             } else if quote != 0 {
-                skip = b == b'\\';
-                quote = if b == quote { 0 } else { quote };
-            } else if b == b'\'' || b == b'"' {
-                quote = b;
-            } else if b == b'#' || line.as_bytes()[i..].starts_with(b"--") {
-                end = i;
-                break;
+                quote = if b[i] == quote { 0 } else { quote };
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            } else if b[i] == b'#' || two == b"--" {
+                out.push_str(&line[from..i]);
+                from = b.len();
+                if !b[i..].starts_with(b"--[[") {
+                    break;
+                }
+                deep = 1;
+                i += 4;
+            } else {
+                quote = if b[i] == b'\'' || b[i] == b'"' { b[i] } else { 0 };
+                i += 1;
             }
         }
-        out.push_str(&line[..end]);
+        if deep == 0 {
+            out.push_str(&line[from..]);
+        }
         out.push('\n');
     }
     out
@@ -265,6 +286,13 @@ mod tests {
         let u = parse_bp("uel0201", &t).unwrap();
         assert_eq!((u["name"].as_str(), u["faction"].as_str(), u["tech"].as_i64()), (Some("MA#12 -- Striker"), Some("uef"), Some(1)));
         assert_eq!(no_comments("a = \"x\\\"#y\" # z\nб = 1 -- я"), "a = \"x\\\"#y\" \nб = 1 \n");
+        // a comment over several lines, and what stands before and behind it
+        for c in ["--[[ not now:\n        'BUILTBYTIER1FACTORY', it's }\n        ]]", "--[[ a [[ b ]]\r\n'BUILTBYTIER1FACTORY', ]]", "--[['BUILTBYTIER1FACTORY',]]"] {
+            let bp = TANK.replace("'BUILTBYTIER1FACTORY',", c);
+            assert!(parse_bp("xeb0001", &bp).is_none(), "{}", c);
+            assert_eq!(parse_bp("xeb0001", &bp.replace("'UEF',", "'UEF', 'BUILTBYTIER2FACTORY',")).unwrap()["faction"], "uef", "{}", c);
+        }
+        assert_eq!(no_comments("a --[[ я\nя ]] b --[[c]] d # [[\n'--[[' e\n#--[[ f\ng"), "a \n b  d \n'--[[' e\n\ng\n");
     }
 
     #[test]

@@ -15,6 +15,20 @@ pub async fn online_password(app: tauri::State<'_, App>, old: String, new: Strin
     Ok(ok(signed_call(&root, "POST", "/api/v1/password", Some(&json!({ "old": old, "new": new })))))
 }
 
+/// (TODO 293) The account's new name (server 0.9.8: once in 30 days; its /me says "name_from", an older server's doesn't)
+#[tauri::command]
+pub async fn online_name(app: tauri::State<'_, App>, name: String, password: String) -> Result<Value, String> {
+    let root = root_of(&app)?;
+    crate::online::off(move || {
+        let r = signed_call(&root, "POST", "/api/v1/me/name", Some(&json!({ "name": name.trim(), "password": password })));
+        if let Ok(v) = &r {
+            crate::online::account_named(&root, &v["user"]);
+        }
+        ok(r)
+    })
+    .await
+}
+
 /// A new password with a one-time code from an admin; signed in with it
 #[tauri::command]
 pub async fn online_password_reset(app: tauri::State<'_, App>, name: String, code: String, new: String) -> Result<Value, String> {

@@ -330,6 +330,15 @@ pub(crate) fn keep_account(root: &Path, answer: &Value) -> Result<(), String> {
     fs::write(account_file(root), serde_json::to_string_pretty(&v).unwrap()).map_err(|e| format!("The sign-in could not be kept: {}", e))
 }
 
+/// (TODO 293) The account's name as the server says it (`user`), kept in place of the old one: changed here, or from another PC
+pub(crate) fn account_named(root: &Path, user: &Value) {
+    let Ok(mut v) = fs::read_to_string(account_file(root)).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else { return };
+    if user["name"].as_str().map_or(false, |n| !n.is_empty()) && v["id"] == user["id"] && v["name"] != user["name"] {
+        v["name"] = user["name"].clone();
+        let _ = fs::write(account_file(root), serde_json::to_string_pretty(&v).unwrap());
+    }
+}
+
 /// A development checkout (tools/release.ps1 is there): its game build changes only by that script, on the
 /// maintainer's word, so the launcher installs no updates in it.
 fn dev_checkout(root: &Path) -> bool {
@@ -746,6 +755,8 @@ fn watch_lobby(root: PathBuf, online: Online, id: u64, mut after: u64, me: i64, 
                             "counts" => chat_line(&mut s, "info", "", "Everyone is ready: the game starts in a few seconds."),
                             _ => chat_line(&mut s, "info", "", "Waiting for more players."),
                         },
+                        // (TODO 254, server 0.9.8: a generated map nobody there could make)
+                        "newmap" => chat_line(&mut s, "info", "", "This generated map couldn't be made: the lobby has another one now."),
                         "launch" => {
                             launch = true;
                             chat_line(&mut s, "info", "", if auto { "The game begins: starting it…" } else { "The host launched the game: starting it…" });
@@ -1860,6 +1871,25 @@ mod tests {
         assert_eq!(api(&root).unwrap().base(), dead_mirror);
         assert!(t1.elapsed() < Duration::from_millis(500), "no new check for a while");
         println!("(relay3) the main address stalled: found in {} ms", took.as_millis());
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn the_account_file_follows_a_new_name() {
+        let root = std::env::temp_dir().join(format!("sc64-account-name-{}", std::process::id()));
+        fs::create_dir_all(root.join("launcher")).unwrap();
+        account_named(&root, &json!({ "id": 7, "name": "Bill" }));
+        assert!(account(&root).is_none(), "signed out: nothing is made");
+        keep_account(&root, &json!({ "user": { "id": 7, "name": "Bob" }, "token": "t" })).unwrap();
+        for (user, name) in [(json!({ "id": 8, "name": "Zed" }), "Bob"), (json!({ "id": 7 }), "Bob"), (Value::Null, "Bob"), (json!({ "id": 7, "name": "Bill" }), "Bill")] {
+            account_named(&root, &user);
+            assert_eq!(account(&root), Some((name.to_string(), "t".to_string())), "{}", user);
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

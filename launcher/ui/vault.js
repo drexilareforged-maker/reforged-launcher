@@ -55,7 +55,7 @@ window.CVault = (() => {
     "Before you share", "Read the terms", "I made this, or I have the right to share it, and it holds no file of the original game.",
     "Licence", "No licence beyond the terms", "Others may not change it and share changed copies.", "Optional: let others change it",
     "Only mods and maps you made, or may share, go in the vault. Files of the original game are never shared: the launcher compares your files with your game's and stops if one is the game's. An admin looks at each item before other players see it.",
-    "Your uploads", "Nothing shared yet.", "Withdraw", "Send a counter-notice", "Reports", "A copyright notice from", "who says this work is copied:", "Their address:",
+    "Your uploads", "Nothing shared yet.", "Looking for your uploads…", "Withdraw", "Send a counter-notice", "Reports", "A copyright notice from", "who says this work is copied:", "Their address:",
     "You can answer with a counter-notice if you believe it was hidden by mistake.", "Counter-notice sent: an admin will decide.",
     "Reports to look at", "No reports waiting.", "Restore", "Hide", "Remove", "Strikes (copyright removals)", "The uploader's counter-notice:", "Note (optional)",
     "Report this", "Why are you reporting it?", "What is wrong (a few words)", "The work you say is copied: its name, and where the original is", "Your e-mail address (the uploader and the admins can answer you)",
@@ -192,7 +192,7 @@ window.CVault = (() => {
         ${kindKnown ? `<select id="cvModKind" aria-label="Kind of mod">${[["all", "All mods"], ["sim", "Changes the game"], ["ui", "Interface only"]].map(([k, t]) => `<option value="${k}" ${st.modKind === k ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}</div>
       ${panels("mod")}
       ${exCards || (list && list.length) ? `<div class="vault-grid">${exCards}${list ? list.map(card).join("") : ""}</div>` : ""}
-      ${!list ? (st.modsError ? `<p class="gen-hint bad" style="color:var(--warn)">${esc(modsErrorText(st.modsError))}</p>` : `<p class="faint">Looking in the mod vault…</p>`)
+      ${!list ? (st.modsError ? (modsErrorText(st.modsError) !== st.modsError ? `<p class="gen-hint bad" style="color:var(--warn)">${esc(modsErrorText(st.modsError))}</p>` : H.failState(st.modsError, "The vault's mods", "vaultmods")) : `<p class="faint">Looking in the mod vault…</p>`)
         : !list.length && !exCards ? `<div class="empty"><b>${st.modSearch || kind !== "all" ? "No mod matches" : "No mods in the vault yet"}</b><div class="faint">${kind !== "all" ? "Try another kind of mod." : st.modSearch ? "Try another name." : canShare() ? "Share a mod you made, or one whose author allows it, from Your mods below." : "Mods will show here once the Reforged team has added some."}</div></div>` : ""}
       ${shareFormHtml()}${ownModsHtml()}`;
   }
@@ -226,9 +226,9 @@ window.CVault = (() => {
   function panels(kind) {
     const s = S();
     if (!signedIn()) return "";
-    const items = (st.mine || []).filter((x) => x.kind === kind);
-    const upl = !items.length && !canShare() ? "" : `<details class="more" style="margin:0 0 12px" ${items.some((x) => x.status === "hidden" || (x.reports || []).some((r) => !r.outcome)) ? "open" : ""}><summary>Your uploads (${items.length})</summary>
-      ${items.length ? `<div style="margin-top:10px">${items.map(uploadRow).join("")}</div>` : `<p class="faint" style="margin:10px 0 0">Nothing shared yet.</p>`}</details>`;
+    const items = (st.mine || []).filter((x) => x.kind === kind), lost = !st.mine && st.mineError;  // (no answer: no "0", and it says so)
+    const upl = !items.length && !canShare() ? "" : `<details class="more" style="margin:0 0 12px" ${items.some((x) => x.status === "hidden" || (x.reports || []).some((r) => !r.outcome)) || lost ? "open" : ""}><summary>${st.mine ? `Your uploads (${items.length})` : "Your uploads"}</summary>
+      ${items.length ? `<div style="margin-top:10px">${items.map(uploadRow).join("")}</div>` : lost ? H.failState(st.mineError, "Your uploads", "vaultmine") : `<p class="faint" style="margin:10px 0 0">${st.mine ? "Nothing shared yet." : "Looking for your uploads…"}</p>`}</details>`;
     const rep = s.vaultAdmin && st.admin ? `<details class="more" style="margin:0 0 12px" ${st.admin.length ? "open" : ""}><summary>Reports to look at (${st.admin.filter((x) => x.kind === kind).length})</summary>
       ${st.admin.filter((x) => x.kind === kind).length ? `<div style="margin-top:10px">${st.admin.filter((x) => x.kind === kind).map(adminRow).join("")}</div>` : `<p class="faint" style="margin:10px 0 0">No reports waiting.</p>`}</details>` : "";
     return upl + rep;
@@ -254,9 +254,13 @@ window.CVault = (() => {
   }
 
   // ---- loading ----
+  let modsAsked = 0;
+  const retryMods = () => { st.modsError = ""; refresh(); return loadMods(); };
   async function loadMods() {
     if (!window.Api || !Api.cvMods || !signedIn()) return;
-    const r = await Api.cvMods(st.modSearch).catch((e) => ({ ok: false, error: String(e) }));
+    const n = ++modsAsked;
+    const r = await H.askList(Api.cvMods(st.modSearch), "mods");
+    if (n !== modsAsked) return;  // (a later search is under way: its answer is the one shown)
     st.modsError = r.ok ? "" : r.error || "No answer.";
     if (r.ok) { st.mods = r.mods; S().vaultAdmin = !!r.admin; }
     if (S().view === "mods") refresh();
@@ -276,7 +280,7 @@ window.CVault = (() => {
   async function loadMine() {
     if (!window.Api || !Api.cvMine || !signedIn()) return;
     const r = await Api.cvMine().catch((e) => ({ ok: false, error: String(e) }));
-    st.mineError = r.ok ? "" : r.error || "";
+    st.mineError = r.ok ? "" : r.error || "No answer.";
     if (r.ok) st.mine = r.items;
     if (r.ok && r.admin) S().vaultAdmin = true;   // (the server says it here too: the lists may not have answered yet)
     st.mineTried = true;
@@ -617,5 +621,5 @@ window.CVault = (() => {
     if (t.dataset.cvAuto) setAuto(t.checked);
   }
 
-  return { init, creditBlock, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, lobbyMap, lobbyMod, lobbyItem, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
+  return { init, creditBlock, WORDS, PATTERNS, canShare, soonLine, introMaps, creditMissing, creditOf, loadStatus, termsVersion: () => String(info().terms_version), shareBlock, sharedLine, reportButton, statusTag, modsView, panels, enter, retryMods, lobbyMap, lobbyMod, lobbyItem, lobbyNotice, loadMine, reasonName, mdToHtml, state: st };
 })();

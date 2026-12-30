@@ -100,7 +100,7 @@ window.UnitDb = (() => {
     Object.assign(st, { phase: "busy", error: "", data: null });
     H.render();
     const build = H.build();
-    const r = await H.Api.unitTable(H.engine());
+    const r = await H.Api.unitTable(H.engine()).catch((e) => ({ ok: false, error: String(e) }));  // (else "Reading the units…" for ever)
     if (r && r.ok) Object.assign(st, { phase: "ready", data: { reforged: r.reforged || [], vanilla: r.vanilla || [] }, build });
     else Object.assign(st, { phase: "error", error: (r && r.error) || "" });
     if (H.S.view === "units") H.render();

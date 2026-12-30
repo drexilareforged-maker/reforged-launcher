@@ -404,18 +404,54 @@ impl Link {
 /// game takes the port some seconds after it is looked up here, and Windows lets another program hold 127.0.0.1's side of it
 /// beside the game. That program then gets every packet meant for the game, its own wake-ups too: the game never sent one
 /// packet, its log looked right, and the host's start ended with "didn't connect in time". Tried on every address and on
-/// 127.0.0.1, because Windows tells of neither holder when the other address is asked for. The first try goes by this
-/// process's number: several of these started together don't choose the same port.
+/// 127.0.0.1, because Windows tells of neither holder when the other address is asked for; then as the game takes it
+/// (ours_alone). The first try goes by this process's number: several of these started together don't choose the same port.
 pub fn free_udp_port() -> io::Result<u16> {
     const FIRST: u32 = 20000;
     const COUNT: u32 = 12499; // (no common factor with 4, the step of Windows' process numbers)
     for i in 0..200 {
         let port = (FIRST + (std::process::id() % COUNT + i * 37) % COUNT) as u16;
-        if [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST].iter().all(|a| UdpSocket::bind((*a, port)).is_ok()) {
+        if [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST].iter().all(|a| UdpSocket::bind((*a, port)).is_ok()) && ours_alone(port) {
             return Ok(port);
         }
     }
     Ok(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?.local_addr()?.port())
+}
+
+/// (after TODO 284) Can this port be had as the game takes it: for itself alone (SO_EXCLUSIVEADDRUSE, all addresses)? A plain try
+/// tells nothing of a program that holds the port on the PC's network address only, and the game could not start on it. When this
+/// can't be asked at all (no socket, no such option), the plain tries count
+#[cfg(windows)]
+fn ours_alone(port: u16) -> bool {
+    const AF_INET: i32 = 2;
+    const SOCK_DGRAM: i32 = 2;
+    const SOL_SOCKET: i32 = 0xffff;
+    const SO_EXCLUSIVEADDRUSE: i32 = !4;
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn socket(af: i32, kind: i32, protocol: i32) -> usize;
+        fn setsockopt(s: usize, level: i32, name: i32, value: *const i32, len: i32) -> i32;
+        fn bind(s: usize, addr: *const u8, len: i32) -> i32;
+        fn closesocket(s: usize) -> i32;
+    }
+    // (a sockaddr_in: the family, the port in the network's order, 0.0.0.0)
+    let mut addr = [0u8; 16];
+    addr[..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
+    addr[2..4].copy_from_slice(&port.to_be_bytes());
+    // SAFETY: plain calls with buffers that live through them; the socket is closed here. Winsock runs: free_udp_port has bound before
+    unsafe {
+        let s = socket(AF_INET, SOCK_DGRAM, 0);
+        if s == usize::MAX {
+            return true;
+        }
+        let ours = setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, &1, 4) != 0 || bind(s, addr.as_ptr(), 16) == 0;
+        closesocket(s);
+        ours
+    }
+}
+#[cfg(not(windows))]
+fn ours_alone(_port: u16) -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -435,6 +471,19 @@ mod tests {
         let c = free_udp_port().unwrap();
         assert!([a, b, c].iter().all(|p| (20000..32499).contains(p)), "{} {} {}", a, b, c);
         assert!(a != b && b != c && a != c, "{} {} {}", a, b, c);
+        // A program that holds the port on one address only, the network's among them, is seen: the game asks for the port for
+        // itself alone and would not get it (here and not in a test beside this one: both would look at the same ports)
+        // (this PC's address in its network: a UDP "connect" sends nothing; without a network that one is left out)
+        let lan = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr())).ok();
+        let lan = lan.map(|a| a.ip()).filter(|a| !a.is_unspecified() && !a.is_loopback());
+        println!("the network's address: {}", if lan.is_some() { "tried" } else { "none here" });
+        for at in lan.into_iter().chain([Ipv4Addr::LOCALHOST.into(), Ipv4Addr::UNSPECIFIED.into()]) {
+            let free = free_udp_port().unwrap();
+            let held = UdpSocket::bind((at, free)).unwrap();
+            let next = free_udp_port().unwrap();
+            assert_ne!(next, free, "held on {}", if at.is_loopback() { "127.0.0.1" } else if at.is_unspecified() { "0.0.0.0" } else { "the network's address" });
+            drop(held);
+        }
     }
 
     /// A stand-in relay: answers BIND with BOUND (while `up`), and passes DATA between two bound tickets as FROM

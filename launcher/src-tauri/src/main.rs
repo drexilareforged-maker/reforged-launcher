@@ -43,8 +43,12 @@ mod mapmaker;
 mod modcopies;
 mod mapshare;
 mod oldgame;
+#[cfg(windows)]
+mod one;
 mod online;
 mod placegame;
+#[cfg(test)]
+mod texts;
 mod unitdb;
 mod units;
 mod upnp;
@@ -3213,6 +3217,11 @@ fn main() {
         std::env::set_var("TOKIO_WORKER_THREADS", "32");
     }
     let root = find_project();
+    // (TODO 291: this copy's launcher is open already: that one comes to the front, this start ends)
+    #[cfg(windows)]
+    if root.as_deref().map_or(false, one::already_open) {
+        return;
+    }
     let cache = root.as_ref().map(|r| r.join("launcher").join("cache"));
     if let Some(r) = &root {
         online::recover_install(r); // (fix-install: an install of the game that was cut short)
@@ -3220,11 +3229,17 @@ fn main() {
         let r = r.clone();
         let _ = std::thread::Builder::new().name("sc64-own-folders".into()).spawn(move || folders::make_own(&r));
     }
+    #[cfg(windows)]
+    let marked = root.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(App { root })
         .manage(online::Online::default())
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(windows)]
+            if let (Some(r), Some(Ok(w))) = (&marked, tauri::Manager::get_webview_window(app, "main").map(|w| w.hwnd())) {
+                one::mark(r, w.0 as isize);
+            }
             online::window_is(app.handle().clone());  // (0.23.13: a lobby that starts by itself asks the page for its setup)
             Ok(())
         })
@@ -3245,7 +3260,7 @@ fn main() {
                                                  extras::online_live_stop, extras::net_test, extras::vault_maps, extras::vault_map_get,
                                                  extras::vault_map_preview, extras::vault_map_share, extras::mod_install, extras::mod_remove,
                                                  extras::replay_setup, oldgame::replay_game, oldgame::reopen_watch, discord::discord_state, discord::discord_set, discord::discord_activity,
-                                                 extras2::online_password, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
+                                                 extras2::online_password, extras2::online_name, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
                                                  hotkeys::hotkeys_read, hotkeys::hotkeys_save, unit_table, keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,

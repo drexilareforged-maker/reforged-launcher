@@ -25,7 +25,7 @@ window.Survival = (() => {
     seedError: "",       // why there is none (the server's words)
     unavailable: false,  // the server has no such routes (older than 0.8.0)
     boards: { week: null, all: null },
-    boardError: "",
+    boardError: { week: "", all: "" }, meError: "",
     me: null,
     tab: "week",
     runs: [],            // the games started here: the program's records, newest first
@@ -109,8 +109,7 @@ window.Survival = (() => {
   const setPractice = (m) => { try { localStorage.setItem(KEY_PRACTICE, m === "hard" ? "hard" : "easy"); } catch { /* private mode */ } };
   const FACTIONS = [[0, "Random"], [1, "UEF"], [2, "Aeon"], [3, "Cybran"], [4, "Seraphim"]];
   // (an error as the page shows it: a server out of reach said so, in the page's own words (no problem window opens by itself); the server's own refusal kept as it came)
-  const NET = /^RF-\d{3}\||can't be reached|cannot be reached|timed out|connection (refused|reset)|error sending request|os error 1[01]0\d\d\b|unreachable/i;
-  const errLine = (e) => (!e || NET.test(String(e)) ? T("The game server can't be reached. Try again in a moment.") : `<span data-no-i18n>${esc(e)}</span>`);
+  const errLine = (e) => (!e || /^RF-\d{3}\|/.test(String(e)) || RF.isNet(e) ? T("The game server can't be reached. Try again in a moment.") : `<span data-no-i18n>${esc(e)}</span>`);
   const pending = () => st.runs.some((r) => r.status === "playing" || r.status === "result" || (r.status === "failed" && !r.final));
 
   // ---- asking ----
@@ -131,7 +130,10 @@ window.Survival = (() => {
     st.unavailable = false;
     const a = answerOf(seed), b = answerOf(week), c = answerOf(all), d = answerOf(mine);
     if (a.ok) { st.seed = a.v; st.seedAt = Date.now(); st.seedError = ""; } else { st.seed = null; st.seedError = st.unavailable ? "" : a.error; }
-    st.boardError = b.ok || c.ok ? "" : (st.unavailable ? "" : b.error || c.error || "");
+    // (each board, and the player's own results, by itself: one that did not come stayed at "Loading…" when the other had)
+    const why = (x) => (x.ok || st.unavailable ? "" : x.error);
+    st.boardError = { week: why(b), all: why(c) };
+    st.meError = why(d);
     if (b.ok) st.boards.week = b.v;
     if (c.ok) st.boards.all = c.v;
     if (d.ok) st.me = d.v;
@@ -373,7 +375,7 @@ window.Survival = (() => {
   const entryHtml = (e) => {
     const own = e.name === me();
     const watch = e.replay || own ? `<button type="button" class="btn tiny" data-rs="watch" data-run="${esc(e.run)}" ${st.watching ? "disabled" : ""}>${T("Watch")}</button>` : "";
-    return `<tr class="${own ? "rs-own" : ""}" data-rs-row="${esc(e.rank)}"><td class="spot">${esc(e.rank)}</td><td><span data-no-i18n>${esc(e.name)}</span>${own ? ` <span class="tag mag">${T("You")}</span>` : ""}${checkTag(e)}</td><td class="rs-r" data-no-i18n>${esc(e.rounds)}</td><td class="rs-r" data-no-i18n>${esc(fmtTime(e.seconds))}</td><td class="rs-r" data-no-i18n>${esc(e.score)}</td><td class="rs-r">${watch}</td></tr>`;
+    return `<tr class="${own ? "rs-own" : ""}" data-rs-row="${esc(e.rank)}"><td class="spot">${esc(e.rank)}</td><td>${H.nameIn(e.name)}${own ? ` <span class="tag mag">${T("You")}</span>` : ""}${checkTag(e)}</td><td class="rs-r" data-no-i18n>${esc(e.rounds)}</td><td class="rs-r" data-no-i18n>${esc(fmtTime(e.seconds))}</td><td class="rs-r" data-no-i18n>${esc(e.score)}</td><td class="rs-r">${watch}</td></tr>`;
   };
   function boardPanel() {
     const key = st.tab === "all" ? "all" : "week";
@@ -382,7 +384,7 @@ window.Survival = (() => {
     let body;
     if (!signedIn()) body = `<div class="list-state" data-liststate="empty"><b>${T(configured() ? "Sign in" : "Ranked needs the game server. This copy has none set up. Practice works.")}</b>${configured() ? `<span>${T("Ranked needs a sign-in: it gets this week's seed from the server and sends your result. Practice works without one.")}</span><button type="button" class="btn tiny" data-rs="signin">${T("Sign in")}</button>` : ""}</div>`;
     else if (st.unavailable) body = `<div class="list-state" data-liststate="unavailable"><b>${T("This server has no Reforged Survival boards yet (it needs server 0.8.0). Practice works; Ranked and the boards come with the server's update.")}</b></div>`;
-    else if (!b && st.boardError) body = `<div class="list-state warn" data-liststate="unreachable" role="alert"><b>${errLine(st.boardError)}</b><button type="button" class="btn tiny" data-rs="refresh">${T("Try again")}</button></div>`;
+    else if (!b && st.boardError[key]) body = `<div class="list-state warn" data-liststate="unreachable" role="alert"><b>${errLine(st.boardError[key])}</b><button type="button" class="btn tiny" data-rs="refresh">${T("Try again")}</button></div>`;
     else if (!b) body = `<div class="list-state" data-liststate="loading" role="status"><span class="mp-spin" aria-hidden="true"></span>${T("Loading…")}</div>`;
     else {
       const list = b.entries || [];
@@ -400,7 +402,7 @@ window.Survival = (() => {
     const line = (label, e) => `<div class="rs-bestline" data-rs-best="${esc(label)}"><span class="lbl">${T(label)}</span>${e ? `<b data-no-i18n>#${esc(e.rank)}</b><span data-no-i18n>${esc(e.rounds)}</span> <span>${T("Rounds")}</span> <span data-no-i18n>${esc(fmtTime(e.seconds))}</span> <span data-no-i18n>${esc(e.score)}</span> <span>${T("Score")}</span>` : `<span class="faint">-</span>`}</div>`;
     const m = st.me;
     const body = !signedIn() || st.unavailable ? `<p class="faint">${T("Nothing yet. Play a Ranked run.")}</p>`
-      : m ? line("Best this week", m.best_week) + line("Best of all time", m.best_all) : `<p class="faint">${T("Loading…")}</p>`;
+      : m ? line("Best this week", m.best_week) + line("Best of all time", m.best_all) : `<p class="faint">${st.meError ? errLine(st.meError) : T("Loading…")}</p>`;
     return `<div class="panel"><div class="panel-head"><span class="panel-title">${T("Your best")}</span></div><div class="panel-body">${body}</div></div>`;
   }
   function rulesPanel() {

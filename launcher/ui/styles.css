@@ -416,8 +416,10 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .code-box {
   display: inline-block; margin: 12px 0 6px; padding: 9px 18px; font-family: var(--mono); font-size: 28px; letter-spacing: 7px; color: var(--cyan);
   border: 1px solid var(--cyan); background: rgba(63, 140, 255, 0.06); box-shadow: 0 0 22px -6px var(--cyan-glow), inset 0 0 18px -8px var(--cyan-glow);
-  text-shadow: 0 0 12px var(--cyan-glow); user-select: all;
+  text-shadow: 0 0 12px var(--cyan-glow); user-select: all; cursor: pointer;
 }
+.code-box:hover { background: rgba(63, 140, 255, 0.14); }
+.code-box.hid { user-select: none; }
 .online-lines { margin: 4px 0 10px; padding-left: 0; list-style: none; font-family: var(--mono); font-size: 12.5px; color: var(--text-2); }
 .online-lines li { margin: 4px 0; }
 .online-lines li::before { content: "> "; color: var(--mag); }
@@ -616,9 +618,15 @@ body.calm *, body.calm *::before, body.calm *::after { animation-play-state: pau
 /* Launcher 0.12.0 (2026-12-01): players, the connection test, live games, the vaults, reports, the notice */
 button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--cyan); cursor: pointer; text-align: left; }
 button.link:hover { text-decoration: underline; }
+/* (TODO 294) a player's name in a card or a line: it keeps its colour, lighter and underlined when pointed at */
+.name-in { cursor: pointer; }
+.name-in:hover, .name-in:focus-visible { text-decoration: underline; filter: brightness(1.3); }
+.name-in:focus-visible { outline: 1px solid var(--mag); outline-offset: -1px; }
+@container page (max-width: 900px) { .play.one-player > :last-child { order: -1; } }  /* (one column: the player first, then the lists) */
 .lm button.link { color: var(--text); font-weight: 600; }
 .notice-bar { margin: 0 0 16px; padding: 10px 14px; background: rgba(255, 215, 94, 0.09); border: 1px solid rgba(255, 215, 94, 0.45); box-shadow: inset 3px 0 0 var(--yellow); color: var(--yellow); font-size: 13.5px; }
 .notice-bar b { font-family: var(--font-head); letter-spacing: 0.1em; text-transform: uppercase; font-size: 11.5px; margin-right: 8px; }
+.profile-top .kv dd { word-break: normal; overflow-wrap: anywhere; }
 .profile-top { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; }
 .big-rating { font-family: var(--font-head); font-size: 44px; line-height: 1; color: var(--mag); text-shadow: 0 0 18px var(--mag-glow); min-width: 120px; }
 .big-rating span { display: block; margin-top: 6px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); text-shadow: none; }
@@ -1677,11 +1685,18 @@ tr.rs-gap td { text-align: center; color: var(--text-3); letter-spacing: 0.3em; 
 .ud-wh { margin-top: 7px; }
 .ud-wd { color: var(--text-2); padding-left: 10px; }
 @media (max-width: 1100px) { .ud-body.open { grid-template-columns: minmax(0, 1fr); } .ud-body.open .ud-card { order: -1; position: static; max-height: none; } }
-/* (0.23.13) The lobby: the players at the left, one row each; the chat in the middle; the map, the
-   rules at a glance and the other games at the right. In a window too narrow for three, the map and rules go under the chat. */
-.lobby.l9 { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
-.l9 > *, .l9-mid > *, .l9-side > * { min-width: 0; }
-.l9-mid, .l9-side { display: grid; gap: 14px; align-content: start; min-width: 0; }
+/* (TODO 287) The lobby in two columns: at the left the players, one row each, and the chat under them, as wide; at the right the map,
+   the rules at a glance, the options and the other games. In a narrow window one column, in the order of the page's text.
+   The players' panel always has the height its rows need; the chat takes what is left of the window, or stands beside
+   them when that is too little (app.js lobbyFit). So the
+   right column counts as no height (it is often the longer one, and would stretch the chat): the page scrolls to its end. */
+.view:has(> .lobby.l9) { display: flex; flex-direction: column; }
+.view:has(> .lobby.l9) > * { flex: none; }
+.view > .lobby.l9 { display: grid; flex: 1 0 auto; grid-template-columns: minmax(0, 1fr) clamp(250px, calc(100cqw - 974px), 38cqw); gap: 14px; align-items: stretch; }
+.l9 > *, .l9-main > *, .l9-side > * { min-width: 0; }
+.l9-main { display: flex; flex-direction: column; gap: 14px; }
+.l9-side { display: grid; grid-auto-rows: max-content; gap: 14px; align-content: start; height: 0; }
+.l9-side::after { content: ""; height: 16px; }
 .l9 .panel-body { padding: 12px 14px 14px; }
 .l9 .lobby-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 22px; }
 .l9 .lt-col, .l9 .lobby-teams > .lt-col:only-child { display: block; }
@@ -1721,35 +1736,63 @@ button.lr-more:hover, .lr.shown button.lr-more { color: var(--cyan); }
 .lr-kick input { flex: 1; min-width: 0; padding: 4px 8px; font-size: 12px; }
 .lr .ls-need { padding: 0 0 7px 21px; }
 .l9 .lt-open { margin-top: 12px; }
-.l9 .lobby-chat .panel-body { display: flex; flex-direction: column; }
-.l9 .lobby-chat .chat-log { height: clamp(110px, calc(100vh - 730px), 320px); font-size: 13px; }
-.l9 .lobby-map .map-spots { max-width: none; }
+.l9 .lobby-armies { flex: none; }
+.l9 .lobby-chat { flex: 1 0 auto; display: flex; flex-direction: column; }
+.l9 .lobby-chat .panel-body { flex: 1 0 auto; display: flex; flex-direction: column; }
+.l9 .lobby-chat .chat-log { flex: 1 0 84px; height: 84px; font-size: 13px; }
+/* (the map as large as its column, but never so high that the rules under it leave the window) */
+.l9 .lobby-map { --pic: max(300px, calc(100vh - 530px)); }
+.l9 .lobby-map .map-spots { max-width: var(--pic); margin: 0 auto; }
 .l9 .lobby-map .spot-name { display: none; }
 .l9 .lobby-map .spot-mark:hover .spot-name, .l9 .lobby-map .spot-mark.hover .spot-name { display: block; }
 .l9 .lobby-desc { -webkit-line-clamp: 2; }
-.l9 .lobby-opts .lo-list { columns: 2; column-gap: 22px; }
+.l9 .lobby-desc:not(.of-map) { -webkit-line-clamp: none; }  /* (what is wrong with the map, and what to do: whole) */
+.l9 .rg-row { flex-wrap: wrap; gap: 0 12px; }  /* (a long value goes under its name, not through its own middle) */
+.l9 .rg-v { margin-left: auto; overflow-wrap: break-word; }
+.l9 .lobby-opts .lo-list { column-gap: 22px; }
 .l9 .lobby-opts .opt-group { break-after: avoid; }
 .l9 .lobby-opts .lo-row { break-inside: avoid; }
+/* (a narrow column, as in the window's first size, 1320 x 840: a choice goes under its name, and both are read whole; Russian names were cut there) */
+.l9 .lobby-opts .lo-list { container: lopts / inline-size; }
+@container lopts (max-width: 420px) {
+  .l9 .lobby-opts label.lo-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+  .l9 .lobby-opts .lo-k { white-space: normal; }
+}
+@container lopts (max-width: 330px) {
+  .l9 .lobby-opts label.lo-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 6px 0; }
+  .l9 .lobby-opts div.lo-row:not(:has(.lo-wide)) { display: flex; flex-wrap: wrap; gap: 0 10px; }
+  .l9 .lobby-opts .lo-v:not(.lo-wide) { margin-left: auto; white-space: normal; }
+}
 .auto-clock { flex: none; min-width: 46px; padding: 2px 8px; font-family: var(--mono); font-size: 14px; font-weight: 700; text-align: center; color: var(--bg-1); background: var(--warn); }
 .auto-clock.go { background: var(--cyan); }
 .lg-row.auto, .gcard.auto { border-left: 3px solid var(--mag); }
-/* (a low window: the map smaller and its description as the title's tooltip, so that the rules stand beside the chat as in the draft) */
+/* (a low window: the chat at the top of the right column; the same element, so its text, focus and scroll stay) */
+@container page (min-width: 980.1px) {
+  .view > .lobby.l9.chat-side { grid-template-rows: max-content 1fr; }
+  .chat-side > .l9-main { display: contents; }
+  .chat-side .lobby-armies { grid-column: 1; grid-row: 1 / span 2; align-self: start; min-width: 0; }
+  .chat-side .lobby-chat { grid-column: 2; grid-row: 1; min-width: 0; }
+  .chat-side > .l9-side { grid-column: 2; grid-row: 2; }
+  .l9.chat-side .lobby-chat .chat-log { flex: none; height: clamp(124px, calc(100vh - 560px), 320px); }
+}
+/* (a column wide enough: the map's words beside it; wider still: the options in two columns, their names uncut) */
+@container page ((min-width: 1514px) or ((min-width: 560px) and (max-width: 980px))) {
+  .l9 .lobby-map:has(> .map-spots) { display: grid; grid-template-columns: minmax(0, var(--pic)) minmax(212px, 1fr); align-items: start; }
+  .l9 .map-spots + .pane-body { min-width: 0; padding: 14px 14px 14px 16px; }
+}
+@container page ((min-width: 2100px) or ((min-width: 760px) and (max-width: 980px))) {
+  .l9 .lobby-opts .lo-list { display: block; columns: 2; }
+}
+/* (a low window and the words under the map: its description is the title's tooltip only) */
 @media (max-height: 1000px) {
-  @container page (min-width: 861px) {
-    .l9 .lobby-map .map-spots { max-width: 200px; margin: 0 auto; }
+  @container page (min-width: 980.1px) and (max-width: 1513.9px) {
     .l9 .lobby-desc.of-map, .l9 .spot-hint:not(.now) { display: none; }
   }
 }
-@container page (max-width: 1040px) {
-  .lobby.l9 { grid-template-columns: minmax(0, 1fr) 250px; }
-}
-@container page (max-width: 860px) {
-  .lobby.l9 { grid-template-columns: minmax(0, 1fr); }
-  .l9-side { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
-}
-@container page (max-width: 640px) {
-  .lobby.l9 { grid-template-columns: minmax(0, 1fr); }
-  .l9 .lobby-opts .lo-list { columns: 1; }
+@container page (max-width: 980px) {
+  .view > .lobby.l9 { flex: none; grid-template-columns: minmax(0, 1fr); }
+  .l9-side { height: auto; }
+  .l9 .lobby-chat .chat-log { flex: none; height: clamp(208px, calc(100vh - 560px), 360px); }
 }
 
 /* ---- launcher 0.23.14: flags beside names; the replays as cards, and the window on one replay ---- */
@@ -1794,7 +1837,7 @@ button.lr-more:hover, .lr.shown button.lr-more { color: var(--cyan); }
 .rw-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 24px; }
 @media (max-width: 1000px) { .rp-grid { grid-template-columns: minmax(0, 1fr); } }
 
-/* ---- launcher 0.23.14: the lobby's players large, what the host does on each row, a row dragged; the chat small, over the map ---- */
+/* ---- launcher 0.23.14: the lobby's players large, what the host does on each row, a row dragged; the chat small ---- */
 .l9 .lobby-armies .panel-body { container: armies / inline-size; }
 .l9 .lt-col:only-child .lr-list, .l9 .lt-open .lr-list { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 22px; }
 .lr-list > .lr { border-bottom: 1px solid var(--line); margin-top: -1px; }
@@ -1844,11 +1887,3 @@ b.lr-rate { color: var(--mag); font-weight: 600; }
 .lr .ls-who:not(.ai):has(> .flag) { display: flex; align-items: center; }
 .lr .ls-who > .flag { flex: none; }
 .lr .ls-who > .cn { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* (a large window: the map and the chat side by side, both whole) */
-@container page (min-width: 1400px) {
-  .lobby.l9 { grid-template-columns: minmax(0, 1fr) 640px; }
-  .l9-side { grid-template-columns: minmax(0, 1fr) 300px; }
-  .l9-side > * { grid-column: 1; }
-  .l9-side > .lobby-chat { grid-column: 2; grid-row: 1 / span 8; align-self: start; }
-  .l9 .lobby-chat .chat-log { height: clamp(200px, calc(100vh - 560px), 520px); }
-}

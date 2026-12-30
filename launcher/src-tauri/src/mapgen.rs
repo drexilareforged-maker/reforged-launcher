@@ -769,7 +769,7 @@ pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
         (version, args, count, if fixed { 1 } else { REROLLS })
     };
     let m = manifest_for(root, &version)?;
-    let (exe, cwd) = program(root, &m)?;
+    let (exe, _) = program(root, &m)?;
     if !exe.is_file() {
         return Err(format!("The map generator {} isn't downloaded yet.", version));
     }
@@ -787,8 +787,10 @@ pub fn make(root: &Path, c: &Value) -> Result<Value, String> {
         if left > 1 {
             a.push(format!("--num-to-generate={}", left));
         }
-        a.push(format!("--out-path={}", staging.display()));
-        let (out, err) = match run(&exe, &cwd, &a, LIMIT_PER_MAP * left) {
+        // (TODO 254: its working folder, not named: its Java reads the letters of an argument that Windows' own code page lacks, as of a
+        // Documents folder in Russian on an English PC, as "?", and made no map there)
+        a.push("--out-path=.".into());
+        let (out, err) = match run(&exe, &staging, &a, LIMIT_PER_MAP * left) {
             Ok(x) => x,
             Err(e) => {
                 let _ = fs::remove_dir_all(&staging);
@@ -1016,7 +1018,7 @@ mod tests {
         let have = game_files(&game);
         for name in generated_in(&dir) {
             let gone = strip_unknown_units(&dir.join(&name), &name, &have).unwrap();
-            println!("REPAIR {} {}", name, gone.join(","));
+            println!("REPAIR {} {} | lacks: {}", name, gone.join(","), missing_art(&dir.join(&name), &name, &have).join(","));
         }
     }
 

@@ -69,6 +69,10 @@ window.M28 = (() => {
   return { SINCE, ONLINE_SINCE, UID, OWN_UID, CREDIT, fair, cheating, options, is };
 })();
 
+// THE NUMBER for Survival Surprises and Survival Enemy News: the first game build that knows them, the one after ui-108. If they go out with a
+// later build, change it here only.
+window.SURVIVAL_NEWS_SINCE = 109;
+
 window.LAUNCHER_DATA = {
   // (the name: "Reforged"; one place to change it. Unofficial and fan-made, said wherever it shows)
   appName: "Reforged",
@@ -317,6 +321,14 @@ window.LAUNCHER_DATA = {
     { key: "ReforgedSurvivalAdaptive", label: "Adaptive difficulty", group: "Survival", def: "on", since: 75, reforged: true, needs: ["ReforgedSurvival", "on"],
       help: "The waves follow how the players are doing: a little smaller when they struggle, a little bigger when they have it easy. The enemy never gives up. The wave panel shows the change.",
       values: [["on", "On"], ["off", "Off"]] },
+    // (Survival third round, 2026-12-30: known to the game builds from window.SURVIVAL_NEWS_SINCE on, the top of this file. `picked`: goes to the game,
+    // and into a lobby's setup, only as D.optSent says: while Survival is on, when it is not the default, and to a build that knows it)
+    { key: "ReforgedSurvivalSurprises", label: "Survival Surprises", group: "Survival", def: "off", since: window.SURVIVAL_NEWS_SINCE, reforged: true, picked: true, needs: ["ReforgedSurvival", "on"],
+      help: "The enemy does more than send waves: artillery landings, hidden Fire Beetles, tactical missiles, a commander flown in. Nothing announces them. Its waves go first for energy storages, mass fabricators and engineers. From wave 15 on their wrecks are worth less and less, down to half; from minute 40 the enemy builds guns near the map's edge, and from minute 60 the breaks get shorter. Off: only the waves and the enemy sites, as before. Some: one every 4 to 6 minutes, on Normal from about minute 6. Many: one every 2 to 4 minutes, on Normal from about minute 5.",
+      values: [["off", "Off"], ["some", "Some"], ["many", "Many"]] },
+    { key: "ReforgedSurvivalNews", label: "Survival Enemy News", group: "Survival", def: "full", since: window.SURVIVAL_NEWS_SINCE, reforged: true, picked: true, needs: ["ReforgedSurvival", "on"],
+      help: "How much you are told of the enemy without scouting. Full: the size of each wave, what the enemy builds, where and how far away, and the missile countdown. Short: that a wave comes and from where, how many enemies are alive, and that the enemy builds something: scout to learn more. None: only the wave clock, the nests left and a missile launch: everything else is up to your scouts and radars.",
+      values: [["full", "Full"], ["short", "Short"], ["none", "None"]] },
   ],
 
   // Units that can't be built (requested: units that can be kept from being built, as in the original
@@ -417,13 +429,31 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-108", build: "c96812a0", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-109", build: "a951be0b", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-30", title: "Game ui-109 · launcher 0.23.21", items: [
+      "Reforged AI, Advanced and Extreme: takes free mass points faster, upgrades earlier on small maps, plays island maps with an air force and a missile, and keeps room under a low unit limit.",
+      "Survival surprises: a new option, off at first: between waves the enemy lands artillery, sends hidden Fire Beetles, fires missiles or flies in a commander. A second option sets how much you are told.",
+      "AI: LOUD builds the units and buildings of mods that offer them to it.",
+      "F11 in an online game shows who holds the game up: each player's PC speed, and whose connection loses packets (Reforged games).",
+      "Select Building Sites: a new option, off at first: a click selects your own building that is not finished yet.",
+      "Score board: the switch beside Mass and Energy now says Income, Balance or Stored.",
+      "Online start: a game whose network port another program holds no longer waits without a word.",
+      "Players: click a name in the replays, a lobby or the chat to open that player's statistics and replays.",
+      "Lobby: the chat is wide, under the players; the map is larger, with the settings under it.",
+      "Lobbies that start by themselves: two more: 6 vs 6 on Dual Gap, and 3 vs 3 on a map generated anew for each game.",
+      "Your online name: change it in Settings, once in 30 days.",
+      "Launcher, lobby code: hide it for a stream, click it to copy.",
+      "Launcher opens once: a second start brings the open window to the front.",
+      "Launcher lists say when they could not be loaded and offer Try again.",
+      "Replays: the window about an online replay shows the AIs' colours and places too.",
+      "Chat: a bell on each private chat.",
+    ] },
     { date: "2026-12-30", title: "Game ui-108 · launcher 0.23.20", items: [
       "New opponent in Skirmish: AI: M28, that is M28AI by maudlin27, in nine forms and with its own game options. In Reforged and Vanilla games. In online lobbies too. CC BY-NC-SA 4.0, changed for Reforged.",
       "Reforged's own folders, mods-reforged and maps-reforged, are now the normal place for your mods and maps. You can switch off the folders you share with other game clients (Map Vault or Mod Vault, Installed).",
@@ -634,7 +664,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.20",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.21",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -889,3 +919,9 @@ window.LAUNCHER_DATA = {
 
 // Whether an AI is one an option asks for (`needsAI`): a key, a key's beginning with a star behind it ("m28*"), or a list of either
 window.LAUNCHER_DATA.aiFits = (needs, key) => [].concat(needs).some((n) => (n.endsWith("*") ? String(key || "").startsWith(n.slice(0, -1)) : key === n));
+
+// Whether an option marked `picked` goes to a game of build ui-`build` played with `options`: the build knows it, the option it needs is on
+// (not asked with `anyway`: a lobby's setup keeps the pick while Survival is off, as it keeps the other wave settings), it is not for
+// Reforged in a Vanilla game, and the value is one of its own and not the default (the game's own default is the same)
+window.LAUNCHER_DATA.optSent = (o, options, build, anyway) => !!build && build >= (o.since || 0) && (anyway || ((!o.needs || String(options[o.needs[0]]) === o.needs[1]) && !(o.reforged && options.ReforgedMode === "vanilla")))
+  && String(options[o.key]) !== String(o.def) && o.values.some(([v]) => v === String(options[o.key]));

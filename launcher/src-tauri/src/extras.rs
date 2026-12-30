@@ -29,7 +29,14 @@ pub(crate) fn q(text: &str) -> String {
 #[tauri::command]
 pub async fn online_me(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    crate::online::off(move || ok(signed_call(&root, "GET", "/api/v1/me", None))).await
+    crate::online::off(move || {
+        let r = signed_call(&root, "GET", "/api/v1/me", None);
+        if let Ok(v) = &r {
+            crate::online::account_named(&root, &v["user"]);
+        }
+        ok(r)
+    })
+    .await
 }
 
 #[tauri::command]

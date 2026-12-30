@@ -251,6 +251,7 @@ window.Api = (() => {
     // Launcher 0.13.0 (src-tauri/src/extras2.rs, online.rs, discord.rs): passwords, crash reports, friends, the lobby's
     // missing map and mods, the 1v1 queue, a Discord friend's Join
     onlinePassword: (old, nw) => invoke("online_password", { old, new: nw }),
+    onlineName: (name, password) => invoke("online_name", { name, password }),  // (TODO 293)
     onlinePasswordReset: (name, code, nw) => invoke("online_password_reset", { name, code, new: nw }),
     crashPreview: (file) => invoke("crash_preview", { file }),
     crashSend: (file, note) => invoke("crash_send", { file, note }),
@@ -402,6 +403,9 @@ window.Session = (() => {
     // (fix-loudsetup, 2026-12-21: an option marked `needsAI` (the LOUD AI's strength and adaptive settings) goes to the game only while an
     // army has that AI; LOUD mode has its own set)
     if (!config.loud) D.options.forEach((o) => { if (o.needsAI && !players.some((p) => D.aiFits(o.needsAI, p.AIPersonality))) delete options[o.key]; });
+    // (the Survival options of the build after ui-108: data.js optSent; config.build: a lobby's, else this PC's game)
+    const gameNo = config.build != null ? config.build : window.Session.buildNo ? window.Session.buildNo() : 0;
+    D.options.forEach((o) => { if (o.picked && !D.optSent(o, options, gameNo)) delete options[o.key]; });
     // (U3, 2026-12-11: the start positions are the launcher's, drawn before the launch when TeamSpawn says so (app.js
     // drawBattle): the game always gets "fixed", which the original's AIs read, and a revealed value as ReforgedReveal,
     // with which game ui-59 labels every army's start when the battle begins)
@@ -441,6 +445,7 @@ window.Session = (() => {
     D.options.forEach((o) => { if (o.skirmishOnly) delete options[o.key]; });
     return {
       map: s.map,
+      build,
       options,
       mods: s.mods || [],
       slots: (s.slots || []).map((x) => ({
