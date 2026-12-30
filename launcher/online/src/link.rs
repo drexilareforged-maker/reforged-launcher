@@ -400,7 +400,21 @@ impl Link {
 }
 
 /// A UDP port of this PC nobody uses now (for the game's lobby socket).
+/// (0.23.20, TODO 284) Not one of the ports the system gives out by itself (Windows: 49152 and up, Linux: 32768 and up): the
+/// game takes the port some seconds after it is looked up here, and Windows lets another program hold 127.0.0.1's side of it
+/// beside the game. That program then gets every packet meant for the game, its own wake-ups too: the game never sent one
+/// packet, its log looked right, and the host's start ended with "didn't connect in time". Tried on every address and on
+/// 127.0.0.1, because Windows tells of neither holder when the other address is asked for. The first try goes by this
+/// process's number: several of these started together don't choose the same port.
 pub fn free_udp_port() -> io::Result<u16> {
+    const FIRST: u32 = 20000;
+    const COUNT: u32 = 12499; // (no common factor with 4, the step of Windows' process numbers)
+    for i in 0..200 {
+        let port = (FIRST + (std::process::id() % COUNT + i * 37) % COUNT) as u16;
+        if [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST].iter().all(|a| UdpSocket::bind((*a, port)).is_ok()) {
+            return Ok(port);
+        }
+    }
     Ok(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?.local_addr()?.port())
 }
 
@@ -409,6 +423,19 @@ mod tests {
     use super::*;
     use crate::seal::Seal;
     use serde_json::json;
+
+    /// TODO 284: the game's port is none the system gives out by itself, and one that another program holds, on every address
+    /// or on 127.0.0.1 alone, is not chosen
+    #[test]
+    fn the_games_port_is_nobody_elses() {
+        let a = free_udp_port().unwrap();
+        let _one = UdpSocket::bind((Ipv4Addr::LOCALHOST, a)).unwrap();
+        let b = free_udp_port().unwrap();
+        let _all = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, b)).unwrap();
+        let c = free_udp_port().unwrap();
+        assert!([a, b, c].iter().all(|p| (20000..32499).contains(p)), "{} {} {}", a, b, c);
+        assert!(a != b && b != c && a != c, "{} {} {}", a, b, c);
+    }
 
     /// A stand-in relay: answers BIND with BOUND (while `up`), and passes DATA between two bound tickets as FROM
     struct Relay {

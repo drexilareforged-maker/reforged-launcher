@@ -4,6 +4,71 @@
 // alone, with our own layer on top (the maintainer's decision).
 // Status: written 2026-11-27.
 
+// M28AI by maudlin27, built into the game (the game's mods/M28AI-Reforged; CC BY-NC-SA 4.0, changed only to fit Reforged). Everything the
+// pages know of it is here: the game build that first has it, its eighteen AIs, its options and its mod's uid.
+window.M28 = (() => {
+  // the game build that first has it, "ui-108": an older game does not know the keys (app.js m28Else says who plays such a seat there)
+  const SINCE = 108;
+  // the game build from which online lobbies offer it (0: Skirmish alone)
+  const ONLINE_SINCE = 108;
+  // the game adds the AI as a mod by itself when an army plays it: this uid is then in the game and in its replay (shared/sc64-replay leaves it
+  // out of a replay's mods: nobody has to have it, or can turn it on)
+  const UID = "7b0d2c54-1f7e-4c1b-9a35-m28reforged332";
+  // (a player's own copy of M28AI, any version of it)
+  const OWN_UID = /^fnewm028-/i;
+  const CREDIT = "M28AI by maudlin27, CC BY-NC-SA 4.0, changed for Reforged.";
+  // [key, name, what it does]. The name goes to the game as the army's name, in every language, and M28 looks for "AI: M28" or "AIx: M28" in
+  // it: never translated (ru.json has each as it is)
+  const FORMS = [
+    ["m28ai", "M28", "Adapts to the map and the enemy and controls its units closely."],
+    ["m28aie", "M28 Easy", "The same economy, with most of the close control of units switched off."],
+    ["m28aiair", "M28 Air", "Prefers aircraft to land units."],
+    ["m28ailand", "M28 Land", "Prefers land units to aircraft."],
+    ["m28airush", "M28 Rush", "Prefers many land units of low tech."],
+    ["m28aitech", "M28 Tech", "Tries to win by higher technology."],
+    ["m28aiturtle", "M28 Turtle", "Prefers point defences and a strong base."],
+    ["m28ainavy", "M28 Navy", "Prefers ships to land units and aircraft."],
+    ["m28airandom", "M28 Random", "Takes one of the forms by chance when the game starts."],
+  ];
+  const row = (key, name, group, text) => ({ key, name, group, since: SINCE, onlineSince: ONLINE_SINCE || Infinity, help: `${text} ${CREDIT}` });
+  const fair = FORMS.map(([k, n, t]) => row(k, `AI: ${n}`, "M28", t));
+  const cheating = FORMS.map(([k, n, t]) => row(`${k}cheat`, `AIx: ${n}`, "M28, cheating", `${t} With twice the income and build speed.`));
+
+  // Its game options, M28's own keys, values and defaults. Shown, and sent, only while a slot has an M28 AI; in Vanilla too. They go as text;
+  // the game gives each the type M28 expects. The names are those of the game's own lobby (its ui/help/tooltips.lua). Not offered: the bonus
+  // the cheating ones begin with (2.0, by the game's own rules) and what belongs to campaigns; the game sets those by itself. The three of
+  // the bonus (how it changes as the game goes on) are there only while a slot has a cheating M28; of M28's 96 limits a choice.
+  const opt = (key, label, def, values, help, needsAI = "m28*") => ({ key, label, group: "M28", def, since: SINCE, needsAI, help, values });
+  const cheats = cheating.map((a) => a.key);
+  const yesNo = [["1", "Yes"], ["2", "No"]];
+  const micro = [["1", "Yes, no limit"], ["3", "One unit at a time"], ["4", "Two units at a time"], ["5", "Three units at a time"], ["2", "No"]];
+  const plain = (list) => list.split(" ").map((v) => [v, v]);
+  const options = [
+    opt("M28Aggression", "M28: Enemy strength estimate", "1.0",
+      [["0.1", "0.1 (attacks sooner)"]].concat(plain("0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9"), [["1.0", "1.0 (standard)"]], plain("1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 2.0 2.5 3.0 4.0"), [["5.0", "5.0 (attacks later)"]]),
+      "How strong M28 believes enemy units to be. Below 1.0 it attacks sooner, above 1.0 later."),
+    opt("M28TimeBetweenOrders", "M28: Time between orders", "1.0",
+      [["1.0", "1 second (standard)"]].concat("1.1 1.2 1.3 1.4 1.5 2.0 2.5 3.0 3.5 4.0 5.0 6.0 7.0 8.0 9.0 10.0".split(" ").map((v) => [v, `${v.replace(/\.0$/, "")} seconds`])),
+      "The shortest time between two orders to most units. Higher makes M28 weaker."),
+    opt("M28DodgeMicro", "M28: Dodging", "1", micro, "Whether M28 steps aside from slow shots and bombs, and with how many units at once. The Easy form never does."),
+    opt("M28HoverMicro", "M28: Aircraft control", "1", micro, "Whether M28 slows aircraft down to use them better, and how many at once. The Easy form never does."),
+    opt("M28PrioritiseBPs", "M28: Prefers strongest units", "1", yesNo, "Yes: M28 prefers the units it rates strongest. No: it builds a greater variety."),
+    opt("M28Teammate", "M28: Helps teammates", "1", yesNo, "Whether M28 helps allied players, for example with experimentals and by giving them units and extractors."),
+    opt("M28CPUPerformance", "M28: Simpler calculations", "2", [["2", "No"], ["1", "Yes"]], "Yes: M28 needs less of the processor and plays weaker."),
+    opt("M28OvwR", "M28: Bonus change", "0.0",
+      plain("-0.5 -0.4 -0.3 -0.2 -0.1 -0.05 -0.02 -0.01").concat([["0.0", "0.0 (never)"]], "0.01 0.02 0.05 0.1 0.2 0.3 0.4 0.5".split(" ").map((v) => [v, `+${v}`])),
+      "How much the income and build speed bonus of the cheating AIs changes at every step. It begins at 2.0; with 0.0 it stays there.", cheats),
+    opt("M28OvwT", "M28: Bonus change interval", "15",
+      [["0.5", "30 seconds"], ["1", "1 minute"]].concat("2 3 4 5 6 8 10 12 15 20 25 30 40 50 60".split(" ").map((v) => [v, `${v} minutes`])),
+      "The time between two changes of that bonus.", cheats),
+    opt("M28OvwC", "M28: Bonus limit", "1.5",
+      plain("0.5 0.8 1.0 1.2 1.5 1.8 2.0 2.2 2.5 3.0 3.5 4.0 5.0 6.0 8.0 10.0"),
+      "The bonus at which the changes stop. For a bonus that rises, choose more than 2.0: with less it never changes.", cheats),
+  ];
+  const is = (key) => /^m28/.test(String(key || ""));
+  return { SINCE, ONLINE_SINCE, UID, OWN_UID, CREDIT, fair, cheating, options, is };
+})();
+
 window.LAUNCHER_DATA = {
   // (the name: "Reforged"; one place to change it. Unofficial and fan-made, said wherever it shows)
   appName: "Reforged",
@@ -50,6 +115,8 @@ window.LAUNCHER_DATA = {
     // speeds and thread counts, with the markers made by the game); an older build's lobby never has it (app.js aiList, onlineAI, api.js fromLobby). Its two options are below (needsAI).
     { key: "loud", name: "AI: LOUD", group: "Reforged", since: 79, onlineSince: 83,
       help: "The LOUD project's AI, for Reforged: it builds several bases, keeps a strong economy and attacks in waves. Its strength and how it adapts are the game options \"LOUD AI Strength\" and \"LOUD AI Adaptive\". Reforged games only, on any map: where a map has no AI path markers the game makes them when it starts (the map file is not changed); a start less than 20 units from the map's edge gets the Reforged AI instead. LOUD AI by Sprouto and the LOUD team, used with permission." },
+    // M28AI by maudlin27: its nine forms here, their cheating twins under the classic cheating ones (window.M28 above). In Vanilla games too
+    ...window.M28.fair,
     { key: "easy", name: "Classic AI: Easy", group: "Classic" },
     { key: "medium", name: "Classic AI: Normal", group: "Classic" },
     { key: "adaptive", name: "Classic AI: Adaptive", group: "Classic" },
@@ -62,6 +129,7 @@ window.LAUNCHER_DATA = {
     { key: "turtlecheat", name: "Classic AIx: Turtle (cheating)", group: "Classic, cheating" },
     { key: "techcheat", name: "Classic AIx: Tech (cheating)", group: "Classic, cheating" },
     { key: "randomcheat", name: "Classic AIx: Random (cheating)", group: "Classic, cheating" },
+    ...window.M28.cheating,
   ],
 
   // Game options shown in the skirmish setup. `def` is the default value key.
@@ -126,6 +194,8 @@ window.LAUNCHER_DATA = {
     { key: "LOUDAdaptive", label: "LOUD AI Adaptive", group: "Game", def: "off", since: 79, reforged: true, needsAI: "loud",
       help: "How the LOUD AI's bonus changes as the game goes on: by how its army compares to its enemies', by time, or both. LOUD AI by Sprouto and the LOUD team, used with permission.",
       values: [["off", "Fixed bonus"], ["feedback", "By Ratio"], ["time", "By Time"], ["both", "Both"]] },
+    // (M28AI's options, a group of their own: window.M28 above; `needsAI: "m28*"`, a star at the end: any key that begins so)
+    ...window.M28.options,
     // (U3) Random map at launch: the lobby's own, never the game's (`lobbyOnly`). An online lobby's draws among the official
     // maps alone (every player has them); "All maps" (a 5th item "offline") is the Skirmish page's alone.
     { key: "LobbyRandomMap", label: "Random map", group: "Game", def: "off", lobbyOnly: true,
@@ -347,13 +417,28 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-107", build: "a951d553", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-108", build: "c96812a0", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-30", title: "Game ui-108 · launcher 0.23.20", items: [
+      "New opponent in Skirmish: AI: M28, that is M28AI by maudlin27, in nine forms and with its own game options. In Reforged and Vanilla games. In online lobbies too. CC BY-NC-SA 4.0, changed for Reforged.",
+      "Reforged's own folders, mods-reforged and maps-reforged, are now the normal place for your mods and maps. You can switch off the folders you share with other game clients (Map Vault or Mod Vault, Installed).",
+      "Lobby: a Balance by rating button beside Fill with AI, and Invite to my lobby at a player's name. Public chat rooms have a bell: all messages, only when your name is written, or none.",
+      "In Reforged games, the UEF commander's Nano-Repair System is back in the upgrade menu.",
+      "In Reforged games, nuke targets given with Shift stay queued: one missile to each, in the order given. The launch mode ends when you let go of Shift, so the next click no longer throws the queue away.",
+      "A planned building no longer gives away enemy buildings you do not see at that moment. In Reforged games, an engineer who finds one on his site reclaims it and then builds.",
+      "The mouse pointer no longer flickers between the pictures of other orders when the Interface Scale isn't 100 %.",
+      "Water no longer stands over steep banks when seen from far out.",
+      "In Reforged games, the reload bars of your own artillery and missile launchers can always be shown (Options > Interface > Reload Bars).",
+      "Photo mode saves JPEG files too, if you choose it. Its PNG files are smaller.",
+      "Reforged Survival: a last enemy that does no harm for a minute joins the next wave. With the game option Survival, all wave armies have one colour that no player has.",
+      "In Reforged games, planes shot down keep giving sight until they hit the ground.",
+      "Battles saved in ui-107 or older go on in the version that made them. The game offers it.",
+    ] },
     { date: "2026-12-29", title: "Game ui-107 · launcher 0.23.19", items: [
       "Mods from the Mod Vault and from lobbies go into a folder of Reforged's own, mods-reforged. Your own mods folder is only read: nothing in it is changed or deleted. A battle uses exactly the host's copy of a mod.",
       "Maps the same way: they go into maps-reforged, and a joining player gets exactly the host's map, also when another map of that name is there.",
@@ -549,7 +634,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.19",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.20",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -594,8 +679,9 @@ window.LAUNCHER_DATA = {
       ["Search in the options", "Type a word at the top of the game's Options and only the settings it fits are listed."],
       ["Campaign unit limit", "Your own army in the campaign can have 500, 750, 1,000 or 1,500 units."],
     ] },
-    { area: "AI", who: "Ours", items: [
+    { area: "AI", who: "Ours and others'", items: [
       ["AI: LOUD", "The AI from LOUD, by Sprouto and the LOUD team, used with their permission. On any map, in Skirmish and online, with its own strength setting."],
+      ["AI: M28", "M28AI by maudlin27, in Skirmish and online: nine forms, from Easy to Navy, each also with twice the income and build speed, and with its own game options. In Reforged and Vanilla games. In an online lobby everyone should have the newest launcher: an older one shows these AIs only as “AI”."],
       ["Reforged AI", "Our own AI, in four levels: Novice, Apprentice, Intermediate and Advanced, beside the original game's AIs. It also takes over a player who leaves an online game."],
       ["Advanced", "Reclaims whole fields of wrecks, rocks and trees with crews of engineers and sends a few after the big wrecks; takes every mass point on its half of the map and guards the outer ones; sends its commander forward with an escort against the engineers and extractors that come onto its side; flies bombers behind its scouts over your outer mass points, away from your main base; builds shields and experimentals, and goes for your commander once it is far ahead."],
     ] },
@@ -734,6 +820,7 @@ window.LAUNCHER_DATA = {
       ["The original game's AIs", "Gas Powered Games, from your own install."],
       // (2026-12-21: LOUD AI and its makers)
       ["LOUD AI", "Sprouto and the LOUD team: LOUD’s skirmish AI, in the game as “AI: LOUD”, used and changed for Reforged with the LOUD developer’s permission (not under the MIT licence; see ui/data/loud/NOTICE.md and CREDITS in the game build). Its full contributor list ships with it."],
+      ["M28AI", "maudlin27 (github.com/maudlin27/M28AI), CC BY-NC-SA 4.0, changed for Reforged: in the game as “AI: M28”. Not under this project’s MIT licence; non-commercial. The licence, the people its files thank and the list of changes are in mods/M28AI-Reforged of the game build."],
       ["LOUD mode", "The launcher’s LOUD tab plays your own LOUD install. LOUD by Sprouto and the LOUD team."],
     ] },
     { title: "Ratings", lines: [
@@ -799,3 +886,6 @@ window.LAUNCHER_DATA = {
     { uid: "retirement", name: "Retirement", version: "1", kind: "Game", note: "Ships with the game data." },
   ],
 };
+
+// Whether an AI is one an option asks for (`needsAI`): a key, a key's beginning with a star behind it ("m28*"), or a list of either
+window.LAUNCHER_DATA.aiFits = (needs, key) => [].concat(needs).some((n) => (n.endsWith("*") ? String(key || "").startsWith(n.slice(0, -1)) : key === n));

@@ -116,6 +116,8 @@ fn map_updates(root: &Path, list: &Value) -> Result<Vec<Value>, String> {
 pub(crate) fn map_updates_in(root: &Path, maps: &Path, list: &Value) -> Result<Vec<Value>, String> {
     let items = approved(list, "maps");
     // (TODO 253: the player's folder and ours, by the record's keys)
+    // (TODO 268: with the shared folder switched off its records are kept, and nothing of it is looked at or offered)
+    let shared = crate::folders::shared_on(root, "maps");
     let here: Vec<String> = folders_in(maps).into_iter().chain(folders_in(&crate::mapcopies::own_dir(maps)).iter().map(|f| crate::mapcopies::own_key(f))).collect();
     let mut rec = read_map(root, "vault-maps.json");
     let mut hand = read_map(root, "vault-maps-hand.json");
@@ -128,7 +130,7 @@ pub(crate) fn map_updates_in(root: &Path, maps: &Path, list: &Value) -> Result<V
     }
     // (adoption: a folder of a vault map's name with the vault map's own files, put there before this launcher kept a record)
     for it in &items {
-        for on_disk in here.iter().filter(|h| folder_of(h).eq_ignore_ascii_case(str_of(it, "folder"))) {
+        for on_disk in here.iter().filter(|h| shared || folder_of(h) != h.as_str()).filter(|h| folder_of(h).eq_ignore_ascii_case(str_of(it, "folder"))) {
             if rec.contains_key(on_disk) || hand.get(on_disk).and_then(Value::as_str) == Some(str_of(it, "sha256")) {
                 continue;
             }
@@ -154,6 +156,9 @@ pub(crate) fn map_updates_in(root: &Path, maps: &Path, list: &Value) -> Result<V
     for (folder, e) in &rec {
         let (rid, rver) = (e["id"].as_i64().unwrap_or(0), e["ver"].as_u64().unwrap_or(0));
         let base = base_of(folder_of(folder));
+        if !shared && folder_of(folder) == folder {
+            continue;
+        }
         // (TODO 253: one in the player's folder stays there when it is updated: ours of the same map speaks for it)
         if folder_of(folder) == folder && rec.keys().any(|k| folder_of(k) != k && base_of(folder_of(k)) == base) {
             continue;
@@ -181,6 +186,7 @@ fn mod_updates(root: &Path, list: &Value) -> Result<Vec<Value>, String> {
     let mods = crate::player_mods_folder(root)?;
     let items = approved(list, "mods");
     let rec = crate::vaultmods::record_entries(root);
+    let shared = crate::folders::shared_on(root, "mods"); // (TODO 268)
     let mut out = Vec::new();
     for (folder, e) in &rec {
         let (uid, ver) = (e["uid"].as_str().unwrap_or("").to_string(), e["version"].as_str().unwrap_or("").to_string());
@@ -190,7 +196,7 @@ fn mod_updates(root: &Path, list: &Value) -> Result<Vec<Value>, String> {
         // (still that mod, in that version: a copy put there by hand since is not the vault's)
         let (at, name) = crate::vaultmods::place_of(&mods, folder);
         // (TODO 245: one from before 0.23.19 that ours has taken the place of)
-        if at == mods && crate::modcopies::own_has(&mods, &uid) {
+        if at == mods && (!shared || crate::modcopies::own_has(&mods, &uid)) {
             continue;
         }
         match crate::vaultmods::installed(&at, &name) {
@@ -400,27 +406,38 @@ pub async fn vault_update_apply(app: tauri::State<'_, App>, kind: String, id: i6
     .await
 }
 
-/// A vault map (`folder`: its key in the record) taken out of the folder it is in; a folder not in the record is the player's own and stays
+/// A vault map (`folder`: its key in the record) taken out of our folder; a folder not in the record is the player's own and stays, and
+/// so does one in the shared folder that an earlier launcher didn't put there or that was changed since (TODO 268, 273)
 #[tauri::command]
 pub async fn vault_map_remove(app: tauri::State<'_, App>, folder: String) -> Result<Value, String> {
     let root = root_of(&app)?;
     crate::online::off(move || {
         ok((|| {
             let maps = player_maps().ok_or("Your Documents folder wasn't found.")?;
-            let mut rec = read_map(&root, "vault-maps.json");
-            if !rec.contains_key(&folder) {
-                return Err("That map isn't one the vault gave you: it stays where it is.".into());
-            }
-            let _one = crate::mapcopies::fetching();
-            let (at, name) = crate::mapcopies::place_of(&maps, &folder);
-            take_out(&at, &name, &maps.with_file_name("maps-vault-partial"))?;
-            rec.remove(&folder);
-            write_map(&root, "vault-maps.json", &rec);
+            remove_map(&root, &maps, &folder)?;
             let said = crate::make_catalog(&root).unwrap_or_else(|e| e);
             Ok(json!({ "folder": folder, "catalog": said }))
         })())
     })
     .await
+}
+
+/// Deleted while its files are the vault's; one changed or put there by hand since is kept in maps-removed (TODO 268)
+pub(crate) fn remove_map(root: &Path, maps: &Path, key: &str) -> Result<(), String> {
+    let _one = crate::mapcopies::fetching();
+    let rec = map_record(root);
+    let e = rec.get(key).ok_or("That map isn't one the vault gave you: it stays where it is.")?;
+    let (at, name) = crate::mapcopies::place_of(maps, key);
+    if at == maps {
+        crate::folders::may_remove(root, "maps", maps, &name)?; // (TODO 273)
+        take_out(&at, &name, &maps.with_file_name("maps-vault-partial"))?;
+    } else if !at.join(&name).is_dir() || crate::folders::as_recorded(root, &at.join(&name), e) {
+        take_out(&at, &name, &maps.with_file_name("maps-vault-partial"))?;
+    } else {
+        crate::folders::keep_aside(&at.join(&name), &maps.with_file_name("maps-removed"))?;
+    }
+    forget_map(root, key);
+    Ok(())
 }
 
 /// The maps that came from the vault, by the record's key: { key: { id, ver, adopted? } }, and the mods' (a folder: { uid, version, content }), for the Installed pages

@@ -192,7 +192,7 @@ window.Playground = (() => {
         <p class="pg-desc" data-no-i18n>${esc(desc)}</p>
         ${hint ? `<p class="pg-hint" data-no-i18n>${esc(hint)}</p>` : ""}
         ${m.setup && m.setup.ally ? allyRow(m) : ""}
-        ${state === "installed" ? `<div class="faint pg-where">${T("From your maps folder")}</div>` : ""}
+        ${state === "installed" ? `<div class="faint pg-where">${T("From your maps")}</div>` : ""}
         ${controls}
         <div class="rs-row pg-actions">
           <button type="button" class="btn primary" data-pg="play" data-id="${esc(m.id)}" ${why || st.busy ? "disabled" : ""}>${T(busy ? "Starting…" : "Play")}</button>

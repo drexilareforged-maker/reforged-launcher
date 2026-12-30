@@ -15,6 +15,7 @@ window.VaultUpd = (() => {
     said: "", saidBad: false, saidAt: 0,
     errors: {},          // why an update did not go, by item key: kept on its row until it is tried again
     asked: false,
+    shared: { mods: [], maps: [] },   // (TODO 273) the folders of the shared ones that an earlier launcher put there, still as they came
   };
 
   // The words this file writes in English: ru.json must have each. PATTERNS: the ones with a number or a name in them.
@@ -51,6 +52,7 @@ window.VaultUpd = (() => {
 
   // Ask the program what has a newer version. `quiet`: no toast. Never throws; a failed check keeps the list it had.
   async function check(quiet) {
+    askShared();
     if (!H || !H.Api.vaultUpdates || !signedIn() || st.busy) return;
     if (st.checking) return st.checking;
     st.checking = (async () => {
@@ -76,6 +78,17 @@ window.VaultUpd = (() => {
     })();
     return st.checking;
   }
+
+  // (TODO 273) Asked when the lists of installed mods or maps are looked at; the page is drawn again when the answer is another one
+  async function askShared() {
+    if (!H || !H.Api.sharedRemovable) return;
+    const r = await H.Api.sharedRemovable().catch(() => null);
+    if (!r || !Array.isArray(r.mods) || !Array.isArray(r.maps) || JSON.stringify(r) === JSON.stringify(st.shared)) return;
+    st.shared = r;
+    if (H.S.view === "maps" || H.S.view === "mods") H.render();
+  }
+  // Has the shared folder's copy of this folder a Remove button?
+  const sharedRemovable = (kind, folder) => (st.shared[kind] || []).includes(baseName(folder));
 
   // The update (if any) that this vault item is the newer version of: for its card's button
   const updateFor = (kind, id) => st.items.find((i) => i.kind === kind && i.id === id) || null;
@@ -172,5 +185,5 @@ window.VaultUpd = (() => {
     H = hooks;
     document.addEventListener("click", (e) => { if (onClick(e)) e.stopPropagation(); }, true);
   }
-  return { init, WORDS, PATTERNS, check, count, counts, items: () => st.items, words, barHtml, badges, updateFor, installedFamily, mapKey, isVaultMap, isVaultMod, updateOfInstalled, updateOfMod, keyOf: key, apply, applyAll, state: st };
+  return { init, WORDS, PATTERNS, check, askShared, sharedRemovable, count, counts, items: () => st.items, words, barHtml, badges, updateFor, installedFamily, mapKey, isVaultMap, isVaultMod, updateOfInstalled, updateOfMod, keyOf: key, apply, applyAll, state: st };
 })();

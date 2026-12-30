@@ -17,6 +17,7 @@ use std::path::Path;
 
 /// One unit of the grid from its blueprint's text, or None when no player can build it.
 pub fn parse_bp(id: &str, text: &str) -> Option<Value> {
+    let text = &no_comments(text);
     let cats = categories(text);
     let has = |c: &str| cats.iter().any(|x| x == c);
     if has("CIVILIAN") || has("OPERATION") || has("INSIGNIFICANTUNIT") {
@@ -34,6 +35,31 @@ pub fn parse_bp(id: &str, text: &str) -> Option<Value> {
         "id": id.to_ascii_lowercase(), "name": field(text, "UnitName").unwrap_or_default(),
         "desc": field(text, "Description").unwrap_or_default(), "faction": faction, "tech": tech, "kind": kind,
     }))
+}
+
+/// (TODO 273) The text without its comments: each line cut at a # or -- that is outside quotes. The game's three quantum gate
+/// beacons have their BUILTBY category in a comment: they can't be built, and stood in the grid
+fn no_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let (mut quote, mut skip, mut end) = (0u8, false, line.len());
+        for (i, b) in line.bytes().enumerate() {
+            if skip {
+                skip = false;
+            } else if quote != 0 {
+                skip = b == b'\\';
+                quote = if b == quote { 0 } else { quote };
+            } else if b == b'\'' || b == b'"' {
+                quote = b;
+            } else if b == b'#' || line.as_bytes()[i..].starts_with(b"--") {
+                end = i;
+                break;
+            }
+        }
+        out.push_str(&line[..end]);
+        out.push('\n');
+    }
+    out
 }
 
 /// The blueprint's own category list (the outermost Categories = { ... }), upper case.
@@ -122,7 +148,8 @@ fn bp_id(name: &str) -> Option<String> {
 pub fn game_units(game: &Path, cache: &Path) -> Result<Vec<Value>, String> {
     let scd = game.join("gamedata").join("units.scd");
     let meta = fs::metadata(&scd).map_err(|e| format!("{}: {}", scd.display(), e))?;
-    let stamp = format!("{}-{:?}", meta.len(), meta.modified().ok());
+    // (TODO 273: "2": how the units are read; another number makes the kept list anew after a launcher's update)
+    let stamp = format!("2-{}-{:?}", meta.len(), meta.modified().ok());
     let dir = cache.join("units");
     let saved = dir.join("catalog.json");
     if let Some(v) = fs::read(&saved).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
@@ -227,6 +254,19 @@ mod tests {
         assert_eq!(parse_bp("nol0101", &TANK.replace("'UEF',", "'NOMADS',")).unwrap()["faction"], "other");
     }
 
+    // (TODO 273)
+    #[test]
+    fn what_a_comment_says_does_not_count() {
+        for c in ["#'BUILTBYTIER1FACTORY',", "-- 'BUILTBYTIER1FACTORY',", "    # was: \"BUILTBYTIER1FACTORY\", } "] {
+            assert!(parse_bp("ueb5103", &TANK.replace("'BUILTBYTIER1FACTORY',", c)).is_none(), "{}", c);
+        }
+        // one behind a category leaves it, a brace or an apostrophe in it changes nothing, and quotes keep their signs
+        let t = TANK.replace("'UEF',", "'UEF', # 'CIVILIAN', it's }\r").replace("MA12 Striker", "MA#12 -- Striker");
+        let u = parse_bp("uel0201", &t).unwrap();
+        assert_eq!((u["name"].as_str(), u["faction"].as_str(), u["tech"].as_i64()), (Some("MA#12 -- Striker"), Some("uef"), Some(1)));
+        assert_eq!(no_comments("a = \"x\\\"#y\" # z\nб = 1 -- я"), "a = \"x\\\"#y\" \nб = 1 \n");
+    }
+
     #[test]
     fn blueprint_paths() {
         assert_eq!(bp_id("units/uel0201/uel0201_unit.bp").as_deref(), Some("uel0201"));
@@ -263,6 +303,9 @@ mod tests {
         assert_eq!(find("uel0201").unwrap()["faction"], "uef");
         assert_eq!(find("ueb1202").unwrap()["tech"], 2);  // (an upgrade of the T1 extractor)
         assert!(find("uel0001").is_none(), "the commander is never built");
+        for id in ["ueb5103", "uab5103", "urb5103"] {
+            assert!(find(id).is_none(), "{}: its build category is a comment (TODO 273)", id);
+        }
         for f in ["uef", "aeon", "cybran", "seraphim"] {
             assert!(units.iter().filter(|u| u["faction"] == f).count() > 60, "{}", f);
         }
@@ -270,6 +313,11 @@ mod tests {
         assert!(icons * 10 >= units.len() * 9, "icons {} of {}", icons, units.len());
         // (again: from the saved list)
         assert_eq!(game_units(&game, &cache).unwrap().len(), units.len());
+        // (TODO 273: one an earlier launcher kept is made anew)
+        let kept = cache.join("units").join("catalog.json");
+        let old = fs::read_to_string(&kept).unwrap().replace("\"stamp\":\"2-", "\"stamp\":\"").replace("\"uel0201\"", "\"ueb5103\"");
+        fs::write(&kept, old).unwrap();
+        assert!(game_units(&game, &cache).unwrap() == units);
         let _ = fs::remove_dir_all(&cache);
     }
 }

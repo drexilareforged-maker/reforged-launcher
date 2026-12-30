@@ -1,7 +1,8 @@
 // [B1] (launcher 0.18.5, 2026-12-11; a player's report on 0.18.4: "Custom maps can't be added. I dropped a community map
 // into the folder opened by the launcher, but the map never appeared.") The player's maps folder put in order before the
 // map list is made (main.rs make_catalog), the ways a downloaded map lands there wrongly mended where that is certain,
-// and said plainly where it is not. Only the player's own maps folder is touched, never the game's; nothing is deleted.
+// and said plainly where it is not. Only Reforged's own maps folder is touched (TODO 268, `tidy`), never the game's; nothing is deleted.
+// The folder shared with other game clients is only read (`tidy_shared`): a zip there is unpacked into ours.
 //   - a .zip dropped in as it is: unpacked, once, into the folder its map's files name (its scenario's `map`
 //     path: /maps/<folder>/...), else the folder it holds, else the zip's name; every name in it checked first (no
 //     path that leaves the folder, no drive, no link, no device name, at most 5,000 files and 1 GB unpacked), into a
@@ -356,6 +357,26 @@ fn named_folder(dir: &Path) -> Option<String> {
     scenario_files(&text).into_iter().find_map(|(_, p)| maps_path(&p).map(|(f, _)| f)).filter(|f| folder_ok(f))
 }
 
+/// The folders other than its own that a map's scenario takes files from
+pub(crate) fn other_folders(dir: &Path) -> Vec<String> {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some(file) = scenario_in(dir, &name) else { return Vec::new() };
+    let text: String = fs::read(dir.join(file)).unwrap_or_default().iter().map(|&b| b as char).collect();
+    let mut l: Vec<String> = scenario_files(&text).into_iter().filter_map(|(_, p)| maps_path(&p)).map(|x| x.0).filter(|f| folder_ok(f) && !f.eq_ignore_ascii_case(&name)).collect();
+    l.sort();
+    l.dedup();
+    l
+}
+
+// The folder name a map moved here gets: the one its files name; its own when the shared folder has that one (it is made from it)
+fn goes_to(dir: &Path, own: String, shared: Option<&Path>) -> String {
+    match named_folder(dir) {
+        Some(f) if folder_ok(&own) && shared.map_or(false, |s| exists_ci(s, &f)) => if f.eq_ignore_ascii_case(&own) { f } else { own },
+        Some(f) => f,
+        None => own,
+    }
+}
+
 // Every file a map's scenario names under its own folder `folder` is in `dir` (by the part below that folder)
 fn files_in(dir: &Path, folder: &str) -> bool {
     let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -391,11 +412,46 @@ fn exists_ci(maps: &Path, folder: &str) -> bool {
 /// The player's maps folder `maps` put in order (the module's head); `game_maps` the game's own (only read: a scenario
 /// may name a file of the game's own maps); `state` the launcher's record of the zips it has unpacked
 /// (launcher/cache/map-zips.json); `work` a folder of the launcher's own for unpacking.
-pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
+/// `leave`: folders that stay as they are. `shared`: the folder other game clients use too: a map whose files name one that is there is a
+/// map made from it and keeps its own name (TODO 268), as beside it in one folder
+pub fn tidy(maps: &Path, shared: Option<&Path>, game_maps: &Path, state: &Path, work: &Path, leave: &dyn Fn(&str) -> bool) -> Tidy {
     let mut t = Tidy { notes: Vec::new(), problems: Vec::new() };
     if !maps.is_dir() {
         return t;
     }
+    zips(&mut t, maps, maps, shared, state, work);
+    folders(&mut t, maps, shared, game_maps, leave);
+    t
+}
+
+/// (TODO 268) The folder other game clients use too: nothing in it is changed. A zip there is unpacked into `own`, as it was into the
+/// folder itself before; a map a folder too deep is told, with what to do
+pub fn tidy_shared(maps: &Path, own: &Path, state: &Path, work: &Path) -> Tidy {
+    let mut t = Tidy { notes: Vec::new(), problems: Vec::new() };
+    zips(&mut t, maps, own, None, state, work);
+    let mut names: Vec<String> = fs::read_dir(maps).into_iter().flatten().flatten().filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+    names.sort();
+    for name in names {
+        let dir = maps.join(&name);
+        if scenario_in(&dir, &name).is_some() {
+            continue; // (catalog.rs says what is missing)
+        }
+        let mut found = Vec::new();
+        map_dirs(&dir, 3, &mut found);
+        // (not those that are in ours already)
+        found.retain(|d| { let own_name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); !exists_ci(own, &named_folder(d).unwrap_or(own_name)) });
+        if let Some(inner) = found.first() {
+            let shown = inner.strip_prefix(maps).map(|p| p.display().to_string()).unwrap_or_default();
+            t.problems.push(problem(&name, format!("Its map is in {}, a folder too deep, in the shared folder.", shown),
+                                    "Copy the map's own folder (the one with its _scenario.lua) into Reforged's maps folder.".to_string()));
+        }
+    }
+    t
+}
+
+/// The zips in `maps`, each unpacked once into `into`
+fn zips(t: &mut Tidy, maps: &Path, into: &Path, shared: Option<&Path>, state: &Path, work: &Path) {
     let mut names: Vec<(String, bool)> = fs::read_dir(maps)
         .into_iter()
         .flatten()
@@ -421,7 +477,7 @@ pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
             continue;
         }
         let mut record = stamp.clone();
-        match unpack_zip(&zip, maps, work) {
+        match unpack_zip(&zip, maps, into, shared, work) {
             Ok(folders) => {
                 if !folders.is_empty() {
                     t.notes.push(format!("{}: unpacked into {}", name, folders.join(", ")));
@@ -444,14 +500,17 @@ pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
         let _ = fs::create_dir_all(state.parent().unwrap_or(Path::new(".")));
         let _ = fs::write(state, serde_json::to_string_pretty(&Value::Object(seen)).unwrap_or_default());
     }
-    // --- folders: a map one folder too deep, a map folder renamed ---
+}
+
+/// The folders in `maps`: a map one folder too deep, a map folder renamed
+fn folders(t: &mut Tidy, maps: &Path, shared: Option<&Path>, game_maps: &Path, leave: &dyn Fn(&str) -> bool) {
     let names: Vec<String> = fs::read_dir(maps)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_type().map(|x| x.is_dir()).unwrap_or(false))
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.'))
+        .filter(|n| !n.starts_with('.') && !leave(n))
         .collect();
     let mut names = names;
     names.sort();
@@ -466,7 +525,7 @@ pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
             if !files_in(&dir, &wants) {
                 continue; // (catalog.rs says what is missing)
             }
-            if exists_ci(maps, &wants) {
+            if exists_ci(maps, &wants) || shared.map_or(false, |s| exists_ci(s, &wants)) {
                 continue; // (that folder is there: the game reads its files from it, as a map made from another one
                           // does; catalog.rs says what is missing, if anything)
             }
@@ -484,7 +543,7 @@ pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
             1 => {
                 let inner = found.remove(0);
                 let inner_name = inner.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let wants = named_folder(&inner).unwrap_or_else(|| inner_name.clone());
+                let wants = goes_to(&inner, inner_name.clone(), shared);
                 let shown = inner.strip_prefix(maps).map(|p| p.display().to_string()).unwrap_or_default();
                 // (the outer folders hold nothing but the way down to the map)
                 let mut only = true;
@@ -496,7 +555,7 @@ pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
                     only &= entries(&p) == 1;
                     d = p.parent().map(Path::to_path_buf);
                 }
-                let fix = format!("Move the folder {} (the one that holds its _scenario.lua) straight into your maps folder.{}", shown,
+                let fix = format!("Move the folder {} (the one that holds its _scenario.lua) straight into Reforged's maps folder.{}", shown,
                                   if wants.eq_ignore_ascii_case(&inner_name) { String::new() } else { format!(" Name it {}.", wants) });
                 if !only {
                     t.problems.push(problem(&name, format!("Its map is in {}, a folder too deep, beside other files.", shown), fix));
@@ -523,7 +582,7 @@ pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
                         })
                     }
                 } else if exists_ci(maps, &wants) {
-                    Err(format!("a folder {} is in your maps folder already", wants))
+                    Err(format!("a folder {} is in Reforged's maps folder already", wants))
                 } else {
                     move_dir(&inner, &maps.join(&wants)).map(|_| remove_empty(&inner.parent().map(Path::to_path_buf).unwrap_or(dir.clone()), maps))
                 };
@@ -533,15 +592,14 @@ pub fn tidy(maps: &Path, game_maps: &Path, state: &Path, work: &Path) -> Tidy {
                 }
             }
             n => t.problems.push(problem(&name, format!("It holds {} maps in folders inside it, where the game doesn't find them.", n),
-                                         "Move each map's folder (the one with its _scenario.lua) straight into your maps folder.".to_string())),
+                                         "Move each map's folder (the one with its _scenario.lua) straight into Reforged's maps folder.".to_string())),
         }
     }
-    t
 }
 
-// A zip unpacked into the maps folder: the folders made. Err((problem, fix, keep)): keep, the same zip isn't tried again.
-fn unpack_zip(zip: &Path, maps: &Path, work: &Path) -> Result<Vec<String>, (String, String, bool)> {
-    let bad = |p: &str| (p.to_string(), "Unpack it yourself, then put its map's folder (the one with its _scenario.lua) in your maps folder.".to_string(), true);
+// A zip (of the folder `maps`) unpacked into `into`: the folders made. Err((problem, fix, keep)): keep, the same zip isn't tried again.
+fn unpack_zip(zip: &Path, maps: &Path, into: &Path, shared: Option<&Path>, work: &Path) -> Result<Vec<String>, (String, String, bool)> {
+    let bad = |p: &str| (p.to_string(), "Unpack it yourself, then put its map's folder (the one with its _scenario.lua) in Reforged's maps folder.".to_string(), true);
     let entries = zip_entries(zip).map_err(|e| (format!("It couldn't be read: {}.", e), "If it is still downloading, wait; else download it again.".to_string(), false))?;
     if entries.len() > MAX_FILES {
         return Err(bad("It holds too many files for a map."));
@@ -575,17 +633,18 @@ fn unpack_zip(zip: &Path, maps: &Path, work: &Path) -> Result<Vec<String>, (Stri
     let mut trouble = None;
     for dir in found {
         let own = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let wants = named_folder(&dir).unwrap_or(own);
+        // (files at the zip's top have no folder name of their own)
+        let wants = goes_to(&dir, own, shared.filter(|_| dir != staged));
         if !folder_ok(&wants) {
             trouble = Some(bad("Its map's folder has a name Windows doesn't take."));
             continue;
         }
-        if exists_ci(maps, &wants) {
+        if exists_ci(maps, &wants) || exists_ci(into, &wants) {
             continue; // (that map is there already: as the player unpacked it, or an earlier copy)
         }
-        match move_dir(&dir, &maps.join(&wants)) {
+        match fs::create_dir_all(into).map_err(|e| e.to_string()).and_then(|_| move_dir(&dir, &into.join(&wants))) {
             Ok(()) => made.push(wants),
-            Err(e) => trouble = Some((format!("Its map couldn't be put in your maps folder: {}", e), "Unpack it yourself.".to_string(), false)),
+            Err(e) => trouble = Some((format!("Its map couldn't be put in Reforged's maps folder: {}", e), "Unpack it yourself.".to_string(), false)),
         }
     }
     let _ = fs::remove_dir_all(&stage);
@@ -653,7 +712,7 @@ mod tests {
         // maps\withreadme\d\ beside a readme: said, not moved
         map(&maps.join("withreadme").join("d"), "d", "d");
         fs::write(maps.join("withreadme").join("readme.txt"), "hello").unwrap();
-        let t = tidy(&maps, &game, &root.join("state.json"), &work);
+        let t = tidy(&maps, None, &game, &root.join("state.json"), &work, &|_| false);
         assert!(maps.join("a.v0002").join("a_scenario.lua").is_file(), "{:?}", t.notes);
         assert!(!maps.join("a.v0002.reforged-moving").exists());
         assert!(maps.join("b.v0001").join("b_scenario.lua").is_file() && !maps.join("outer").exists());
@@ -664,7 +723,7 @@ mod tests {
         let folders: Vec<&str> = t.problems.iter().map(|p| p["folder"].as_str().unwrap()).collect();
         assert_eq!(folders, vec!["two", "withreadme"], "{:?}", t.problems);
         // the second time: nothing more to do
-        let t2 = tidy(&maps, &game, &root.join("state.json"), &work);
+        let t2 = tidy(&maps, None, &game, &root.join("state.json"), &work, &|_| false);
         assert!(t2.notes.is_empty(), "{:?}", t2.notes);
         let _ = fs::remove_dir_all(&root);
     }
@@ -733,7 +792,7 @@ mod tests {
         zip_of(&maps.join("nomap.zip"), &[("readme.txt", b"x")]);
         // not a zip at all
         fs::write(maps.join("broken.zip"), b"not a zip").unwrap();
-        let t = tidy(&maps, &game, &state, &work);
+        let t = tidy(&maps, None, &game, &state, &work, &|_| false);
         assert!(maps.join("za.v0004").join("za_scenario.lua").is_file(), "{:?} {:?}", t.notes, t.problems);
         assert!(maps.join("zb.v0001").join("zb_scenario.lua").is_file(), "{:?} {:?}", t.notes, t.problems);
         assert!(maps.join("zc").join("zc_scenario.lua").is_file(), "{:?} {:?}", t.notes, t.problems);
@@ -745,7 +804,7 @@ mod tests {
         assert!(maps.join("za.v0004.zip").is_file(), "the zip stays");
         // again: not unpacked again (the folder taken away by the player stays away), the lasting problems said again
         fs::remove_dir_all(maps.join("za.v0004")).unwrap();
-        let t2 = tidy(&maps, &game, &state, &work);
+        let t2 = tidy(&maps, None, &game, &state, &work, &|_| false);
         assert!(!maps.join("za.v0004").exists() && t2.notes.is_empty(), "{:?}", t2.notes);
         assert_eq!(t2.problems.len(), 3, "{:?}", t2.problems);
         assert!(fs::read_dir(&work).map(|r| r.count()).unwrap_or(0) == 0, "nothing left in the work folder");
@@ -769,7 +828,7 @@ mod tests {
         // a zip (Cyrillic file name, Cyrillic folder inside)
         let scen = format!("ScenarioInfo = {{ name = 'zk', type = 'skirmish', map = '/maps/zk.v0002/zk.scmap', save = '/maps/zk.v0002/zk_save.lua', script = '/maps/zk.v0002/zk_script.lua' }}");
         zip_of(&maps.join(format!("{}.zip", cyr)), &[("zk.v0002/zk_scenario.lua", scen.as_bytes()), ("zk.v0002/zk.scmap", b"Map\x1a"), ("zk.v0002/zk_save.lua", b""), ("zk.v0002/zk_script.lua", b"")]);
-        let t = tidy(&maps, &game, &state, &work);
+        let t = tidy(&maps, None, &game, &state, &work, &|_| false);
         assert!(maps.join(format!("{}.v0001", cyr)).join(format!("{}_scenario.lua", cyr)).is_file(), "{:?} {:?}", t.notes, t.problems);
         assert!(maps.join("zk.v0002").join("zk_scenario.lua").is_file(), "{:?} {:?}", t.notes, t.problems);
         assert!(t.problems.is_empty(), "{:?}", t.problems);
@@ -863,7 +922,7 @@ mod tests {
                     let maps = root.join(format!("maps-{}-{}", kind, deflate));
                     fs::create_dir_all(&maps).unwrap();
                     fs::copy(&zip, maps.join("downloaded map.zip")).unwrap();
-                    let t = tidy(&maps, &root.join("game"), &root.join(format!("state-{}-{}.json", kind, deflate)), &root.join(format!("work-{}-{}", kind, deflate)));
+                    let t = tidy(&maps, None, &root.join("game"), &root.join(format!("state-{}-{}.json", kind, deflate)), &root.join(format!("work-{}-{}", kind, deflate)), &|_| false);
                     assert!(t.problems.is_empty(), "{:?}", t.problems);
                     assert!(maps.join(name).join(format!("{}_scenario.lua", stem)).is_file(), "{} {}: {:?} {:?}", kind, deflate, t.notes, fs::read_dir(&maps).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
                 }
@@ -961,7 +1020,7 @@ mod tests {
                     }
                 }
             }
-            let t = tidy(&maps, &game.join("maps"), &state, &work);
+            let t = tidy(&maps, None, &game.join("maps"), &state, &work, &|_| false);
             assert!(t.problems.is_empty(), "{}: {:?}", parent, t.problems);
             for name in maps_names.iter() {
                 assert!(fs::read_dir(&maps).unwrap().flatten().any(|e| e.file_name().to_string_lossy() == *name), "{}: {} is a folder of the maps folder now: {:?}", parent, name, t.notes);
@@ -974,7 +1033,7 @@ mod tests {
                 let wanted = serde_json::to_string(name).unwrap();
                 assert!(list.contains(&format!("\"folder\": {}", wanted)) || list.contains(&format!("\"folder\":{}", wanted)), "{}: the list names {}", parent, name);
             }
-            let seen = crate::maps_seen(&maps);
+            let seen = crate::maps_seen(&root, &maps);
             assert!(maps_names.iter().all(|n| seen.contains(n)) && seen.contains(parent), "{}: {}", parent, seen);
             let _ = fs::remove_dir_all(root.parent().unwrap());
         }

@@ -50,7 +50,7 @@ window.Survival = (() => {
     "This server has no Reforged Survival boards yet (it needs server 0.8.0). Practice works; Ranked and the boards come with the server's update.",
     "The game server can't be reached. Practice works; Ranked needs it for this week's seed.", "Try again",
     "The map Reforged Survival: Crater isn't in your maps yet.", "Get the map from the vault", "Getting the map…", "You have the map now.",
-    "Sign in to get the map from the vault, or put it in your maps folder by hand.",
+    "Sign in to get the map from the vault, or put it in Reforged's maps folder by hand.",
     "The vault has no Reforged Survival: Crater yet.", "The game isn't installed yet: use the button at the bottom first.",
     "A game is running. Close it first.", "Starting…", "Starting the game…",
     "Ranked can't start without this week's seed.", "How it plays",
@@ -109,7 +109,7 @@ window.Survival = (() => {
   const setPractice = (m) => { try { localStorage.setItem(KEY_PRACTICE, m === "hard" ? "hard" : "easy"); } catch { /* private mode */ } };
   const FACTIONS = [[0, "Random"], [1, "UEF"], [2, "Aeon"], [3, "Cybran"], [4, "Seraphim"]];
   // (an error as the page shows it: a server out of reach said so, in the page's own words (no problem window opens by itself); the server's own refusal kept as it came)
-  const NET = /^RF-\d{3}\||can't be reached|cannot be reached|timed out|connection (refused|reset)|error sending request|os error|unreachable/i;
+  const NET = /^RF-\d{3}\||can't be reached|cannot be reached|timed out|connection (refused|reset)|error sending request|os error 1[01]0\d\d\b|unreachable/i;
   const errLine = (e) => (!e || NET.test(String(e)) ? T("The game server can't be reached. Try again in a moment.") : `<span data-no-i18n>${esc(e)}</span>`);
   const pending = () => st.runs.some((r) => r.status === "playing" || r.status === "result" || (r.status === "failed" && !r.final));
 
@@ -312,7 +312,7 @@ window.Survival = (() => {
     const mapMissing = !crater();
     const getMap = mapMissing ? (signedIn()
       ? `<div class="rs-row"><button type="button" class="btn primary" data-rs="getmap" ${st.installing ? "disabled" : ""}>${T(st.installing ? "Getting the map…" : "Get the map from the vault")}</button></div>${st.installError ? note(st.installError, "bad") : ""}`
-      : note("Sign in to get the map from the vault, or put it in your maps folder by hand.")) : "";
+      : note("Sign in to get the map from the vault, or put it in Reforged's maps folder by hand.")) : "";
     const facSeg = `<div class="rs-fac"><span class="lbl">${T("Faction")}</span><div class="seg" id="rsFaction">${FACTIONS.map(([n, name]) => `<button type="button" data-rs="faction" data-n="${n}" class="${faction() === n ? "on" : ""}">${T(name)}</button>`).join("")}</div></div>`;
     const paint = (window.LAUNCHER_DATA || {}).colors || [];
     const colourRow = `<div class="rs-fac"><span class="lbl">${T("Colour")}</span>${colourList().map((c) => `<button type="button" class="swatch" data-rs="colour" data-n="${c}" aria-pressed="${colour() === c}" title="${T("Colour")} ${c}" style="background:${paint[c - 1] || "#888"};${colour() === c ? "outline:2px solid #fff;outline-offset:2px" : "opacity:.75"}"></button>`).join("")}</div>`;

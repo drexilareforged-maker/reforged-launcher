@@ -213,7 +213,7 @@ pub fn generated_dir(root: &Path) -> PathBuf {
 /// ours and made as ours are, so that every player's is the same. The one it is a copy of stays as it is
 fn adopt(root: &Path, map: &str) {
     let to = generated_dir(root).join(map);
-    let Some(from) = crate::player_maps().map(|m| m.join(map)).filter(|f| f.is_dir() && !game_mounts_it(root)) else { return };
+    let Some(from) = crate::player_maps().map(|m| m.join(map)).filter(|f| crate::folders::shared_on(root, "maps") && f.is_dir() && !game_mounts_it(root)) else { return };
     if to.exists() {
         return;
     }

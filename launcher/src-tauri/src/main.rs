@@ -32,6 +32,7 @@ mod lobbypings;
 mod loudmode;
 mod settingsbackup;
 mod factions;
+mod folders;
 mod lan;
 mod mapcopies;
 mod mapfix;
@@ -1700,7 +1701,7 @@ fn maps(app: tauri::State<'_, App>) -> Value {
     list.retain(|m| m.get("players").and_then(Value::as_u64).unwrap_or(0) >= 2);
     // (TODO 253: "twice": in the player's folder and in ours, with other files)
     if let Some(maps) = player_maps() {
-        for t in mapcopies::twice(root, &maps).iter().filter(|t| !mapgen::is_generated(&t.folder) && mapcopies::copies(&maps, &t.folder).len() == 2) {
+        for t in mapcopies::twice(root, &maps).iter().filter(|t| !mapgen::is_generated(&t.folder) && mapcopies::copies(root, &maps, &t.folder).len() == 2) {
             if mapcopies::files_hash(root, &t.ours) != mapcopies::files_hash(root, &t.mine) {
                 list.iter_mut().filter(|m| str_of(m, "folder").eq_ignore_ascii_case(&t.folder) && str_of(m, "source") == "yours").for_each(|m| m["twice"] = json!(true));
             }
@@ -2039,23 +2040,36 @@ fn make_catalog_full(root: &Path) -> Result<Value, String> {
     let game = find_game(Some(root)).map(|(d, _)| d).ok_or("Forged Alliance was not found, so its maps can't be read.")?;
     let player = documents_dir().map(|d| vault_dir(&d).join("maps"));
     let cache = root.join("launcher").join("cache");
-    let tidy = match &player {
-        Some(p) => mapfix::tidy(p, &game.join("maps"), &cache.join("map-zips.json"), &cache.join("map-unpack")),
-        None => mapfix::Tidy { notes: Vec::new(), problems: Vec::new() },
-    };
+    let mut tidy = mapfix::Tidy { notes: Vec::new(), problems: Vec::new() };
+    // (TODO 268: our own folder is put in order; the shared one is only read, while it is used: a zip there is unpacked into ours)
+    let shared = folders::shared_on(root, "maps");
+    if let Some(p) = &player {
+        let own = mapcopies::own_dir(p);
+        tidy = mapcopies::tidy_own(root, p, &game.join("maps"), &cache);
+        if shared {
+            let more = mapfix::tidy_shared(p, &own, &cache.join("map-zips.json"), &cache.join("map-unpack"));
+            tidy.notes.extend(more.notes);
+            tidy.problems.extend(more.problems);
+        }
+    }
     // ([mapgen] 0.19.0: the generated maps' own folder too, when the game build mounts it; mapgen.rs)
     // (TODO 253: the maps of our own folder too; one that is in both once, the copy the starts use)
     let ours = player.as_deref().map(|p| mapcopies::in_use(root, p)).unwrap_or_default();
-    let built = catalog::build_all(&game.join("maps"), player.as_deref(), mapgen::own_dir(root).as_deref(), &ours, &cache)?;
+    let built = catalog::build_all(&game.join("maps"), player.as_deref().filter(|_| shared), mapgen::own_dir(root).as_deref(), &ours, &cache)?;
     let mut problems = tidy.problems;
     problems.extend(built.problems.iter().map(|p| {
         let missing: Vec<&str> = p["missing"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        // (TODO 268: a map made from another one that lies in the shared folder)
+        let from: Vec<String> = missing.iter().filter_map(|m| catalog::maps_path(m)).map(|x| x.0).collect();
+        if let Some(f) = folders::off_has(root, "maps", &from).first() {
+            return json!({ "folder": p["folder"], "problem": format!("It uses the files of the map {}.", f), "fix": "It is in the shared folder, which is switched off (Map Vault, Installed)." });
+        }
         json!({ "folder": p["folder"], "problem": format!("The game wouldn't find its files: {}.", missing.join(", ")),
                 "fix": "Download it again, or put the files it names in its folder." })
     }));
     let _ = fs::write(cache.join("maps-problems.json"), serde_json::to_string_pretty(&problems).unwrap_or_else(|_| "[]".into()));
     if let Some(p) = &player {
-        let _ = fs::write(cache.join("maps-seen.txt"), maps_seen(p));
+        let _ = fs::write(cache.join("maps-seen.txt"), maps_seen(root, p));
     }
     Ok(json!({ "said": format!("{} maps ({} of yours), {} with previews", built.maps, built.yours, built.previews),
                "notes": tidy.notes, "problems": problems }))
@@ -2065,8 +2079,11 @@ fn make_catalog_full(root: &Path) -> Result<Value, String> {
 // folder's own time (a file added into a folder changes it). Two looks that differ: something was added, removed,
 // renamed or unpacked.
 // (TODO 253: and our own folder's)
-fn maps_seen(maps: &Path) -> String {
-    let mut lines: Vec<String> = fs::read_dir(maps)
+// (TODO 268: of the shared folder only that it is switched off, when it is)
+fn maps_seen(root: &Path, maps: &Path) -> String {
+    let shared = folders::shared_on(root, "maps");
+    let mut lines: Vec<String> = shared.then(|| fs::read_dir(maps).ok())
+        .flatten()
         .into_iter()
         .chain(fs::read_dir(mapcopies::own_dir(maps)))
         .flatten()
@@ -2087,7 +2104,7 @@ fn maps_seen(maps: &Path) -> String {
     // (fix-loudsetup: "catalog 3": and the number of path nodes of each map, "nodes")
     // (pg-launcher: "catalog 4": and each map's "kind" (Standard, Survival, ...), its "extra_armies" and its own options, "map_options")
     // (TODO 253: "catalog 5": which maps are in our own folder, "ours")
-    format!("catalog 5\n{}\n{}", maps.display(), lines.join("\n"))
+    format!("catalog 5\n{}{}\n{}", maps.display(), if shared { "" } else { " (off)" }, lines.join("\n"))
 }
 
 // [B1] (0.18.5) The page asks when it comes back to the front, opens Maps or Skirmish, and once at its start: has the
@@ -2102,7 +2119,7 @@ static MAPS_LOOK: std::sync::Mutex<String> = std::sync::Mutex::new(String::new()
 async fn maps_check(app: tauri::State<'_, App>, settle: Option<bool>) -> Result<Value, String> {
     let Some(root) = app.root.clone() else { return Ok(fail("The project folder was not found.")) };
     let cache = root.join("launcher").join("cache");
-    let seen_now = documents_dir().map(|d| maps_seen(&vault_dir(&d).join("maps"))).unwrap_or_default();
+    let seen_now = documents_dir().map(|d| maps_seen(&root, &vault_dir(&d).join("maps"))).unwrap_or_default();
     let seen_then = fs::read_to_string(cache.join("maps-seen.txt")).unwrap_or_default();
     let unchanged = seen_now == seen_then && cache.join("maps-data.js").is_file();
     if settle == Some(true) && !unchanged {
@@ -2765,7 +2782,10 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                     l.sort();
                     l
                 };
-                for p in in_order(&modcopies::own_dir(Path::new(&dir))).into_iter().chain(in_order(Path::new(&dir))) {
+                // (TODO 268: the player's only while the shared folder is used)
+                let shared = folders::shared_on(&base.root, "mods");
+                let places: Vec<PathBuf> = std::iter::once(modcopies::own_dir(Path::new(&dir))).chain(shared.then(|| PathBuf::from(&dir))).collect();
+                for p in places.iter().flat_map(|d| in_order(d)) {
                     let folder = p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
                     match fs::read_to_string(p.join("mod_info.lua")) {
                         Ok(text) => found.push((folder, p.display().to_string(), text)),
@@ -2780,7 +2800,7 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                     }
                 }
                 // (a .zip left in the mods folder is not a mod yet)
-                let mut zips: Vec<String> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
+                let mut zips: Vec<String> = places.iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten().map(|e| e.path())
                     .filter(|p| p.is_file() && p.extension().map(|x| x.eq_ignore_ascii_case("zip")).unwrap_or(false))
                     .filter_map(|p| p.file_name().map(|x| x.to_string_lossy().into_owned())).collect();
                 zips.sort();
@@ -2978,7 +2998,7 @@ fn set_mod(app: tauri::State<'_, App>, uid: String, on: bool, anyway: Option<boo
         brokenmods::mark(&base, &mut list);
     }
     let found = list.into_iter().find(|m| str_of(m, "uid") == uid);
-    let Some(m) = found else { return fail("That mod isn't in your mods folder or the game's own.") };
+    let Some(m) = found else { return fail("That mod isn't in a mods folder that is used, nor the game's own.") };
     // (0.13.0: a UI mod too, passed to the game at the launch: Plan.tail)
     if on && !m["selectable"].as_bool().unwrap_or(true) {
         return fail("That mod isn't one to turn on: the game uses it itself.");
@@ -3066,19 +3086,24 @@ fn set_muted(app: tauri::State<'_, App>, names: Vec<String>) -> Value {
 // The folder Open maps folder / Open mods folder shows. (0.18.5) The mods one is the folder the launcher puts mods in
 // and lists them from (player_mods_folder: launcher/content's "mods" entry), as the maps one is the folder the map list
 // reads; before, it was always Documents', which a copy whose mods folder is elsewhere doesn't use.
+// (TODO 268) Reforged's own folders; "shared-maps" and "shared-mods" are those beside them, which other game clients use too.
 fn folder_to_open(root: Option<&Path>, which: &str) -> Result<PathBuf, String> {
+    let maps = || player_maps().ok_or("Your Documents folder wasn't found.");
+    let mods = || match root {
+        Some(r) => player_mods_folder(r),
+        None => Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("mods")),
+    };
     match which {
-        "maps" => Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("maps")),
-        "mods" => match root {
-            Some(r) => player_mods_folder(r),
-            None => Ok(vault_dir(&documents_dir().ok_or("Your Documents folder wasn't found.")?).join("mods")),
-        },
+        "maps" => Ok(mapcopies::own_dir(&maps()?)),
+        "mods" => Ok(modcopies::own_dir(&mods()?)),
+        "shared-maps" => Ok(maps()?),
+        "shared-mods" => mods(),
         _ => Err("That isn't a folder the launcher opens.".into()),
     }
 }
 
 // The player's own maps or mods folder opened in Explorer (the Maps and Mods pages, 2026-11-30), made first when it
-// isn't there yet. Only these two folders: the page names which, never a path.
+// isn't there yet. Only these four folders: the page names which, never a path.
 #[tauri::command]
 fn open_folder(app: tauri::State<'_, App>, which: String) -> Value {
     let dir = match folder_to_open(app.root.as_deref(), &which) {
@@ -3191,6 +3216,9 @@ fn main() {
     let cache = root.as_ref().map(|r| r.join("launcher").join("cache"));
     if let Some(r) = &root {
         online::recover_install(r); // (fix-install: an install of the game that was cut short)
+        // (TODO 268: on a thread of its own: a Documents folder on a drive that doesn't answer never holds the window)
+        let r = r.clone();
+        let _ = std::thread::Builder::new().name("sc64-own-folders".into()).spawn(move || folders::make_own(&r));
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -3224,7 +3252,7 @@ fn main() {
                                                  settingsbackup::settings_backup, settingsbackup::settings_restore_preview, settingsbackup::settings_restore_apply,
                                                  mods_hidden, mods_folder, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
-                                                 vaultmods::vault_mod_remove, modcopies::mod_contents, modcopies::mod_copy, modcopies::mods_own_folder, mapcopies::map_contents, mapcopies::map_copy, mapcopies::maps_own_folder,
+                                                 vaultmods::vault_mod_remove, modcopies::mod_contents, modcopies::mod_copy, modcopies::mods_own_folder, folders::shared_folders, folders::shared_about, folders::shared_removable, folders::shared_use, folders::shared_copy, folders::shared_has, mapcopies::map_contents, mapcopies::map_copy, mapcopies::maps_own_folder,
                                                  survival::survival_get, survival::survival_launched, survival::survival_state, survival::survival_forget,
                                                  survival::survival_send, survival::survival_replay_get,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,
@@ -3407,11 +3435,12 @@ mod tests {
         fs::create_dir_all(root.join("launcher").join("content")).unwrap();
         fs::write(root.join("launcher/content/player-mods.json"), r#"{ "manifest_version": 1, "id": "player-mods", "kind": "mods", "path": "{project}/mods" }"#).unwrap();
         let got = folder_to_open(Some(&root), "mods").unwrap();
-        assert!(same_path(&got, &root.join("mods")), "{}", got.display());
-        assert_eq!(folder_to_open(Some(&root), "mods").unwrap(), player_mods_folder(&root).unwrap(), "where mods are put and listed");
+        assert!(same_path(&got, &root.join("mods-reforged")), "{}", got.display());
+        assert_eq!(folder_to_open(Some(&root), "shared-mods").unwrap(), player_mods_folder(&root).unwrap());
         let docs = documents_dir().unwrap();
-        assert_eq!(folder_to_open(Some(&root), "maps").unwrap(), vault_dir(&docs).join("maps"));
-        assert_eq!(folder_to_open(None, "mods").unwrap(), vault_dir(&docs).join("mods"), "no copy found: Documents'");
+        assert_eq!(folder_to_open(Some(&root), "maps").unwrap(), vault_dir(&docs).join("maps-reforged"));
+        assert_eq!(folder_to_open(Some(&root), "shared-maps").unwrap(), vault_dir(&docs).join("maps"));
+        assert_eq!(folder_to_open(None, "mods").unwrap(), vault_dir(&docs).join("mods-reforged"), "no copy found: Documents'");
         assert!(folder_to_open(Some(&root), "replays").is_err());
         let _ = fs::remove_dir_all(&root);
     }

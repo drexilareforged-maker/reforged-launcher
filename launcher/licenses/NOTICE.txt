@@ -17,6 +17,10 @@ In this install
   AMD FidelityFX Super Resolution 1 and 3 (AMD; MIT), the Vulkan headers (Khronos Group; Apache 2.0 or MIT),
   pl_mpeg (Dominic Szablewski; MIT) and stb_image and stb_truetype (Sean Barrett; MIT or public domain). The game
   build carries every one of those notices in its own licenses folder (releases/play/licenses, README.txt first).
+- M28AI by maudlin27 (github.com/maudlin27/M28AI), part of the game build (releases/play/mods/M28AI-Reforged): Creative
+  Commons BY-NC-SA 4.0, changed for Reforged; not under the MIT licence of the rest; non-commercial. Its LICENSE, CREDITS.md
+  (the people its files thank, and the MIT notice of the parts by Jip Wijnia) and CHANGES.md are in that folder. maudlin27
+  has no part in Reforged and does not endorse it.
 - The shader compiler (releases/play/build-ui/dxcompiler.dll), part of the game build: the DirectX Shader Compiler
   1.9.2609, built by the Reforged project from Microsoft's open-source code (github.com/microsoft/DirectXShaderCompiler,
   tag v1.9.2609, unmodified). Microsoft Corporation and the LLVM project, University of Illinois/NCSA Open Source

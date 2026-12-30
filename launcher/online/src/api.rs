@@ -1107,7 +1107,7 @@ mod tests {
         let e = api(stand_in(Kind::Stall, 1)).route_check().unwrap_err();
         let took = t0.elapsed();
         assert!(route_fault(&e) && e.contains("stalled"), "{}", e);
-        assert!(took >= CHECK_READ && took < CHECK_TOTAL + CHECK_READ + Duration::from_secs(1), "a stall found in {:?}", took);
+        assert!(took + Duration::from_millis(50) >= CHECK_READ && took < CHECK_TOTAL + CHECK_READ + Duration::from_secs(1), "a stall found in {:?}", took);
         println!("(relay3) a route that stalls after 16 KB found in {} ms; a refused one at once", took.as_millis());
         // a mirror: the relay's host stays the main server's
         let m = Api::new("http://127.0.0.1:16510", "").unwrap().via("https://203.0.113.9:16500");

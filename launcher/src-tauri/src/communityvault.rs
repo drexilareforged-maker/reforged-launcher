@@ -15,7 +15,7 @@
 // CRC-32 are those of an entry in the game's gamedata .scd archives is the original game's and is never shared (the
 // terms, clause 3.1); programs (.exe, .dll, ...) are refused too.
 use crate::online::{api, off, ok, root_of, signed_call, token};
-use crate::{find_game, hidden, player_maps, str_of, App};
+use crate::{find_game, hidden, str_of, App};
 use sc64_online::vault::{self, Mod};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -398,8 +398,14 @@ pub(crate) fn mod_share(root: &Path, req: &Value) -> Result<Value, String> {
     if permission == "allowed" && note.chars().count() < 4 {
         return Err("Say where its author allows sharing it (a link, or their words).".into());
     }
+    // (TODO 268: the player's own, in our folder or, while it is used, the shared one; before one that a vault or a lobby gave)
     let mods = crate::player_mods_folder(root)?;
-    let dir = mods.join(&folder);
+    let own = crate::modcopies::own_dir(&mods);
+    let mut at = vec![own.join(&folder)];
+    if crate::folders::shared_on(root, "mods") {
+        at.insert(if req["ours"] == true { 1 } else { 0 }, mods.join(&folder));
+    }
+    let dir = at.iter().find(|d| d.join("mod_info.lua").is_file()).unwrap_or(&at[0]).clone();
     let info = fs::read_to_string(dir.join("mod_info.lua")).map_err(|_| "Only a mod in your own mods folder, with a mod_info.lua, can be shared.".to_string())?;
     let fields = crate::mod_info_fields(&info);
     let text = |k: &str| fields.get(k).map(|v| crate::vaultmods::version_text(Some(v))).unwrap_or_default();
@@ -413,15 +419,17 @@ pub(crate) fn mod_share(root: &Path, req: &Value) -> Result<Value, String> {
     }
     check_folder(root, &dir, "mod")?;
     let when = crate::mapmaker::now_text();
-    // (the licence's record, in the mod's folder, so it travels with every copy of the zip)
+    // (the licence's record, among the mod's files in the zip; the mod's own folder is only read, TODO 268)
     let record = crate::mapmaker::licence_file(&folder, &author, permission, note, licence, &when);
-    fs::write(dir.join("LICENSE-REFORGED.txt"), record).map_err(|e| format!("The licence file couldn't be written in the mod's folder: {}", e))?;
+    let sent = crate::folders::to_send(root, &dir, &record)?;
     let tmp = root.join("launcher").join("cache").join("vault").join("upload-mod.zip");
     fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&tmp);
     let mut c = Command::new(crate::diag::tar_exe());
-    c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(&mods)).arg(&folder);
-    let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
+    c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(sent.parent().unwrap())).arg(sent.file_name().unwrap());
+    let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e));
+    let _ = fs::remove_dir_all(sent.parent().unwrap());
+    let o = o?;
     if !o.status.success() {
         return Err(format!("The mod couldn't be zipped: {}", crate::diag::text_of(&o.stderr).trim()));
     }
@@ -451,12 +459,6 @@ pub(crate) fn mod_share(root: &Path, req: &Value) -> Result<Value, String> {
     let v = api.post_bytes(&path, &token, &bytes)?;
     let id = v["id"].as_i64().ok_or("The server didn't say the mod's number.")?;
     Ok(json!({ "id": id, "status": v["status"], "bytes": bytes.len() }))
-}
-
-/// A map folder of the player's checked for the same things (called by vault_map_share)
-pub(crate) fn check_map_folder(root: &Path, folder: &str) -> Result<(), String> {
-    let maps = player_maps().ok_or("Your Documents folder wasn't found.")?;
-    check_folder(root, &maps.join(folder), "map").map(|_| ())
 }
 
 #[cfg(test)]

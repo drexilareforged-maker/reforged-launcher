@@ -356,7 +356,7 @@ fn read_game(game_dir: &Path, play: &Path, exe: &Path) -> Option<Game> {
     }
     // (an original's scripts are thousands of names: fewer is not the game)
     let mods = scripts.iter().filter_map(|s| s.strip_prefix("/mods/")).filter_map(|s| s.split_once('/')).map(|(f, _)| f.to_string())
-        .chain(mods_beside(&play.join("mods").join("x"))).collect();
+        .chain(mods_beside(&play.join("mods").join("x"), false)).collect();
     (words.len() > 5000 && scripts.len() > 100).then(|| Game { words, scripts, mods, exe: exe.to_path_buf() })
 }
 
@@ -380,9 +380,9 @@ const ART: [&str; 6] = ["units", "projectiles", "effects", "textures", "meshes",
 
 // Why the mod in `dir` can't work with this game, from its files alone, and the game's script whose hook says so; `with`: the
 // folders of the mods it needs
-fn read_mod(dir: &Path, with: &[PathBuf], g: &Game) -> Option<(String, String)> {
+fn read_mod(dir: &Path, with: &[PathBuf], g: &Game, shared: bool) -> Option<(String, String)> {
     let folder = folder_of(dir);
-    let beside: HashSet<String> = mods_beside(dir).into_iter().chain(g.mods.iter().cloned()).collect();
+    let beside: HashSet<String> = mods_beside(dir, shared).into_iter().chain(g.mods.iter().cloned()).collect();
     let mut files = Vec::new();
     lua_files(dir, &ART, &mut files, 0);
     let rel = |p: &Path| p.strip_prefix(dir).map(|r| format!("/{}", r.to_string_lossy().replace('\\', "/").to_ascii_lowercase())).unwrap_or_default();
@@ -455,11 +455,11 @@ fn read_mod(dir: &Path, with: &[PathBuf], g: &Game) -> Option<(String, String)> 
 }
 
 // The folders beside a mod's own, and its own (small letters, as the game looks for them)
-fn mods_beside(dir: &Path) -> Vec<String> {
-    // (TODO 245: the game finds the player's mods folder and ours as one)
+fn mods_beside(dir: &Path, shared: bool) -> Vec<String> {
+    // (TODO 245: the game finds the player's mods folder and ours as one; TODO 268: while the `shared` one is used)
     let at = dir.parent().unwrap_or(dir);
-    let other = if at.ends_with(crate::modcopies::OWN) { at.with_file_name("mods") } else { crate::modcopies::own_dir(at) };
-    let mut l: Vec<String> = [at.to_path_buf(), other].iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect();
+    let other = if at.ends_with(crate::modcopies::OWN) { shared.then(|| at.with_file_name("mods")) } else { Some(crate::modcopies::own_dir(at)) };
+    let mut l: Vec<String> = std::iter::once(at.to_path_buf()).chain(other).filter_map(|d| fs::read_dir(d).ok()).flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect();
     l.sort();
     l
 }
@@ -783,12 +783,13 @@ pub(crate) fn mark(base: &Base, list: &mut [Value]) {
     }
     let logs = from_logs(base);
     let new_game = since(&program(&base.root));
+    let shared = crate::folders::shared_on(&base.root, "mods");
     for m in list.iter_mut().filter(|m| m["removable"] == json!(true)) {
         let dir = PathBuf::from(str_of(m, "folder"));
         let with: Vec<PathBuf> = m["requires"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(|u| folders.get(u).cloned()).collect();
         // (the mod as it is now: its scripts' sizes and dates)
         let mut own: HashSet<String> = HashSet::new();
-        let (mut stamp, mut newest) = (format!("{}|{}|{}", dir.display(), new_game, mods_beside(&dir).join("/")), since(&dir.join("mod_info.lua")).max(m["chosen_at"].as_u64().unwrap_or(0) as u128));
+        let (mut stamp, mut newest) = (format!("{}|{}|{}", dir.display(), new_game, mods_beside(&dir, shared).join("/")), since(&dir.join("mod_info.lua")).max(m["chosen_at"].as_u64().unwrap_or(0) as u128));
         for d in std::iter::once(&dir).chain(&with) {
             let mut files = Vec::new();
             lua_files(d, &ART, &mut files, 0);
@@ -815,7 +816,7 @@ pub(crate) fn mark(base: &Base, list: &mut [Value]) {
             Some(w) => w,
             None => {
                 let Some(g) = game(base) else { continue };
-                let w = read_mod(&dir, &with, &g);
+                let w = read_mod(&dir, &with, &g, shared);
                 kept.lock().unwrap_or_else(|e| e.into_inner()).insert(stamp, w.clone());
                 w
             }
@@ -869,7 +870,7 @@ mod tests {
         let case = |name: &str, files: &[(&str, &str)]| {
             let d = scratch(name, files);
             let g = small_game(&d);
-            let w = read_mod(&d, &[], &g).map(|x| x.0);
+            let w = read_mod(&d, &[], &g, true).map(|x| x.0);
             let _ = fs::remove_dir_all(&d);
             w
         };
@@ -1025,7 +1026,7 @@ mod tests {
         for f in std::env::var("SC64_MODS_CHECK").unwrap().split(';') {
             for e in fs::read_dir(f).unwrap().flatten().filter(|e| e.path().join("mod_info.lua").is_file()) {
                 let t = std::time::Instant::now();
-                let w = read_mod(&e.path(), &[], &g);
+                let w = read_mod(&e.path(), &[], &g, true);
                 println!("{} {} ({} ms) {}", if w.is_some() { "BAD" } else { "ok " }, e.path().display(), t.elapsed().as_millis(), w.map(|x| x.0).unwrap_or_default());
             }
         }

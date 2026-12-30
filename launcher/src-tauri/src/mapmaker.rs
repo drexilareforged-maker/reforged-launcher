@@ -798,11 +798,13 @@ fn safe_folder(f: &str) -> bool {
 
 /// The folders a save works between (the tests give their own): the generator's, the player's maps folder, the
 /// original game's maps (read for names only) and the launcher's cache; `ours`: the maps read from our own folder (TODO 253: all
-/// that are only there, and those that are in both where the starts use ours)
+/// that are only there, and those that are in both where the starts use ours); `maps`: ours, where a save goes (TODO 268; before, the
+/// shared one); `shared`: the shared folder while it is used
 pub struct Dirs {
     pub generated: PathBuf,
     pub ours: Vec<PathBuf>,
     pub maps: PathBuf,
+    pub shared: Option<PathBuf>,
     pub game_maps: Option<PathBuf>,
     pub cache: PathBuf,
 }
@@ -813,7 +815,8 @@ impl Dirs {
         Ok(Dirs {
             generated: crate::mapgen::generated_dir(root),
             ours: crate::mapcopies::in_use(root, &maps),
-            maps,
+            shared: crate::folders::shared_on(root, "maps").then(|| maps.clone()),
+            maps: crate::mapcopies::own_dir(&maps),
             game_maps: crate::find_game(Some(root)).map(|(g, _)| g.join("maps")),
             cache: root.join("launcher").join("cache"),
         })
@@ -829,7 +832,7 @@ impl Dirs {
             return Ok((gen, "generated"));
         }
         let ours = self.ours.iter().find(|p| p.file_name().map_or(false, |n| n.to_string_lossy().eq_ignore_ascii_case(folder)));
-        let own = ours.cloned().unwrap_or_else(|| self.maps.join(folder));
+        let own = ours.cloned().or_else(|| self.shared.as_ref().map(|s| s.join(folder)).filter(|p| p.is_dir())).unwrap_or_else(|| self.maps.join(folder));
         if own.is_dir() {
             return Ok((own, if crate::mapgen::is_generated(folder) { "generated" } else { "yours" }));
         }
@@ -882,7 +885,9 @@ pub fn save(d: &Dirs, req: &Value) -> Result<Value, String> {
     let replace = req["replace"].as_str().filter(|r| !r.is_empty());
     let new_folder = match replace {
         Some(r) => {
-            if !safe_folder(r) || !maps.join(r).join(MARK).is_file() {
+            // (TODO 268: one saved in the shared folder by an earlier launcher stays there: its new state goes in ours, and is used from now on)
+            let made = |d: &Path| d.join(r).join(MARK).is_file();
+            if !safe_folder(r) || !(made(&maps) || (!maps.join(r).exists() && d.shared.as_deref().map_or(false, made))) {
                 return Err("That map wasn't saved by the Map Maker, so it isn't written over.".into());
             }
             r.to_string()
@@ -890,7 +895,7 @@ pub fn save(d: &Dirs, req: &Value) -> Result<Value, String> {
         None => {
             let want = folder_name(&name);
             let game_has = |f: &str| d.game_maps.as_ref().map_or(false, |g| fs::read_dir(g).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f)));
-            let used = |f: &str| maps.join(f).exists() || game_has(f) || fs::read_dir(&maps).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f));
+            let used = |f: &str| maps.join(f).exists() || d.shared.as_ref().map_or(false, |s| s.join(f).exists()) || game_has(f) || fs::read_dir(&maps).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f));
             let mut f = want.clone();
             let mut n = 1;
             while used(&f) {
@@ -951,7 +956,11 @@ pub fn open(d: &Dirs, folder: &str) -> Result<Value, String> {
 pub async fn mapmaker_save(app: tauri::State<'_, App>, req: Value) -> Result<Value, String> {
     let root = root_of(&app)?;
     // (saved, then the map catalog made again, so the new map is on the list at once)
-    let r = Dirs::of(&root).and_then(|d| save(&d, &req)).map(|mut v| {
+    let r = Dirs::of(&root).and_then(|d| save(&d, &req).map(|v| (d, v))).map(|(d, mut v)| {
+        // (TODO 268: one of the same name in the shared folder would be used instead)
+        if let Some(f) = v["folder"].as_str().filter(|f| d.shared.as_ref().is_some_and(|s| s.join(f).is_dir())) {
+            let _ = crate::mapcopies::choose(&root, f, true);
+        }
         v["catalog"] = json!(make_catalog_full(&root).map(|c| c["said"].as_str().unwrap_or("").to_string()).unwrap_or_else(|e| e));
         v
     });
@@ -964,7 +973,7 @@ pub async fn mapmaker_save(app: tauri::State<'_, App>, req: Value) -> Result<Val
 /// The player's maps folder, the vault terms' version and the licences offered
 #[tauri::command]
 pub fn mapmaker_info() -> Value {
-    json!({ "ok": true, "maps_folder": player_maps().map(|p| p.display().to_string()),
+    json!({ "ok": true, "maps_folder": player_maps().map(|p| crate::mapcopies::own_dir(&p).display().to_string()),
             "licence": { "version": crate::communityvault::TERMS_VERSION, "email": crate::communityvault::NOTICE_EMAIL,
                          "edits": EDIT_CHOICES.iter().map(|c| json!({ "id": c.0, "name": c.1, "what": c.2 })).collect::<Vec<_>>() } })
 }
@@ -1051,7 +1060,7 @@ mod tests {
     }
 
     fn dirs(root: &Path) -> Dirs {
-        Dirs { generated: root.join("gen"), ours: Vec::new(), maps: root.join("docs-maps"), game_maps: Some(root.join("game-maps")), cache: root.join("cache") }
+        Dirs { generated: root.join("gen"), ours: Vec::new(), maps: root.join("docs-maps"), shared: None, game_maps: Some(root.join("game-maps")), cache: root.join("cache") }
     }
 
     fn sp(id: &str, x: f64, z: f64) -> Value {

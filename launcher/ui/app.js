@@ -33,7 +33,7 @@
     if (document.getElementById("supportDrop") || !(D.links || []).length) return;
     // (launcher 0.23.2, loud2: nothing about money on the LOUD mode tab, so no tip ask while it is open; a suppressed
     //  reminder is not counted as shown, so its every-three-days timing is unchanged)
-    if (S.view === "loud") return;
+    if (noMoney()) return;
     store.set("supportShownAt", Date.now());
     const el = document.createElement("div");
     el.id = "supportDrop";
@@ -48,6 +48,24 @@
     document.querySelector(".app").appendChild(el);
     el.classList.add("show");
   }
+  // (nothing about money beside work that others gave for no money: the LOUD mode tab, and every page that names M28 as it is drawn: a
+  // battle or a lobby with one of its AIs, the credits, the patch notes, a replay. Not counted: a menu's choices nobody has made, chat,
+  // and the older news of the Reforged AI "with ideas from M28AI", which is ours)
+  const m28Named = () => {
+    const v = $("#view");
+    if (!v || S.view === "chat" || !v.textContent.includes("M28")) return false;
+    const w = document.createTreeWalker(v, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      const p = w.currentNode.parentElement;
+      if (/\bM28/.test(w.currentNode.data.replace(/(ideas from|идеями из) M28AI/g, "")) && (p.tagName !== "OPTION" || p.selected) && !p.closest(".chat-log")) return true;
+    }
+    return false;
+  };
+  const noMoney = () => S.view === "loud" || m28Named();
+  // (a page's parts are also drawn again on their own, a list that came or a game picked: the bar's links and the tip ask follow)
+  let moneyOff = false, moneyLook = 0;
+  new MutationObserver(() => { if (!moneyLook) moneyLook = setTimeout(() => { moneyLook = 0; if (noMoney() !== moneyOff) drawDock(); }, 50); })
+    .observe($("#view"), { childList: true, subtree: true, characterData: true });
   function supportHide(never) {
     if (never) {
       store.set("supportNever", true);
@@ -203,7 +221,10 @@
   // (AI: LOUD: ui-83 on); the build is the lobby's own, S.online.game, so every player of the lobby has the AI's online fixes)
   const aiList = (mode, online = false) => D.ais.filter((x) => !x.out && (!x.since || buildNo() >= x.since) && !(isVanilla(mode) && x.group === "Reforged") && !(online && x.onlineSince && buildNo() < x.onlineSince));
   // (the AI a seat of an online lobby gets for one this game build does not have online: the strongest Reforged level)
-  const onlineAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.onlineSince && buildNo() < a.onlineSince ? "reforged_advanced" : key; };
+  // (an M28 seat, in Vanilla too, where no Reforged AI plays: m28Else)
+  const onlineAI = (key, mode) => { const a = D.ais.find((x) => x.key === key); return a && a.onlineSince && buildNo() < a.onlineSince ? (M28.is(key) ? m28Else(mode) : "reforged_advanced") : key; };
+  // (who plays an M28 seat where this game build, or an online lobby, has no M28: as the game itself does with the key)
+  const m28Else = (mode) => (isVanilla(mode) ? "adaptive" : "reforged_advanced");
   const nowAI = (key) => { const a = D.ais.find((x) => x.key === key); return a && a.out && a.now ? a.now : key; };
   // (0.13.0: the game options this game build has, and of each the values it has: `since: n` / a value's third item)
   const optList = (mode) => D.options.filter((o) => !o.out && (!o.since || buildNo() >= o.since) && !(isVanilla(mode) && o.reforged));
@@ -211,7 +232,7 @@
   // wave settings while Survival is on. `opts` is the page's or the lobby's options.)
   // (fix-loudsetup: an option marked `needsAI: key` is shown only while a slot of `slots` has that AI: the LOUD AI's two settings)
   const optShown = (o, opts, slots) => (!o.needs || String((opts || {})[o.needs[0]] ?? (D.options.find((x) => x.key === o.needs[0]) || {}).def) === o.needs[1])
-    && (!o.needsAI || (slots || []).some((s) => s.kind === "ai" && s.ai === o.needsAI));
+    && (!o.needsAI || (slots || []).some((s) => s.kind === "ai" && D.aiFits(o.needsAI, s.ai)));
   // (the line under the Survival options while it is on: the game turns the enemy AI slots into the wave army)
   const survivalOn = (opts) => String((opts || {}).ReforgedSurvival) === "on" && !isVanilla((opts || {}).ReforgedMode) && optList((opts || {}).ReforgedMode).some((o) => o.key === "ReforgedSurvival");
   const survivalNote = (opts) => survivalOn(opts) ? `<div class="survival-note" data-survnote="1">Survival is on: the enemy AI slots become the wave army. Players, and AIs on a player's team, defend; add at least one AI slot on another team.</div>` : "";
@@ -221,7 +242,7 @@
   // page gets it only while the page offers it (this game build has it; not in Vanilla when it is `reforged`), else it is
   // left out and the game plays as it always did; an online lobby never shows it and a host's setup never carries it.
   // (loudonline: `seats`, when given, are the lobby's seats: an option marked `needsAI` goes along only while a seat has that AI)
-  const offlineOnly = (options, seats) => { const o = Object.assign({}, options); D.options.forEach((x) => { if (x.skirmishOnly || (seats && x.needsAI && !seats.some((s) => s.kind === "ai" && s.ai === x.needsAI))) delete o[x.key]; }); return o; };
+  const offlineOnly = (options, seats) => { const o = Object.assign({}, options); D.options.forEach((x) => { if (x.skirmishOnly || (seats && x.needsAI && !seats.some((s) => s.kind === "ai" && D.aiFits(x.needsAI, s.ai)))) delete o[x.key]; }); return o; };
   // (TODO 175, 0.23.15, a player: "lobby settings don't get saved. I have to set everything up again after every game") The last lobby this
   // player hosted is kept as it was changed there (its options, mods and starts), and the next one starts as it was; the host's form lets them
   // start from the Skirmish page instead. Not kept: a playground's lobby, a resumed game's, one that starts by itself.
@@ -239,7 +260,7 @@
     if (!h) {
       // (the lobby starts as the Skirmish page is set: its map, options, mods and starts, the player in theirs; flow fields, 2026-12-09: offlineOnly,
       // the Skirmish page's options without the Skirmish-only ones)
-      const seats = S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color }));
+      const seats = S.slots.map((s) => ({ kind: s.kind, ai: onlineAI(s.ai, S.options.ReforgedMode), faction: s.kind === "human" ? myFaction() : s.faction, team: s.team, color: s.color }));
       const options = Object.assign(offlineOnly(S.options, seats), mapOptValues(m));
       // (TODO 189: the first lobby hides the enemies' scores, as most hosts want it; its host changes that in the lobby, and it stays so)
       if (!hostLast() && optList(options.ReforgedMode).some((o) => o.key === "ReforgedScores")) options.ReforgedScores = S.hostScores || "team";
@@ -251,7 +272,7 @@
     if (h.slots.some((x) => x.kind === "human") && !slots.some((x) => x.kind === "human")) slots[0].kind = "human";
     slots.forEach((x) => {
       if (x.kind === "human") x.faction = myFaction();
-      if (x.kind === "ai") { x.ai = onlineAI(nowAI(x.ai)); if (!ais.some((a) => a.key === x.ai)) x.ai = vanillaAI[x.ai] && isVanilla(mode) ? vanillaAI[x.ai] : defaultAI(mode); }
+      if (x.kind === "ai") { x.ai = onlineAI(nowAI(x.ai), mode); if (!ais.some((a) => a.key === x.ai)) x.ai = vanillaAI[x.ai] && isVanilla(mode) ? vanillaAI[x.ai] : defaultAI(mode); }
     });
     const options = {};
     optList(mode).forEach((o) => { const v = h.options[o.key]; options[o.key] = optValues(o, mode, true).some(([k]) => k === String(v)) ? String(v) : o.def; });
@@ -363,7 +384,7 @@
   // (launcher 0.18.3: an error with a code (errors.js) is said as "RF-NNN · title. what to try", and its window opens the
   // first time when it answers the player's own click; a server out of reach is RF-2xx or RF-601)
   const coded = (why) => /^RF-\d{3}\|/.test(String(why || ""));
-  const isNetError = (why) => /^RF-(2\d\d|601)\|/.test(String(why || "")) || /can't be reached|cannot be reached|error sending request|connection refused|connection reset|timed out|timeout|dns|tcp connect|os error|failed to fetch|network|unreachable|no answer|could not connect/i.test(String(why || ""));
+  const isNetError = (why) => /^RF-(2\d\d|601)\|/.test(String(why || "")) || /can't be reached|cannot be reached|error sending request|connection refused|connection reset|timed out|timeout|dns|tcp connect|os error 1[01]0\d\d\b|failed to fetch|network|unreachable|no answer|could not connect/i.test(String(why || ""));
   // (0.23.8, TODO 53: the version check's words come from the host's game in English and Russian, "[en / ru]" and "en. / ru.":
   // the reader's language only. Their square brackets made plainError drop the whole message: "Try again.")
   const DIFFERS = /game differs from (the host's|everyone else's): /;
@@ -435,7 +456,7 @@
     // (an AI this launcher no longer offers, as the Reforged AI kept in a player's saved setup: the default AI instead)
     // (0.23.18: not before the game's build is known: until then every AI with a minimum build counts as not offered, and the
     // page opened right after the launcher's start turned a saved setup's LOUD and Reforged AIs into the classic one)
-    if (buildNo() > 0) S.slots.forEach((s) => { if (!aiList(S.options.ReforgedMode).some((x) => x.key === s.ai)) s.ai = nowAI(s.ai) !== s.ai ? nowAI(s.ai) : vanillaAI[s.ai] && isVanilla(S.options.ReforgedMode) ? vanillaAI[s.ai] : defaultAI(S.options.ReforgedMode); });
+    if (buildNo() > 0) S.slots.forEach((s) => { if (!aiList(S.options.ReforgedMode).some((x) => x.key === s.ai)) s.ai = M28.is(s.ai) ? m28Else(S.options.ReforgedMode) : nowAI(s.ai) !== s.ai ? nowAI(s.ai) : vanillaAI[s.ai] && isVanilla(S.options.ReforgedMode) ? vanillaAI[s.ai] : defaultAI(S.options.ReforgedMode); });
     // (a colour past the list, or another army's: before 0.17 only the first was mended, so a saved setup, a preset or a
     // map with more starts could give two armies one colour)
     uniqueColors(S.slots);
@@ -515,7 +536,7 @@
           : !S.friends ? (S.friendsError ? listState("unreachable", UNREACHABLE, "Your friends show here once it answers.") : listState("loading", "Looking for your friends…"))
           : !friendsOn.length ? `<p class="faint" style="margin:0; font-size:13px">${S.friends.length ? "None of your friends is online." : "No friends yet. Add one on the Players page."}</p>${friendActs}`
           : friendsOn.slice(0, 6).map((f) => `<div class="mod-row"><div>${pdot(true)} ${flagOf(f)}${nameLink(f.name)}<div class="faint" style="font-size:12px">${f.lobby ? (f.lobby.in_game ? "In a battle" : `In ${esc(f.lobby.name || "a lobby")}`) : "Online"}</div></div>
-              ${f.lobby && !f.lobby.in_game && !f.lobby.locked && !f.lobby.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${f.lobby.id}">Join</button>` : ""}</div>`).join("") + friendActs}</div></div>`;
+              ${f.lobby && !f.lobby.in_game && !f.lobby.locked && !f.lobby.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${f.lobby.id}">Join</button>` : ""}${inviteBtn(f.name)}</div>`).join("") + friendActs}</div></div>`;
       const news = (D.updates || []).slice(0, 3).map((n) => `<div class="news-item"><div class="news-date">${esc(n.date)}</div><div><h3>${esc(n.title)}</h3><ul class="news-list">${n.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`).join("");
       return `${crashed}${extraScdHtml()}${crashHtml()}
       <section class="hero home-hero">
@@ -584,10 +605,10 @@
             <div class="panel-body" style="padding-bottom:0">${presetsHtml()}</div>
             <div class="panel-body">${drawnNote()}<table class="slots"><thead><tr><th>Start</th><th>Player</th><th>Faction</th><th>Team</th><th>Colour</th></tr></thead>
               <tbody>${S.slots.map(slotRow).join("")}</tbody></table>
-              ${loudNote()}${soloNote()}
+              ${loudNote()}${m28Note(S.slots)}${soloNote()}
               ${S.spectate ? `<div class="spectate-note"><b>You're spectating.</b> You'll see the whole map. In the game, click a player's name in the score list (top right) to see only what they see; click <i>Observer</i> to see everything again. To play, pick yourself in a slot, or press Spectating ✓.</div>` : ""}</div></div>
           <div class="panel"><div class="panel-head"><span class="panel-title">Game options</span></div>
-            <div class="panel-body"><div class="opts">${groups.map((g) => { const rows = optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online && optShown(o, S.options, S.slots)).map(optField).join(""); return rows || g !== "Survival" ? `<div class="opt-group">${esc(g)}</div>` + rows + (g === "Survival" ? survivalNote(S.options) : "") : ""; }).join("")}</div>
+            <div class="panel-body"><div class="opts">${groups.map((g) => { const rows = optList(S.options.ReforgedMode).filter((o) => o.group === g && !o.online && optShown(o, S.options, S.slots)).map(optField).join(""); return rows || !["Survival", "M28"].includes(g) ? `<div class="opt-group">${esc(g)}</div>` + rows + (g === "Survival" ? survivalNote(S.options) : "") : ""; }).join("")}</div>
               ${restrictHtml(S.options.RestrictedCategories, true, S.options.ReforgedMode)}</div></div>
         </div>
       </div>`;
@@ -715,7 +736,7 @@
       const vaultOk = !!(Api.vaultMaps && o && o.configured && o.user);
       const here = S.mapTab === "maker" && mmOffered() ? "maker" : S.mapTab === "yours" || !vaultOk ? "yours" : "vault";
       const own = S.maps.filter((m) => m.source === "yours");
-      const right = here !== "yours" ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
+      const right = here !== "yours" ? "" : `${genButton("maps")}${Api.openFolder ? `<button class="btn" data-folder="maps" title="Reforged's own maps folder">Open maps folder</button>` : ""}${Api.refreshMaps ? `<button class="btn ghost" id="refreshMaps">Look for new maps</button>` : ""}`;
       const vn = S.vaultMaps ? S.vaultMaps.filter((v) => v.status === "approved").length : null;
       const tabList = (vaultOk ? [["vault", "Map vault", vn]] : []).concat([["yours", "Installed", own.length]], mmOffered() ? [["maker", "Map Maker", null]] : []);
       const tabs = `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Map Vault">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-maptab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>`;
@@ -724,11 +745,11 @@
       if (here === "vault") return mapVaultView(tabs + bar);
       const q = S.filter.q.trim().toLowerCase();
       const list = own.filter((m) => !q || m.name.toLowerCase().includes(q) || m.folder.toLowerCase().includes(q));
-      return `${tabs}${bar}<p class="ph-note">${vaultOk ? "The maps on this PC: those you got from the vault and those you put there yourself. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)." : "The maps in your maps folder. Sign in on the Multiplayer page to see the Map Vault. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
-        ${S.mapsOwnFolder ? `<p class="faint" id="mapsWhereOwn"><span>Reforged's own maps folder, for maps from the vault and from lobbies:</span> <span data-no-i18n>${esc(S.mapsOwnFolder)}</span></p>` : ""}${(S.mapsAside || []).map((t) => `<div class="mod-warn" data-mapaside="1">${esc(t)}</div>`).join("")}
+      return `${tabs}${bar}<p class="ph-note">${vaultOk ? "The maps on this PC: those you got from the vault and those you put there yourself. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)." : "The maps on this PC. Sign in on the Multiplayer page to see the Map Vault. To play on a map, pick it when you set up a battle (Skirmish, or a lobby)."}</p>
+        ${foldersHtml("maps")}${(S.mapsAside || []).map((t) => `<div class="mod-warn" data-mapaside="1">${esc(t)}</div>`).join("")}
         ${mapProblemsHtml()}${shareFormHtml()}${S.share ? "" : ownMapsHtml()}
         <div class="filters"><input type="search" autocomplete="off" id="mapSearch" placeholder="Search ${own.length} maps" value="${esc(S.filter.q)}"></div>
-        <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${list.map(installedMapCard).join("") || (own.length ? noMapHtml() : listState("empty", "No maps installed yet", vaultOk ? "Get one in the Map vault tab, or put a map's folder in your maps folder." : "Put a map's folder in your maps folder, then press Look for new maps."))}</div>`;
+        <div class="map-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); max-height:none">${list.map(installedMapCard).join("") || (own.length ? noMapHtml() : listState("empty", "No maps installed yet", vaultOk ? "Get one in the Map vault tab, or put a map's folder in Reforged's maps folder." : "Put a map's folder in Reforged's maps folder, then press Look for new maps."))}</div>`;
     },
 
     // (vault5, 0.22.3) The Mod Vault: the community vault's mods (and the signed vault's) with an Installed tab. The mods
@@ -737,8 +758,8 @@
       const o = S.online;
       const vaultOk = !!(window.CVault && Api.cvMods && o && o.configured && o.user);
       const here = S.modTab === "yours" || !vaultOk ? "yours" : "vault";
-      const own = S.mods.filter((m) => !m.builtin && m.removable);  // (the player's mods folder: not the game's own mods)
-      const right = here !== "yours" ? "" : `${Api.openFolder ? `<button class="btn" data-folder="mods">Open mods folder</button>` : ""}<button class="btn ghost" id="modsRescan">Look for new mods</button>`;
+      const own = S.mods.filter((m) => !m.builtin && m.removable);  // (the player's mods: not the game's own mods)
+      const right = here !== "yours" ? "" : `${Api.openFolder ? `<button class="btn" data-folder="mods" title="Reforged's own mods folder">Open mods folder</button>` : ""}<button class="btn ghost" id="modsRescan">Look for new mods</button>`;
       const tabList = (vaultOk ? [["vault", "Mod vault", null]] : []).concat([["yours", "Installed", own.length]]);
       const tabs = `<div class="mp-head"><div class="mp-tabs" role="tablist" aria-label="Mod Vault">${tabList.map(([k, t, n]) => `<button type="button" role="tab" class="mp-tab ${k === here ? "on" : ""}" data-modtab="${k}" aria-selected="${k === here}">${t}${phCount(n)}</button>`).join("")}</div>${right ? `<div class="mp-head-right">${right}</div>` : ""}</div>`;
       const bar = window.VaultUpd ? VaultUpd.barHtml() : "";
@@ -873,10 +894,44 @@
   async function continueSave(file) {  // (a saved game: the engine's "continue" launch, its --load)
     const r = ours(S.saves).find((x) => x.file === file);
     if (!r) return;
-    if (Api.replaySetup) await mapUnsaid(await Api.replaySetup(r.file).catch(() => null), true);
+    const setup = Api.replaySetup ? await Api.replaySetup(r.file).catch(() => null) : null;
+    const lies = await saveInSharedOff(setup);
+    if (lies) return toast(lies, 14000);
+    await mapUnsaid(setup, true);
     const build = await gameForReplay(r.file, true);  // ([oldsave] the version that wrote it)
     const res = await Api.launch({ engine: r.engine, kind: "continue", save: r.file, game_build: build, fullscreen: S.fullscreen, size: S.size });
     toast(res.ok ? (build ? `Continuing ${r.name} with game version ${build}, which saved it: it catches up first…` : `Continuing ${r.name}: it catches up first…`) : "Could not continue it: " + plainError(res.error, "try again in a moment."), res.ok ? 3200 : 6000);
+  }
+  // (TODO 268) What this saved game was played with lies in a shared folder that is switched off, and not here: said, and it isn't started
+  // (without its map it can't go on, without its mods it goes another way). "" when nothing is missing there
+  async function saveInSharedOff(r) {
+    if (!r || !r.ok) return "";
+    const map = String(r.map || ""), same = (m) => m.folder.toLowerCase() === map.toLowerCase(), hash = mapHashIn(r.options, map);
+    let offMap = [];
+    if (sharedOf("maps") && !sharedOf("maps").on && map && !isGen(map) && !builtinMaps().some(same)) {
+      S.maps = await Api.maps();
+      const i = hash && S.maps.some(same) ? await readMapInfo(S.maps.find(same).folder, true) : null;
+      if (!S.maps.some(same)) offMap = await sharedOff("maps", [map]);
+      else if (i && i.copies.length && !i.copies.some((c) => c.files === hash)) offMap = await sharedOff("maps", [`${map}|${hash}`]);
+    }
+    let mods = [];
+    if (sharedOf("mods") && !sharedOf("mods").on && (r.mods || []).length) {
+      S.mods = await Api.mods();
+      mods = await modsInSharedOff((r.mods || []).filter(modLacking));
+    }
+    if (!offMap.length && !mods.length) return "";
+    return `This saved game can't go on yet. ${offMap.length ? `Its map (${map}) is in the shared folder, which is switched off (Map Vault, Installed). ` : ""}${mods.length ? `Its mods (${mods.map((x) => x.name || x.uid).join(", ")}) are in the shared folder, which is switched off (Mod Vault, Installed). ` : ""}Turn the folder on there, then continue.`;
+  }
+  // (a sim mod of a replay or saved game that isn't here, or only in another version)
+  function modLacking(x) {
+    const m = S.mods.find((y) => y.uid === x.uid), v = modVer(x.version);
+    return !!x.uid && x.ui_only !== true && !(m && (m.builtin || !m.removable || !v || copiesOf(m).some((c) => sameVer(c.version, v))));
+  }
+  // (of these, those a switched-off shared folder has: in that version when ours has another)
+  async function modsInSharedOff(list) {
+    const key = (x) => (S.mods.some((m) => m.uid === x.uid) ? `${x.uid}|${f32Ver(x.version)}` : x.uid);
+    const off = await sharedOff("mods", list.map(key));
+    return list.filter((x) => off.includes(key(x)));
   }
   // (U2, 2026-12-11: size, official or custom, old versions hidden)
   // A custom map's folder "name.v0003": its name and its version. The newest version of a name is the one kept when old versions
@@ -953,8 +1008,8 @@
     return S.view === "play" || hosting() ? render() : go("play");
   }
   // (attr: what a click does: data-map picks it for Skirmish, data-lmap for an online lobby's host)
-  // (TODO 253) whose copy it is: a map in the player's folder and in Reforged's, with other files, is on the list once
-  const mapWhose = (m) => (m.twice ? (m.ours ? "Reforged's copy" : "Your own copy") : m.ours ? "Downloaded" : "Yours");
+  // (TODO 253) whose copy it is: a map in the shared folder and in Reforged's, with other files, is on the list once
+  const mapWhose = (m) => (m.twice ? (m.ours ? "Reforged's copy" : "The shared folder's copy") : "Yours");
   function mapCard(m, picked = S.map, attr = "data-map") {
     return `<button class="map-card ${m.folder === picked ? "sel" : ""}" ${attr}="${esc(m.folder)}" title="${esc(m.name)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
@@ -1109,12 +1164,20 @@
       <div>Reforged games only. It plays on any map: a map without AI path markers gets them made when the game starts (the map file is not changed), and a start less than ${loudEdge()} units from the map's edge is played by the Reforged AI (Advanced) instead. Its two settings, LOUD AI Strength and LOUD AI Adaptive, are in Game options.</div>
       ${line ? `<div class="loud-ai-fallback" data-loud-fallback="1">${esc(line)}</div>` : ""}</div>`;
   }
+  // (what the Skirmish page, and a lobby, `lobby`, say while a slot has an M28 AI: whose it is and where it plays)
+  function m28Note(slots, lobby) {
+    if (!slots.some((s) => s.kind === "ai" && M28.is(s.ai))) return "";
+    return `<div class="spectate-note" data-m28-note="1"><div><b>AI: M28</b></div>
+      <div data-m28-credit="1">${esc(M28.CREDIT)}</div>
+      <div>Its own settings are in Game options, under M28.${lobby || M28.ONLINE_SINCE ? "" : " For now it plays in Skirmish only: in an online lobby another AI takes its place."}</div></div>`;
+  }
   function slotRow(s, i) {
     const aiGroups = [...new Set(aiList(S.options.ReforgedMode).map((a) => a.group))];
-    const loudHere = s.kind === "ai" && s.ai === "loud";
+    // (an AI with words of its own, LOUD's and M28's: they show under the mouse)
+    const aiHere = (s.kind === "ai" && D.ais.find((a) => a.key === s.ai && a.help)) || null;
     // (117: in Vanilla the list says where the LOUD AI is, instead of nothing)
     const loudAway = isVanilla(S.options.ReforgedMode) && loudAi.offered() ? `<option value="" disabled data-loud-away>AI: LOUD (Reforged game mode only)</option>` : "";
-    const who = `<select data-slot="${i}" data-field="who"${loudHere ? ` title="${esc((D.ais.find((a) => a.key === "loud") || {}).help || "")}"` : ""}>
+    const who = `<select data-slot="${i}" data-field="who"${aiHere ? ` title="${esc(aiHere.help)}"` : ""}>
       <option value="human" ${s.kind === "human" ? "selected" : ""}>${esc(S.playerName)} (you)</option>
       ${aiGroups.map((g) => `<optgroup label="${esc(g)}">${aiList(S.options.ReforgedMode).filter((a) => a.group === g).map((a) => `<option value="ai:${a.key}" ${s.kind === "ai" && s.ai === a.key ? "selected" : ""}${a.help ? ` title="${esc(a.help)}"` : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}
       ${loudAway}<option value="open" ${s.kind === "open" ? "selected" : ""}>Open</option></select>`;
@@ -1330,10 +1393,10 @@
       if (gap && !me.ready) return { led: "warn", title: "Game build differs", sub: esc(buildGapText(gap)), button };
       if (diffs.length && missing.length === diffs.length && !me.ready) {
         const said = diffs.map((d) => d.text).join(" ");
-        return { led: "warn", title: `RF-604 · ${RF.title("RF-604")}`, sub: esc(said), button, err: { code: "RF-604", detail: said, coded: true }, retry: "" };
+        return { led: "warn", title: `RF-604 · ${RF.title("RF-604")}`, sub: diffs.map((d) => `<span>${esc(d.text)}</span>`).join(" "), button, err: { code: "RF-604", detail: said, coded: true }, retry: "" };
       }
       return { led: me.ready ? "ok" : missing.length ? "warn" : "update", title: missing.length ? (!mapOf(st.map) ? "Missing the map" : mapDiffers() ? "Another copy of the map" : "Missing a mod") : me.ready ? "You're ready" : "Not ready",
-        sub: missing.length ? esc(missing.join(" ")) : me.ready ? (S.online.lobby.auto ? sub : `Waiting for the host to launch · ${sub}`) : `Press Ready when you're set · ${sub}`, button };
+        sub: missing.length ? missing.map((x) => `<span>${esc(x)}</span>`).join(" ") : me.ready ? (S.online.lobby.auto ? sub : `Waiting for the host to launch · ${sub}`) : `Press Ready when you're set · ${sub}`, button };
     }
     // (0.18.3: an install that failed says why, with Try again; a game program that was installed and is gone now is
     // RF-404, with its download offered again)
@@ -1413,6 +1476,8 @@
     return { led: "warn", title: `${p.code} · ${RF.title(p.code)}`, sub: esc(RF.tryit(p.code, RF.facts(p.code, p.detail, Problems.factsNow()))), button, err: p, retry };
   }
   function drawDock() {
+    moneyOff = noMoney();
+    if (moneyOff) supportHide(false);
     const d = dockState();
     const b = d.button;
     S.dockErr = d.err ? Object.assign({ where: d.retry === "launch" ? "launch" : "dock" }, d.err) : null;
@@ -1427,7 +1492,7 @@
     // (0.17: the build numbers are at the side bar's foot now, drawBuild) (0.23.2: on the LOUD mode tab the footer shows no tip or supporter link: nothing about money is near LOUD, ever)
     $("#dock").innerHTML = `<div class="dock-status ${d.banner ? "update-banner" : ""}"><i class="led ${d.led}"></i>
         <div class="dock-text"><div class="dock-title" ${d.err ? `data-code="${d.err.code}"` : ""}>${esc(d.title)}</div><div class="dock-sub">${d.sub}</div>${d.bar ? `<div class="dock-bar"><i></i></div>` : ""}${acts}${upd}</div></div>
-      <div class="dock-links">${(D.links || []).filter((l) => !(S.view === "loud" && (l.key === "kofi" || l.key === "patreon"))).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
+      <div class="dock-links">${(D.links || []).filter((l) => !(moneyOff && (l.key === "kofi" || l.key === "patreon"))).map((l) => `<button type="button" class="dock-link" data-link="${esc(l.key)}" title="${esc(l.label)}" aria-label="${esc(l.label)}">${LINK_ICONS[l.key] || ""}</button>`).join("")}</div>
       ${testing() ? `<div class="dock-meta"><span style="color:var(--mag)">TEST BUILD ${esc(gameBuild())}</span></div>` : ""}
       <div class="play-wrap ${tone} ${b.disabled ? "off" : ""}"><button class="play-btn ${tone}${b.rs || b.loud ? " rs-dock" : ""}" ${attrs}>${esc(b.label)}</button></div>`;
   }
@@ -1612,7 +1677,6 @@
     if (S.view !== view && view === "maps") S.mapTab = "vault";
     if (S.view !== view && view === "mods") { S.modTab = "vault"; S.modAnyway = ""; }
     S.view = view;
-    if (view === "loud") supportHide(false);  // (loud2: the tip ask goes when the LOUD mode tab opens)
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
     render();
     if (view === "chat") chatEnter();
@@ -1645,7 +1709,7 @@
     if (view === "settings") { loadShareSetting(); loadServerRoute(); }
     if (view === "multiplayer" && S.flag == null) loadShareSetting();  // (0.23.14: whether to offer a flag)
     if (view === "players") { loadMe(); loadPlayers(); if (S.profile) loadProfile(); }
-    if (view === "maps") { loadMe(); if (Api.mapsOwnFolder) Api.mapsOwnFolder().then((p) => { if (p && p !== S.mapsOwnFolder) { S.mapsOwnFolder = p; if (S.view === "maps") render(); } }).catch(() => {}); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); if (window.VaultUpd) VaultUpd.check(true); }
+    if (view === "maps") { loadMe(); loadShared(); if (S.mapTab === "vault") loadVaultMaps(); if (window.CVault) CVault.enter(S.mapTab); if (S.mapTab === "maker" && mmOffered()) mmEnter(); if (window.VaultUpd) VaultUpd.check(true); }
     if (view === "mods") enterMods();
     if (view === "multiplayer") refreshLive();
     if (view === "multiplayer" && Api.lanInfo) {  // (this PC's address: it can change between visits, as on a laptop)
@@ -1772,10 +1836,11 @@
     if (S.rp && e.target.classList && e.target.classList.contains("rpwin")) { S.rp = null; return render(); }  // (a click outside the replay's window)
     if (S.rp === null && S.view === "replays" && e.target.closest && !e.target.closest("button, a")) { const c = e.target.closest("[data-rpopen]"); if (c) return rpOpen(c.dataset.rpopen); }  // (anywhere on a card)
     if (S.bigMap && e.target.classList && e.target.classList.contains("bigmap")) { S.bigMap = false; return render(); }  // (U2: a click outside the large preview)
+    if (e.target.dataset && e.target.dataset.sharedsw) { e.preventDefault(); return sharedPressed(e.target.dataset.sharedsw); }  // (TODO 268: a checkbox; drawn again once it is so)
     // a click anywhere in a player's row picks that player: their start is ringed on the map
     const row = e.target.closest("table.slots tr[data-row]");
     if (row && +row.dataset.row !== S.selSlot) { S.selSlot = +row.dataset.row; applySelection(); }
-    if (!e.target.closest("[data-chatname]")) closeChatMenu();
+    if (!e.target.closest("[data-chatname], [data-chatbell]")) closeChatMenu();
     // (lobby6, PR-110: a battle card's own Watch live, which sits inside the card's button)
     const lw = e.target.closest && e.target.closest("span[data-live]");
     if (lw) { e.preventDefault(); e.stopPropagation(); return watchLive(lw.dataset.live); }
@@ -1856,9 +1921,12 @@
       S.slots[k].color = c; save(); return render();
     }
     if (t.dataset.mode) { S.fullscreen = t.dataset.mode === "full"; save(); return render(); }
+    if (t.dataset.sharedoff) return sharedAnswer(t.dataset.sharedoff);  // (TODO 268)
+    if (t.dataset.toours) return toOurs(t.dataset.toours, t.dataset.id, t);
     if (t.dataset.folder) return openFolder(t.dataset.folder);
     if (t.id === "spectate") { setSpectate(!S.spectate); return render(); }
     // (online play)
+    if (t.id === "balanceRating") return balanceTeams("rating");
     if (t.id === "onSignin") return onlineDo("signin");
     if (t.id === "useAccountName") { S.playerName = (S.online || {}).user || S.playerName; store.set("playerNameSet", true); save(); return render(); }
     if (t.id === "onSignup") return onlineDo("signup");
@@ -1939,6 +2007,11 @@
     // (launcher 0.15.0: the chat)
     if (t.dataset.chatname !== undefined) return chatMenu(t, t.dataset.chatname);
     if (t.dataset.chatroom !== undefined) return chatOpen(+t.dataset.chatroom);
+    if (t.dataset.lobbyinvite) return inviteSend(t.dataset.lobbyinvite);
+    if (t.dataset.invitejoin) return inviteJoin(+t.dataset.invitejoin);
+    if (t.dataset.inviteno) { S.inv.bar = null; return drawInviteBar(); }
+    if (t.dataset.chatbell !== undefined) return bellMenu(t, +t.dataset.chatbell);
+    if (t.dataset.bellset) return bellSet(+t.dataset.room, t.dataset.bellset);
     if (t.dataset.chatwith !== undefined) return chatWith([t.dataset.chatwith]);
     if (t.dataset.chatinvite !== undefined) return chatInvite(t.dataset.chatinvite);
     if (t.dataset.chatfriend !== undefined) return friendChange(t.dataset.chatfriend, t.dataset.add === "1");
@@ -2329,7 +2402,7 @@
           <p>${addr ? `Your address on this network: <b>${esc(addr)}</b>. A friend on it joins your game at <b>${esc(addr)}:${port}</b>. For friends who join by address, untick Auto Port in the LAN screen so your game uses port ${port}.` : "Your address on this network wasn't found. Windows' <b>ipconfig</b> shows it, as IPv4 Address."}</p>
           <p class="faint" style="margin-top:8px">${firewallNote(S.lan && S.lan.network)} Every player needs the same version of this launcher and their own copy of Forged Alliance: the lobby checks, and says what differs.</p></div>
         <div class="panel card"><span class="tag">Maps</span><h3>Share your maps</h3>
-          <p>While on, players on this network can fetch the maps in your own maps folder from this launcher (port 16012). The game's own maps are never passed on: every player has them.</p>
+          <p>While on, players on this network can fetch the maps you added to this PC from this launcher (port 16012). The game's own maps are never passed on: every player has them.</p>
           <div style="margin-top:12px"><button class="btn ${S.sharing ? "primary" : ""}" id="mapShare">${S.sharing ? "Sharing your maps: on" : "Share your maps: off"}</button></div></div>
         <div class="panel card" id="lanHelp"><span class="tag">Help</span><h3>If a LAN game doesn't work</h3>${lanHelpHtml(port)}</div>
       </div></details>`;
@@ -2340,7 +2413,7 @@
   // with the reason, and a port another program holds gets a box over Connecting…
   function lanHelpHtml(port) {
     return `<p><b>The LAN screen doesn't open, only the menu's background shows:</b> a map you added yourself can stop it, in
-        Documents\\My Games\\Gas Powered Games\\Supreme Commander Forged Alliance\\maps or in the game's own maps folder. Move the newest out and try again.</p>
+        Documents\\My Games\\Gas Powered Games\\Supreme Commander Forged Alliance\\maps, in maps-reforged beside it, or in the game's own maps folder. Move the newest out and try again.</p>
       <p style="margin-top:8px"><b>Your friend doesn't see your game:</b> both PCs need the same network, and Windows' firewall must allow the game (moho64ui.exe).
         A VPN or a second network adapter can send the game's search to the wrong network: join by address instead.</p>
       <p style="margin-top:8px"><b>The lobby stays on Connecting…:</b> another program uses the port (${port} with Auto Port unticked).
@@ -2407,6 +2480,15 @@
   // (lobby8: whether the full list of settings is open in the lobby; null until the player chooses: then the host sees it, a guest does not)
   const lobbyAllOpts = (v) => { if (v === undefined) return store.get("lobbyAllOpts", null); store.set("lobbyAllOpts", !!v); return !!v; };
   const aiName = (key) => (D.ais.find((a) => a.key === key) || { name: "AI" }).name;
+  // (the server calls an AI's seat of an online game "AI: " and its key, "AI: m28aiair": shown by the AI's name)
+  const seatName = (n) => { const m = /^AI: ([a-z0-9_]+)$/.exec(n || ""), a = m && D.ais.find((x) => x.key === m[1]); return a ? a.name : n; };
+  // (a replay's mods without the game's built-in M28: by its uid, or, in a list of names alone, one "M28AI" in a game that an M28 AI played)
+  // (players: seats; the server's record of an online game also has `players`, but as one line of text, "Alice, Bob")
+  const modsShown = (mods, players) => {
+    const m28 = (Array.isArray(players) ? players : []).some((p) => p && (M28.is(p.ai) || /^AIx?: m28/i.test(p.name || "")));
+    const list = (mods || []).filter((x) => (x && x.uid) !== M28.UID), i = m28 ? list.findIndex((x) => (typeof x === "string" ? x : x && !x.uid && x.name) === "M28AI") : -1;
+    return i < 0 ? list : list.filter((_, k) => k !== i);
+  };
   // ---- (lobby8) WHO is missing what: each member's launcher says what its PC lacks for the lobby (server 0.7.9: the member's
   // "need": { map, mods[], how: "vault" | "host" | "", pct }); the lobby shows it on the member's card, in the host's bar and
   // in the sentence that says why Launch waits. A member's game build that is not the lobby's is said in plain words, with
@@ -2477,7 +2559,7 @@
     if (waiting.length) out.push(`Waiting for ${waiting.join(", ")} to press Ready.`);
     // (lobby8: a member on another game build: said plainly, with what to do, not as the game's "differs" at the start)
     others.filter((m) => l.version && m.version !== l.version).forEach((m) => out.push(`${m.name}'s game is build ${m.version || "unknown"}; this lobby runs build ${l.version}. They need to update their game before the start.`));
-    if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : "You don't have this map.");  // ([mapgen] 0.19.0)
+    if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : `You don't have this map.${inSharedOff("maps", st.map) ? " " + OFF_MAP : ""}`);  // ([mapgen] 0.19.0)
     if (st.resume && !l.save_ready) out.push("The saved game is still going to the server.");
     return out;
   }
@@ -2580,7 +2662,7 @@
     const watching = watchers.map(lobbyMember).filter(Boolean);
     const armiesPanel = `<section class="panel lobby-armies" aria-label="Armies"><div class="panel-head"><span class="panel-title">Players</span><span class="row" style="gap:12px">${nextTeam ? `<span class="lt-new" data-ldropteam="${nextTeam}">Drop here: Team ${nextTeam}</span>` : ""}<span class="faint" style="font-size:12px">${armies.length} of ${st.slots.length} starts</span></span></div>
         <div class="panel-body"><div class="lobby-teams">${cols}</div>${openHtml}
-          ${watching.length ? `<div class="lt-open"><div class="pt-head">Watching</div><div class="lr-list">${watching.map(watchRow).join("")}</div></div>` : ""}</div></section>`;
+          ${watching.length ? `<div class="lt-open"><div class="pt-head">Watching</div><div class="lr-list">${watching.map(watchRow).join("")}</div></div>` : ""}${m28Note(st.slots, true)}</div></section>`;
     // (the chat, in the middle)
     const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" && modChatText(c) ? `<div class="cl info">${esc(modChatText(c))}</div>` : c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${cnWrap(esc(c.name), memberColorByName(c.name))}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
     const chatPanel = `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
@@ -2606,7 +2688,7 @@
           ${quality != null ? `<div class="lobby-quality" data-quality="${(quality * 100).toFixed(2)}" title="The chance of a draw between the two teams as the ratings see them: the higher, the more even the game"><span>Game quality</span> <b data-no-i18n>${(quality * 100).toFixed(2)}%</b></div>` : ""}
           ${drawNote ? `<div class="faint lobby-draw-note" data-drawnote="1">${drawNote}</div>` : ""}
           ${loudLine ? `<div class="spectate-note loud-ai-fallback" data-loud-fallback="1">${esc(loudLine)}</div>` : ""}
-          ${m && !host && mapDiffers() ? `<div class="lobby-desc" id="lobbyMapDiffers"><b style="color:var(--warn)">${esc(mapDiffersText())}</b></div>` : m ? `<div class="lobby-desc of-map" data-no-i18n>${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> It is fetched from the host's launcher when it can be; or put it in your maps folder (Maps, Open maps folder), then Look for new maps.</div>`}
+          ${m && !host && mapDiffers() ? `<div class="lobby-desc" id="lobbyMapDiffers"><b style="color:var(--warn)">${esc(mapDiffersText())}</b></div>` : m ? `<div class="lobby-desc of-map" data-no-i18n>${esc(m.description)}</div>` : `<div class="lobby-desc"><b style="color:var(--warn)">You don't have this map.</b> ${inSharedOff("maps", st.map) ? OFF_MAP : "It is fetched from the host's launcher when it can be; or put it in Reforged's maps folder (Maps, Open maps folder), then Look for new maps."}</div>`}
           ${mapTools}
           ${paintBar}
           <div class="spot-hint${host && !starting && S.paint != null ? " now" : ""}">${host && !starting && S.paint != null ? "Click an army's marker to put it on the team you painted." : host && !starting ? "Numbers are teams. Click an open start to take it; drag an army onto another start to swap them (or click one, then the other); right-click a start to close or open it." : "Numbers are teams. Click an open start to take it."}</div></div></section>${bigMapHtml(m, st, starting)}`;
@@ -2684,7 +2766,7 @@
     };
     const live = (x) => {
       const m = mapByFolder(x.map);
-      return `<div class="lg-row playing live" data-lgrow="live"><div class="lg-main static"><span class="lg-title" data-no-i18n>${esc(x.name)}</span><span class="lg-sub"><span data-no-i18n>${esc(m ? m.name : x.map)}</span> · <span data-no-i18n>${esc((x.players || []).join(", "))}</span></span>
+      return `<div class="lg-row playing live" data-lgrow="live"><div class="lg-main static"><span class="lg-title" data-no-i18n>${esc(x.name)}</span><span class="lg-sub"><span data-no-i18n>${esc(m ? m.name : x.map)}</span> · <span data-no-i18n>${esc((x.players || []).map(seatName).join(", "))}</span></span>
           <span class="gc-tags"><span class="tag accent">Live</span></span><span class="lg-seats">${Math.max(1, Math.round(x.seconds / 60))} min</span></div>
         ${!canWatch ? "" : x.watchable ? `<button type="button" class="btn primary tiny" id="lgw-${esc(x.game)}" data-live="${esc(x.game)}">Watch live</button>` : `<span class="faint lg-wait">Watchable in a few minutes</span>`}</div>`;
     };
@@ -2875,7 +2957,7 @@
   function lobbyNextAi() {
     const st = S.online.lobby.setup, list = aiList((st.options || {}).ReforgedMode, true).map((a) => a.key);
     const last = st.slots.filter((x) => x.kind === "ai").map((x) => nowAI(x.ai)).filter((k) => list.includes(k)).pop();
-    return last || list[0] || "easy";
+    return last || list.find((k) => !M28.is(k)) || "easy";  // (in Vanilla the list begins with M28: the first is the game's Easy, as ever)
   }
   // (0.23.18, TODO 221) every open start gets that AI too, one change each (looked at again before each: a player may have sat down)
   async function lobbyFill() {
@@ -3268,7 +3350,7 @@
     const friends = (S.friends || []).map((f) => f.name.toLowerCase());
     return liveOnly().filter((x) => {
       if (S.mp.hidePlaying) return false;
-      if (q.length) { const m = mapByFolder(x.map); const hay = [x.name, x.map, m && m.name].concat(x.players || []).join(" ").toLowerCase(); if (!q.every((w) => hay.includes(w))) return false; }
+      if (q.length) { const m = mapByFolder(x.map); const hay = [x.name, x.map, m && m.name].concat((x.players || []).map(seatName)).join(" ").toLowerCase(); if (!q.every((w) => hay.includes(w))) return false; }
       if (S.mp.friendsOnly && !(x.players || []).some((n) => friends.includes(String(n).toLowerCase()))) return false;
       return true;
     });
@@ -3277,7 +3359,7 @@
     const m = mapByFolder(g.map);
     return `<div class="gcard live" data-livecard="${esc(g.game)}">
         <span class="gc-map">${m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<span class="gc-noimg" aria-hidden="true"></span>`}<span class="gc-mapname" data-no-i18n>${esc(m ? m.name : g.map)}</span></span>
-        <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span><span class="gc-host" data-no-i18n>${esc((g.players || []).join(", "))}</span>${tag ? `<span class="gc-tags">${tag}</span>` : ""}
+        <span class="gc-body"><span class="gc-title" data-no-i18n>${esc(g.name)}</span><span class="gc-host" data-no-i18n>${esc((g.players || []).map(seatName).join(", "))}</span>${tag ? `<span class="gc-tags">${tag}</span>` : ""}
           <span class="gc-foot"><span class="gc-age">${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span>
           ${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary tiny" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint">Watchable in a few minutes</span>`}</span></span></div>`;
   }
@@ -3730,13 +3812,13 @@
       const side = p.team !== none && sides.find((x) => x.team === p.team);
       if (side) side.list.push(p); else sides.push({ team: p.team, list: [p] });
     });
-    const name = (p) => esc(p.name || p.ai || "?") + (p.rating != null ? ` <span class="faint">(${esc(p.rating)})</span>` : "");
+    const name = (p) => esc(seatName(p.name) || (p.ai ? aiName(nowAI(p.ai)) : "") || "?") + (p.rating != null ? ` <span class="faint">(${esc(p.rating)})</span>` : "");
     // (many players with no teams: a plain list, not a row of "vs")
     const plain = sides.length > 2 && sides.every((x) => x.list.length === 1);
     return `<div class="rp-about" data-no-i18n>${sides.map((x) => x.list.map(name).join(", ")).join(plain ? ", " : ` <span class="rp-vs">vs</span> `)}</div>`;
   }
   function replayTags(r) {
-    const mods = Array.isArray(r.mods) ? r.mods : [], mine = gameBuild();
+    const mods = modsShown(Array.isArray(r.mods) ? r.mods : [], Array.isArray(r.players) ? r.players : r.seats), mine = gameBuild();
     const other = r.build && mine && r.build !== mine;
     return (mods.length ? `<span class="tag rp-tag" title="${esc(mods.join(", "))}">${mods.length} mod${mods.length === 1 ? "" : "s"}</span>` : "")
       + (r.build ? `<span class="tag rp-tag ${other ? "soon" : ""}"${other ? ` title="Played on another game version than yours: it can go differently from how the game went."` : ""}>Game ${esc(r.build)}</span>` : "");
@@ -3760,7 +3842,7 @@
     return sides;
   }
   const rpAverage = (list) => { const r = list.map((p) => p.rating).filter((v) => v != null); return r.length ? Math.round(r.reduce((a, v) => a + v, 0) / r.length) : null; };
-  const rpWho = (p) => esc(p.name || (p.ai ? aiName(nowAI(p.ai)) : "") || "?");
+  const rpWho = (p) => esc(seatName(p.name) || (p.ai ? aiName(nowAI(p.ai)) : "") || "?");
   const rpLen = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, "0")} min` : `${min < 10 ? min : Math.round(min)} min`);
   const rpPic = (m, name) => (m && m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<span class="gc-noimg" aria-hidden="true"></span>`) + (name ? `<span class="gc-mapname" data-no-i18n>${esc(name)}</span>` : "");
   const rpWatch = (x, cls) => { const can = x.online || (installed(engineOf()) && (engineOf().launches || []).includes("replay")); return can ? `<button type="button" class="btn primary ${cls || ""}" ${x.online ? `data-vault="${x.id}"` : `data-watch="${esc(x.file)}"`}>Watch</button>` : ""; };
@@ -3802,7 +3884,7 @@
       return `<div class="pt-row">${col ? `<span class="pt-color" style="background:${col}"></span>` : ""}${facBadge(p.faction || q.faction || 0)}<span class="pt-name">${flagOf(p)}${x.online && p.name && !p.ai ? nameLink(p.name) : `<span data-no-i18n>${rpWho(p)}</span>`}${p.ai ? ` <span class="tag" title="A computer player">AI</span>` : ""}</span>${w.won && p.result ? resultTag(p.result) : ""}<span class="pt-rating">${p.rating != null ? `<b>${esc(p.rating)}</b>` : ""}</span>${spot ? `<span class="faint rw-spot">Start ${spot}</span>` : ""}</div>`; };
     const facts = [["Played", x.at ? when(x.at) : x.date], ["Game time", minutes ? rpLen(minutes) : ""], ["Real time", x.real ? rpLen(x.real) : ""], ["Players", x.players.length || ""], ["Average rating", avg != null ? avg : ""],
       ["Map size", m && m.km ? `${m.km} km` : ""], ["Game version", x.build], ["Rated", x.online ? (x.rated ? "Yes" : "No") : ""], ["File size", x.bytes ? fileSize(x.bytes) : ""]].filter(([, v]) => v !== "" && v != null);
-    const mods = a && Array.isArray(a.mods) ? a.mods : x.mods.map((n) => ({ name: n }));
+    const mods = modsShown(a && Array.isArray(a.mods) ? a.mods : x.mods.map((n) => ({ name: n })), x.players);
     return `<div class="bigmap rpwin" role="dialog" aria-label="Replay"><div class="bigmap-in rw">
         <div class="rw-head"><div class="rw-map">${rpPic(m, "")}</div><div class="rw-title"><h2${x.named ? " data-no-i18n" : ""}>${esc(x.title)}</h2>
           <div class="muted"><span data-no-i18n>${esc(m ? m.name : x.map)}</span>${m ? "" : ` <span class="faint">Not on this PC: it is fetched when you watch</span>`}</div>
@@ -4077,7 +4159,7 @@
     if (!l || !l.length) return "";
     const canWatch = buildNo() >= 35;
     return `<div style="margin-bottom:12px"><div class="lbl">Live games <span style="text-transform:none; letter-spacing:0">(${S.liveDelay ? Math.round(S.liveDelay / 60) + " minutes" : "a few minutes"} behind, so watching tells nobody what the other side is doing now)</span></div>
-      <table class="slots"><tbody>${l.map((g) => { const gm = mapOf(g.map); return `<tr><td><b data-no-i18n>${esc(g.name)}</b><br><span class="faint" style="font-size:12px"><span data-no-i18n>${esc((g.players || []).join(", "))}</span> · on ${esc(gm ? gm.name : g.map)} · ${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span></td>
+      <table class="slots"><tbody>${l.map((g) => { const gm = mapOf(g.map); return `<tr><td><b data-no-i18n>${esc(g.name)}</b><br><span class="faint" style="font-size:12px"><span data-no-i18n>${esc((g.players || []).map(seatName).join(", "))}</span> · on ${esc(gm ? gm.name : g.map)} · ${Math.max(1, Math.round(g.seconds / 60))} min${g.ended ? " · ended" : ""}</span></td>
         <td style="text-align:right">${!canWatch ? `<span class="tag soon" title="Watching live needs game build ui-35 or later">Update to watch</span>` : g.watchable ? `<button type="button" class="btn primary" data-live="${esc(g.game)}">Watch live</button>` : `<span class="faint" style="font-size:12px">Watchable in a few minutes</span>`}</td></tr>`; }).join("")}</tbody></table></div>`;
   }
   async function refreshLive() {
@@ -4132,7 +4214,7 @@
       s.team = ffa ? 0 : Math.max(0, Math.min(4, (p.team || 1) - 1));
       if (p.color >= 1 && p.color <= D.colors.length) s.color = p.color;
       if (k === mine) s.kind = "human";
-      else if (!p.human && p.ai) Object.assign(s, { kind: "ai", ai: aiList(S.options.ReforgedMode).some((a) => a.key === p.ai) ? p.ai : defaultAI(S.options.ReforgedMode) });
+      else if (!p.human && p.ai) Object.assign(s, { kind: "ai", ai: aiList(S.options.ReforgedMode).some((a) => a.key === p.ai) ? p.ai : M28.is(p.ai) ? m28Else(S.options.ReforgedMode) : defaultAI(S.options.ReforgedMode) });
       else s.kind = "open";
     });
     S.spectate = mine < 0;
@@ -4143,7 +4225,9 @@
     const missing = want.filter((u) => !S.mods.some((x) => x.uid === u)).map((u) => ((r.mods || []).find((x) => x.uid === u) || {}).name || u);
     save();
     go("play");
-    toast(`${m ? "" : `You don't have its map (${r.map}): get it from the Map vault first. `}Set up as the replay was${missing.length ? `; you don't have the mods ${missing.join(", ")}` : ""}. Launch it here, or host it online from Multiplayer.`, 8000);
+    const mapOff = !m && (await sharedOff("maps", [r.map])).length;
+    const modOff = missing.length ? (await sharedOff("mods", want.filter((u) => !S.mods.some((x) => x.uid === u)))).length : 0;
+    toast(`${m ? "" : `You don't have its map (${r.map}): get it from the Map vault first. ${mapOff ? OFF_MAP + " " : ""}`}Set up as the replay was${missing.length ? `; you don't have the mods ${missing.join(", ")}` : ""}. ${modOff ? (missing.length > 1 ? "Some are in the shared folder, which is switched off (Mod Vault, Installed)." : OFF_MOD) + " " : ""}Launch it here, or host it online from Multiplayer.`, 8000);
     if (refused.length) toast(refusedText(refused), 8000);
   }
   // The sim mods of the battles started here turned on or off, as a replay or a saved setup has them. One that does not work with this
@@ -4226,9 +4310,9 @@
   function mapProblemsHtml() {
     const list = S.mapProblems || [];
     if (!list.length) return "";
-    return `<div class="panel" id="mapProblems" style="margin-bottom:14px; border-color:var(--warn)"><div class="panel-head"><span class="panel-title">Maps in your folder the game can't use (${list.length})</span></div><div class="panel-body">
+    return `<div class="panel" id="mapProblems" style="margin-bottom:14px; border-color:var(--warn)"><div class="panel-head"><span class="panel-title">Maps on this PC the game can't use (${list.length})</span></div><div class="panel-body">
       <table class="slots"><tbody>${list.map((p) => `<tr data-mapproblem="${esc(p.folder)}"><td style="vertical-align:top; width:30%"><b data-no-i18n>${esc(p.folder)}</b></td><td><div>${esc(p.problem || "")}</div><div class="faint" style="font-size:12.5px">${esc(p.fix || "")}</div></td></tr>`).join("")}</tbody></table>
-      <p class="faint" style="font-size:12.5px; margin:10px 0 0">A map's folder holds its _scenario.lua, _save.lua, _script.lua and .scmap files, straight inside your maps folder (Open maps folder).</p></div></div>`;
+      <p class="faint" style="font-size:12.5px; margin:10px 0 0">A map's folder holds its _scenario.lua, _save.lua, _script.lua and .scmap files, straight inside Reforged's maps folder (Open maps folder).</p></div></div>`;
   }
   // [B1] (0.18.5, a player's report: a map dropped into the maps folder never showed) The maps folder looked at again:
   // at the start, when the window comes back to the front, and when Maps or Skirmish opens. A change since the map list
@@ -4288,11 +4372,12 @@
   }
   function ownMapsHtml() {
     if (!Api.vaultMapShare || !(S.online && S.online.user)) return "";
-    const own = S.maps.filter((m) => m.source === "yours" && !m.ours);  // (TODO 253: not those Reforged fetched)
+    // (TODO 253: not those the vault gave; TODO 268: one the player put in Reforged's own folder is his)
+    const own = S.maps.filter((m) => m.source === "yours" && !(m.ours && (m.generated || (window.VaultUpd && VaultUpd.isVaultMap(VaultUpd.mapKey(m))))));
     // (vault3: players' uploads are off on the server for now; 0.22.1: every signed-in player is told, also one with no maps of their own)
     if (window.CVault && !CVault.canShare()) return CVault.soonLine();
     if (!own.length) return "";
-    return `<details class="more" style="margin-bottom:14px" ${S.share ? "open" : ""}><summary>Share one of your own maps to the map vault (${own.length} in your maps folder)</summary>
+    return `<details class="more" style="margin-bottom:14px" ${S.share ? "open" : ""}><summary>Share one of your own maps to the map vault (${own.length} on this PC)</summary>
       <table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px"><span data-no-i18n>${esc(m.folder)}</span> · ${m.players} players</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-share="${esc(m.folder)}">Share</button></td></tr>`).join("")}</tbody></table></details>`;
   }
   // (vault5, 0.22.3) A map of the Installed tab: where it came from, its Update (a newer version in the vault) and Remove
@@ -4302,9 +4387,10 @@
     const up = window.VaultUpd ? VaultUpd.updateOfInstalled("map", VaultUpd.mapKey(m)) : null;
     return `<div class="map-card inst" title="${esc(m.name)}" data-instmap="${esc(m.folder)}">
       ${m.preview ? `<img loading="lazy" src="${esc(preview(m))}" alt=""${picAttrs(m)}>` : `<div class="noimg"></div>`}
-      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km · ${fromVault ? `<span>From the vault</span>` : `<span style="color:var(--mag)">${mapWhose(m)}</span>`}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div>
+      <div class="mc"><div class="mn" data-no-i18n>${esc(m.name)}</div><div class="mm">${m.players} players · ${m.km} km · ${fromVault ? `<span>From the vault</span>` : ""}${fromVault && (m.ours || m.twice) ? "" : `${fromVault ? " · " : ""}<span style="color:var(--mag)">${m.twice ? mapWhose(m) : m.ours ? "In Reforged's folder" : "In the shared folder"}</span>`}${m.generated ? ` · <span class="gen-mark">Generated</span>` : ""}</div>
         ${up ? `<div class="mm" style="color:var(--gold, #e8b84a)">${esc(up.from)} → ${esc(up.to)}</div>` : ""}
-        <div class="row" style="gap:6px; margin-top:6px; flex-wrap:wrap">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${fromVault ? `<button type="button" class="btn ghost tiny" data-vmremove="${esc(VaultUpd.mapKey(m))}" title="Taken off this PC: the vault has it whenever you want it again">Remove</button>` : ""}</div>${mapCopiesHtml(m)}</div></div>`;
+        <div class="row" style="gap:6px; margin-top:6px; flex-wrap:wrap">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${!m.ours && !m.twice && !m.generated ? toOursBtn("maps", m.folder) : ""}${fromVault && m.ours ? `<button type="button" class="btn ghost tiny" data-vmremove="${esc(VaultUpd.mapKey(m))}" title="Taken off this PC: the vault has it whenever you want it again">Remove</button>`
+          : !m.ours && sharedOld("maps", m.folder) ? `<button type="button" class="btn ghost tiny" data-vmremove="${esc(m.folder)}" title="${SHARED_REMOVE}">Remove</button>` : ""}</div>${mapCopiesHtml(m)}</div></div>`;
   }
   // (TODO 215) Back from the game: a mod the game's log names since (it was left out, or it stopped the start) is told at once, by its
   // name; until now the player found it only on the Installed tab. Asked only while a mod of the player's own is on, here or in the lobby.
@@ -4326,8 +4412,7 @@
     loadModVault();
     Api.mods().then((mods) => { if (JSON.stringify(mods) !== JSON.stringify(S.mods)) { S.mods = mods; if (S.view === "mods") render(); } });
     if (Api.modsHidden) Api.modsHidden().then((h) => { const k = JSON.stringify(h); if (k !== JSON.stringify(S.modsHidden || [])) { S.modsHidden = h; if (S.view === "mods") render(); } }).catch(() => {});
-    if (Api.modsFolder) Api.modsFolder().then((p) => { if (p && p !== S.modsFolder) { S.modsFolder = p; if (S.view === "mods") render(); } }).catch(() => {});
-    if (Api.modsOwnFolder) Api.modsOwnFolder().then((p) => { if (p && p !== S.modsOwnFolder) { S.modsOwnFolder = p; if (S.view === "mods") render(); } }).catch(() => {});
+    loadShared();
     if (window.VaultUpd) VaultUpd.check(true);
   }
   async function removeVaultMap(key) {
@@ -4339,7 +4424,116 @@
     if (window.VaultUpd) await VaultUpd.check(true);
     render();
   }
-  // The Mod Vault's Installed tab: the mods in the player's mods folder (the game's own built-in ones are not here), what
+  // ---- (TODO 268) Reforged's own folders are the normal place for mods and maps; the folders beside them are shared with other game
+  // clients, only read, and used while their switch is on (folders.rs). kind: "mods" or "maps" ----
+  // (TODO 273: what an earlier launcher put in a shared folder, unchanged since, has its Remove there)
+  const sharedOld = (kind, folder) => !!(window.VaultUpd && VaultUpd.sharedRemovable(kind, folder));
+  const SHARED_REMOVE = "An earlier Reforged launcher put it in the shared folder. Removed, it is gone for other game clients too.";
+  const sharedOf = (kind) => (S.shared || {})[kind] || null;
+  const plural = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+  async function loadShared() {
+    if (!Api.sharedFolders) return;
+    if (window.VaultUpd) VaultUpd.askShared();
+    const r = await Api.sharedFolders().catch(() => null);
+    if (!r || JSON.stringify(r) === JSON.stringify(S.shared)) return;
+    S.shared = r;
+    if (S.view === "maps" || S.view === "mods") render();
+  }
+  function foldersHtml(kind) {
+    const f = sharedOf(kind);
+    if (!f) return "";
+    const mods = kind === "mods", ask = S.sharedAsk && S.sharedAsk.kind === kind ? S.sharedAsk : null;
+    const both = (n) => (mods ? (n === 1 ? "1 mod is in both folders, and the shared folder's copy is used now. Reforged's copy will be used instead." : `${n} mods are in both folders, and the shared folder's copies are used now. Reforged's copies will be used instead.`)
+      : n === 1 ? "1 map is in both folders, and the shared folder's copy is used now. Reforged's copy will be used instead." : `${n} maps are in both folders, and the shared folder's copies are used now. Reforged's copies will be used instead.`);
+    const word = (n) => (mods ? plural(n, "mod is", "mods are") : plural(n, "map is", "maps are"));
+    const askBox = !ask ? "" : `<div class="own-ask" id="${kind}SharedAsk" role="alert">${[ask.count ? `${word(ask.count)} only in the shared folder and will no longer be used.${ask.launchers ? (ask.launchers === 1 ? " The launcher itself put 1 of them there earlier." : ` The launcher itself put ${ask.launchers} of them there earlier.`) : ""}` : "", ask.swapped ? both(ask.swapped) : "", ask.generated ? `${ask.generated === 1 ? "1 generated map in the shared folder will no longer be listed." : `${ask.generated} generated maps in the shared folder will no longer be listed.`} A battle or replay that needs one makes it again from its name.` : ""].filter(Boolean).map((t, i) => `<p>${t}${i ? "" : " Nothing is deleted."}</p>`).join("")}
+        <div class="row">${ask.launchers ? `<button type="button" class="btn primary" data-sharedoff="copy" ${ask.busy ? "disabled" : ""}>${ask.busy ? "Copying…" : ask.launchers === 1 ? "Copy it to Reforged's folder and turn off" : `Copy those ${ask.launchers} to Reforged's folder and turn off`}</button>` : ""}
+          <button type="button" class="btn" data-sharedoff="off" ${ask.busy ? "disabled" : ""}>Turn it off</button><button type="button" class="btn ghost" data-sharedoff="no" ${ask.busy ? "disabled" : ""}>Cancel</button></div></div>`;
+    return `<div class="own-folders" id="${kind}Folders">
+      <p id="${kind}WhereOwn"><span>${mods ? "Reforged's mods folder, for the mods you download and those you put there yourself:" : "Reforged's maps folder, for the maps you download and those you put there yourself:"}</span> <span class="path" data-no-i18n>${esc(f.own)}</span></p>
+      <label class="check"><input type="checkbox" data-sharedsw="${kind}" ${f.on ? "checked" : ""} ${ask && ask.busy ? "disabled" : ""}> <span>${mods ? "Also use the mods in the shared folder" : "Also use the maps in the shared folder"}</span></label>
+      <p class="faint" id="${kind}Where"><span>${mods ? "Other game clients put their mods there too. Reforged only reads that folder." : "Other game clients put their maps there too. Reforged only reads that folder."}</span>${mods && !f.on ? ` <span>While this is off, its UI mods don't load either, also those you turned on in the game's own Mods menu.</span>` : ""}${f.on && window.VaultUpd && VaultUpd.state.shared[kind].length ? ` <span>What an earlier Reforged launcher put there can still be removed here.</span>` : ""}</p>
+      <p class="faint"><span>The shared folder:</span> <span class="path" data-no-i18n>${esc(f.shared)}</span></p>
+      ${Api.openFolder ? `<div><button type="button" class="btn ghost tiny" data-folder="shared-${kind}">Open the shared folder</button></div>` : ""}${askBox}</div>`;
+  }
+  async function sharedPressed(kind) {
+    const f = sharedOf(kind);
+    if (!f || (S.sharedAsk && S.sharedAsk.busy)) return render();
+    if (!f.on) return sharedSwitch(kind, true);
+    const r = await Api.sharedAbout(kind).catch((e) => ({ ok: false, error: String(e) }));
+    if (r.ok && !r.count && !r.swapped && !r.generated) return sharedSwitch(kind, false);
+    if (!r.ok) { render(); return toast(plainError(r.error, "Not saved"), 6000); }
+    S.sharedAsk = { kind, count: r.count, launchers: r.launchers, swapped: r.swapped, generated: r.generated, busy: false };
+    render();
+  }
+  async function sharedAnswer(how) {
+    const a = S.sharedAsk;
+    if (!a || a.busy) return;
+    if (how === "no") { S.sharedAsk = null; return render(); }
+    a.busy = true;
+    render();
+    if (how === "copy") {
+      const r = await Api.sharedCopy(a.kind).catch((e) => ({ ok: false, error: String(e) }));
+      // (one that couldn't be copied: the folder stays on, and why is said)
+      const bad = r.ok ? r.failed || [] : null;
+      if (!r.ok || bad.length) {
+        S.sharedAsk = null;
+        await sharedReread(a.kind);
+        return toast(r.ok ? `Not copied: ${bad.map((x) => x.name).join(", ")}. ${plainError(bad[0].why, "")} The shared folder is still used.` : plainError(r.error, "Not copied."), 10000);
+      }
+    }
+    await sharedSwitch(a.kind, false, how === "copy" ? a.launchers : 0);
+  }
+  async function sharedSwitch(kind, on, copied) {
+    const r = await Api.sharedUse(kind, on).catch((e) => ({ ok: false, error: String(e) }));
+    if (window.VaultUpd) VaultUpd.askShared();
+    S.sharedAsk = null;
+    if (!r.ok) { render(); return toast(plainError(r.error, "Not saved"), 6000); }
+    await sharedReread(kind);
+    const mods = kind === "mods";
+    toast(on ? (mods ? "The mods in the shared folder are used again." : "The maps in the shared folder are used again.")
+      : `${copied ? `${plural(copied, mods ? "mod" : "map", mods ? "mods" : "maps")} copied. ` : ""}${mods ? "The mods in the shared folder are no longer used." : "The maps in the shared folder are no longer used."}`, 6000);
+  }
+  // (the lists as they are now; a lobby's map or mod that went with the folder is fetched as for anybody who hasn't got it)
+  async function sharedReread(kind) {
+    S.shared = await Api.sharedFolders().catch(() => S.shared);
+    S.sharedHad = {};
+    if (kind === "maps") {
+      S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name));
+      if (!mapOf(S.map) && S.maps.length) { S.map = S.maps[0].folder; fitSlots(); save(); }
+      await checkMaps(true);
+    } else {
+      S.mods = await Api.mods();
+      if (Api.modsHidden) S.modsHidden = await Api.modsHidden().catch(() => []);
+      drawMods();
+    }
+    S.askedFor = "";
+    if (window.VaultUpd) VaultUpd.check(true);
+    render();
+  }
+  // One that only the shared folder has, copied to ours
+  async function toOurs(kind, id, button) {
+    if (button) button.disabled = true;
+    const r = await Api.sharedCopy(kind, id).catch((e) => ({ ok: false, error: String(e) }));
+    if (r.ok) await sharedReread(kind); else if (button) button.disabled = false;
+    toast(r.ok ? "Copied. The one in the shared folder stays as it is." : plainError(r.error, "Not copied."), 6000);
+  }
+  const toOursBtn = (kind, id) => (Api.sharedCopy ? `<button type="button" class="btn ghost tiny" data-toours="${kind}" data-id="${esc(id)}" title="The one in the shared folder stays as it is">Copy to Reforged's folder</button>` : "");
+  // Of these (maps' folders, mods' uids), those that lie in a shared folder that is switched off: a message about a missing one says so
+  async function sharedOff(kind, ids) {
+    const f = sharedOf(kind);
+    if (!Api.sharedHas || !f || f.on || !ids.length) return [];
+    return (await Api.sharedHas(kind, ids).catch(() => [])) || [];
+  }
+  const OFF_MAP = "It is in the shared folder, which is switched off (Map Vault, Installed).", OFF_MOD = "It is in the shared folder, which is switched off (Mod Vault, Installed).";
+  // (the same for a page as it is drawn: asked once, drawn again with the answer)
+  function inSharedOff(kind, id) {
+    const f = sharedOf(kind), had = (S.sharedHad = S.sharedHad || {}), k = kind + "|" + id;
+    if (!id || !f || f.on) return false;
+    if (had[k] === undefined) { had[k] = false; sharedOff(kind, [id]).then((l) => { if (l.length && S.sharedHad === had) { had[k] = true; if (inLobby()) redrawLobby(); drawMods(); } }); }
+    return had[k];
+  }
+  // The Mod Vault's Installed tab: the mods in Reforged's mods folder and in the shared one (the game's own built-in ones are not here), what
   // came from the vault, Update and Remove, the install box, and the folders the launcher can't use, with why
   // (TODO 193, 0.23.16) Each is switched on or off here, what is on is said first, sim and UI mods apart. (TODO 156) One that does not work
   // with this game is marked, with why (brokenmods.rs): off, it goes on only with two presses; on, it stays so until the player turns it off
@@ -4356,30 +4550,31 @@
     const row = (m) => {
       const fromVault = !!(window.VaultUpd && VaultUpd.isVaultMod(m));
       const up = window.VaultUpd ? VaultUpd.updateOfMod(m) : null;
-      return `<div class="mod-row" data-instmod="${esc(m.uid)}"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>${m.ours ? ` <span class="tag accent">Reforged's copy</span>` : ""}${m.broken ? ` <span class="tag warn">Does not work here</span>` : ""}
+      return `<div class="mod-row" data-instmod="${esc(m.uid)}"><div><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span>${copiesOf(m).length > 1 ? "" : m.ours ? ` <span class="tag accent">In Reforged's folder</span>` : ` <span class="tag">In the shared folder</span>`}${m.broken ? ` <span class="tag warn">Does not work here</span>` : ""}
         ${m.broken ? `<div class="mod-warn"><span>${esc(m.broken.why)}</span>${m.broken.seen ? ` <span>The game said so the last time it was on.</span>` : ""}${m.enabled ? ` <span>It is on: turn it off.</span>` : ""}</div>` : ""}
         ${fromVault ? `<div class="faint" style="font-size:12.5px">From the vault</div>` : ""}
         ${copiesHtml(m)}
+        ${M28.OWN_UID.test(m.uid) && buildNo() >= M28.SINCE ? `<div class="faint" style="font-size:12.5px" data-m28-builtin="1">M28 is built in now: pick “AI: M28” for a slot, no mod is needed. Your own copy stays as it is; in a game with one of the built-in M28 AIs the game uses the built-in one.</div>` : ""}
         ${m.note ? `<div class="faint" style="font-size:12.5px" data-no-i18n>${esc(m.note)}</div>` : ""}
         ${up ? `<div class="mod-warn">${esc(up.from)} → ${esc(up.to)}: the vault has a newer version.</div>` : ""}</div>
-        <div class="row im-act">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${m.selectable === false || !Api.setMod ? "" : sw(m)}${m.removable && Api.modRemove ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Kept in mods-removed, beside your mods folder">Remove</button>` : ""}</div></div>`;
+        <div class="row im-act">${up ? `<button type="button" class="btn primary tiny" data-vupd="${esc(VaultUpd.keyOf(up))}">Update</button>` : ""}${m.selectable === false || !Api.setMod ? "" : sw(m)}${m.removable && !copiesOf(m).some((c) => c.ours) ? toOursBtn("mods", m.uid) : ""}${m.removable && Api.modRemove && copiesOf(m).some((c) => c.ours) ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="Reforged's copy: kept in mods-removed, beside its mods folder">Remove</button>`
+          : m.removable && Api.modRemove && sharedOld("mods", m.folder) ? `<button type="button" class="btn ghost tiny" data-modremove="${esc(m.uid)}" title="${SHARED_REMOVE}">Remove</button>` : ""}</div></div>`;
     };
     const install = Api.modInstall ? `<div class="mod-install" style="margin-bottom:14px"><div class="lbl">Install a mod</div><div class="row" style="gap:8px"><input type="text" id="modPath" placeholder="Drop a mod's .zip or folder on this window, or paste its path here" style="flex:1"><button type="button" class="btn" id="modInstall">Install</button></div></div>` : "";
     return `<p class="ph-note">Switch your mods on and off here.${vaultOk ? "" : " Sign in on the Multiplayer page to see the Mod Vault."}</p>
       <div class="im-now" id="modsNow"><div><span class="lbl">Sim mods on now</span> ${names(onSim)}</div><div><span class="lbl">UI mods on now</span> ${names(onUi)}</div></div>
-      ${S.modsFolder ? `<p class="faint" id="modsWhere"><span>Your mods folder, which other game clients use too:</span> <span data-no-i18n>${esc(S.modsFolder)}</span></p>` : ""}
-      ${S.modsOwnFolder ? `<p class="faint" id="modsWhereOwn"><span>Reforged's own mods folder, for mods from the vault and from lobbies:</span> <span data-no-i18n>${esc(S.modsOwnFolder)}</span></p>` : ""}
+      ${foldersHtml("mods")}
       ${(S.modsAside || []).map((t) => `<div class="mod-warn" data-modaside="1">${esc(t)}</div>`).join("")}
       ${install}
-      <p class="faint" id="modsRescanLine" role="status" aria-live="polite" style="font-size:12.5px; margin:0 0 10px"><span>${esc(S.modsRescanNote || "")}</span>${S.modsRescanNote && hid.length ? ` <span>${hid.length === 1 ? "1 folder in it can't be used (see below)." : `${hid.length} folders in it can't be used (see below).`}</span>` : ""}</p>
-      ${hid.length ? `<div class="mod-missing" id="modsHiddenBox"><b>${hid.length === 1 ? "1 folder in your mods folder can't be used:" : `${hid.length} folders in your mods folder can't be used:`}</b>
+      <p class="faint" id="modsRescanLine" role="status" aria-live="polite" style="font-size:12.5px; margin:0 0 10px"><span>${esc(S.modsRescanNote || "")}</span>${S.modsRescanNote && hid.length ? ` <span>${hid.length === 1 ? "1 folder can't be used (see below)." : `${hid.length} folders can't be used (see below).`}</span>` : ""}</p>
+      ${hid.length ? `<div class="mod-missing" id="modsHiddenBox"><b>${hid.length === 1 ? "1 folder of your mods can't be used:" : `${hid.length} folders of your mods can't be used:`}</b>
         ${hid.map((h) => `<div><span data-no-i18n>${esc(h.folder)}</span><span>: </span><span>${esc(h.why)}</span></div>`).join("")}</div>` : ""}
-      ${own.length ? group("Sim mods", "They change the battle. Those on here are in every skirmish you start; in an online lobby the host picks them.", sim) + group("UI mods", "They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.", ui) + group("Others", "The game uses them by itself.", rest) : listState("empty", "No mods installed yet", vaultOk ? "Get one in the Mod vault tab, or put a mod's folder in your mods folder and press Look for new mods." : "Put a mod's folder in your mods folder, then press Look for new mods.")}`;
+      ${own.length ? group("Sim mods", "They change the battle. Those on here are in every skirmish you start; in an online lobby the host picks them.", sim) + group("UI mods", "They change only your own screen, in every game you start from here (online too), with any you turned on in the game's own Mods menu.", ui) + group("Others", "The game uses them by itself.", rest) : listState("empty", "No mods installed yet", vaultOk ? "Get one in the Mod vault tab, or put a mod's folder in Reforged's mods folder and press Look for new mods." : "Put a mod's folder in Reforged's mods folder, then press Look for new mods.")}`;
   }
   // (TODO 245) A mod that is here twice, in the player's folder and in Reforged's: which one the games started here use
   function copiesHtml(m) {
     if (copiesOf(m).length < 2) return "";
-    return `<div class="faint" style="font-size:12.5px; margin-top:4px" data-modcopies="${esc(m.uid)}"><span>You have two copies.</span> ${copiesOf(m).map((c) => `<button type="button" class="btn tiny ${c.path === m.folder ? "primary" : "ghost"}" data-modcopy="${c.ours ? "reforged" : "mine"}" data-uid="${esc(m.uid)}" aria-pressed="${c.path === m.folder}" title="${esc(c.path)}">${c.ours ? "Reforged's copy" : "Your own copy"} · v${esc(c.version)}</button>`).join(" ")} <span>An online game always uses the host's version.</span></div>`;
+    return `<div class="faint" style="font-size:12.5px; margin-top:4px" data-modcopies="${esc(m.uid)}"><span>You have two copies.</span> ${copiesOf(m).map((c) => `<button type="button" class="btn tiny ${c.path === m.folder ? "primary" : "ghost"}" data-modcopy="${c.ours ? "reforged" : "mine"}" data-uid="${esc(m.uid)}" aria-pressed="${c.path === m.folder}" title="${esc(c.path)}">${c.ours ? "Reforged's copy" : "The shared folder's copy"} · v${esc(c.version)}</button>`).join(" ")} <span>An online game always uses the host's version.</span></div>`;
   }
   async function useModCopy(uid, which) {
     const r = await Api.modCopy(uid, which).catch((e) => ({ ok: false, error: String(e) }));
@@ -4447,7 +4642,7 @@
     loadVaultMaps();
   }
 
-  // Mods put in the player's mods folder from a .zip or a folder (dropped on the window, or a path), or taken out
+  // Mods put in Reforged's mods folder from a .zip or a folder (dropped on the window, or a path), or taken out
   async function installMods(paths) {
     const put = [];
     for (const p of paths.filter((x) => x && x.trim())) {
@@ -4465,7 +4660,7 @@
   async function removeMod(uid) {
     const m = S.mods.find((x) => x.uid === uid);
     const r = await Api.modRemove(uid);
-    toast(r.ok ? `${m ? m.name : "The mod"} is removed (kept in mods-removed, beside your mods folder).` : plainError(r.error, "Not removed."), 6000);
+    toast(r.ok ? `${m ? m.name : "The mod"} is removed (kept in mods-removed, beside Reforged's mods folder).` : plainError(r.error, "Not removed."), 6000);
     S.mods = await Api.mods();
     drawMods();
     if (S.view === "mods") { render(); if (window.VaultUpd) VaultUpd.check(true); }
@@ -4710,6 +4905,51 @@
   const chatName = (name) => `<button type="button" class="link" data-no-i18n data-chatname="${esc(name)}">${esc(name)}</button>`;
   const chatApi = (method, path, body) => (Api.chatCall ? Api.chatCall(method, path, body) : Promise.resolve({ ok: false, error: "Chat is in the desktop launcher." }));
 
+  // (TODO 273, a player's wish) What the launcher tells of a public room while its window is away: every line, only those with this
+  // player's name (as long as nothing is chosen), or none. The bell of each room; kept on this PC. A muted player is never told of.
+  const BELLS = [["all", "All messages"], ["me", "Only when my name is written"], ["off", "No notices"]];
+  const bellOf = (room) => { const b = store.get("chatBell", {})[room]; return BELLS.some(([k]) => k === b) ? b : "me"; };
+  const BELL_GAP = 5000;  // (one Windows notice of the rooms in this time; the last line that came too soon follows at its end)
+  let bellAt = 0, bellNext = null;
+  // the name as a word of its own: "Kes" is not in "Kestrel", nor in "Kes-2"
+  function namesMe(text) {
+    const me = (S.chat.me && S.chat.me.name || "").replace(/[^A-Za-z0-9_-]/g, "");
+    return !!me && new RegExp(`(?<![\\p{L}\\p{N}_]|[\\p{L}\\p{N}_]-)${me}(?!-?[\\p{L}\\p{N}_])`, "iu").test(text);
+  }
+  function roomTell(l) {
+    const how = bellOf(l.room), mine = namesMe(l.text);
+    if ((!document.hidden && document.hasFocus()) || S.mutedNames.includes(l.name) || how === "off" || (how === "me" && !mine)) return;
+    const say = (x) => { bellAt = Date.now(); notify(`# ${chatTitle(chatRoom(x.room))} · ${x.name}`, x.text); };
+    const wait = bellAt + BELL_GAP - Date.now();
+    if (wait <= 0 && !bellNext) return say(l);
+    if (bellNext) { if (mine || !bellNext.mine) Object.assign(bellNext, { l, mine }); return; }
+    bellNext = { l, mine };
+    setTimeout(() => {
+      const n = bellNext;
+      bellNext = null;
+      // (what was chosen or muted meanwhile counts)
+      if (S.chat.user && bellOf(n.l.room) !== "off" && !S.mutedNames.includes(n.l.name)) say(n.l);
+    }, Math.max(0, wait));
+  }
+  function bellSet(room, how) {
+    const b = store.get("chatBell", {});
+    b[room] = how;
+    store.set("chatBell", b);
+    closeChatMenu();
+    drawChat();
+  }
+  const bellSvg = (how) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5h4"/>${how === "off" ? `<path d="M4 4l16 17"/>` : ""}</svg>${how === "me" ? `<i aria-hidden="true">@</i>` : ""}`;
+  function bellMenu(anchor, room) {
+    const open = document.getElementById("chatMenu"), again = open && open.dataset.bell === String(room);
+    closeChatMenu();
+    if (again) return;
+    const m = menuAt(anchor, `<div class="chat-menu-head"><span class="chat-menu-name">Tell me when the launcher is minimised</span></div>`
+      + BELLS.map(([k, t]) => `<button type="button" role="menuitemradio" aria-checked="${k === bellOf(room)}" class="${k === bellOf(room) ? "on" : ""}" data-bellset="${k}" data-room="${room}">${t}</button>`).join(""));
+    m.dataset.bell = room;
+    m.setAttribute("role", "menu");
+    m.querySelector(".on").focus();
+  }
+
   async function chatOverview() {
     const r = await chatApi("GET", "/api/v1/chat?v=2");
     const c = S.chat;
@@ -4756,6 +4996,8 @@
   function chatReset() {
     const c = S.chat;
     c.gen++;
+    Object.assign(S.inv, { sent: {}, heard: {}, looks: {}, bar: null });
+    drawInviteBar();
     Object.assign(c, { on: false, seq: null, rooms: [], online: [], onlineCount: 0, blocked: [], me: null, lines: {}, more: {}, loaded: {}, room: 0, pubNew: {} });
     chatBadge();
   }
@@ -4783,16 +5025,24 @@
       if (r.resync) { c.seq = null; c.lines = {}; c.loaded = {}; continue; }
       c.seq = r.seq;
       let rooms = false;
+      // (TODO 273: the first line of a chat not known here yet is an invitation: who is in the chat is asked first)
+      if ((r.lines || []).some((l) => l.room > 0 && !chatRoom(l.room) && LobbyInvite.parse(l.text))) {
+        rooms = true;
+        await chatOverview();
+        if (c.gen !== gen) return;
+      }
       for (const l of r.lines || []) {
         if (l.info || !chatRoom(l.room)) rooms = true;
         if (!chatAdd(l)) continue;
         if ((c.me && l.user === c.me.id) || l.info || c.blocked.includes(l.name)) continue;
         const looking = S.view === "chat" && c.room === l.room && document.hasFocus();
-        if (l.room <= 0) { if (!(S.view === "chat" && c.room === l.room)) c.pubNew[l.room] = true; continue; }
+        if (l.room <= 0) { if (!(S.view === "chat" && c.room === l.room)) c.pubNew[l.room] = true; roomTell(l); continue; }
         if (looking) continue;
         const rm = chatRoom(l.room);
         if (rm) rm.unread = (rm.unread || 0) + 1;
-        if (!S.mutedNames.includes(l.name)) notify(`Reforged · ${l.name}`, l.text);
+        const inv = inviteOf(l);
+        if (inv) inviteHeard(l, inv);
+        else if (!S.mutedNames.includes(l.name)) notify(`Reforged · ${l.name}`, l.text);
       }
       if (S.view === "chat") await chatMarkRead();
       if (rooms) await chatOverview();
@@ -4817,6 +5067,7 @@
     const c = S.chat;
     if (user !== c.user) { chatReset(); c.user = user; }
     if (user && !c.on) chatLoop();
+    inviteTick();
     if (user && S.view === "chat" && document.hasFocus() && Date.now() - c.overviewAt > 45000) chatOverview();
   }
   function chatBadge() {
@@ -4971,20 +5222,26 @@
     const canInvite = rm && rm.kind === "private" && !rm.members.some((m) => m.name.toLowerCase() === low);
     const friend = (S.friends || []).some((f) => f.name.toLowerCase() === low);
     const blocked = c.blocked.some((b) => b.toLowerCase() === low);
-    const m = document.createElement("div");
-    m.className = "chat-menu";
-    m.id = "chatMenu";
+    const online = !blocked && [...c.online, ...(S.friends || []).filter((f) => f.online), ...c.rooms.flatMap((r) => r.members || []).filter((x) => x.online)].some((x) => x.name.toLowerCase() === low);
     // (0.20.4, PR-146: a cross in the panel's head closes it; any click away or Escape already did)
-    m.innerHTML = `<div class="chat-menu-head"><span class="chat-menu-name" data-no-i18n>${esc(name)}</span><button type="button" class="chat-menu-x" id="chatMenuX" title="Close" aria-label="Close">×</button></div>` + (isMe(name) ? `<button type="button" data-profile="${esc(name)}">Your page</button>`
+    menuAt(anchor, `<div class="chat-menu-head"><span class="chat-menu-name" data-no-i18n>${esc(name)}</span><button type="button" class="chat-menu-x" id="chatMenuX" title="Close" aria-label="Close">×</button></div>` + (isMe(name) ? `<button type="button" data-profile="${esc(name)}">Your page</button>`
       : `<button type="button" data-chatwith="${esc(name)}">Message</button>`
+        + (online ? inviteBtn(name, "") : "")
         + (canInvite ? `<button type="button" data-chatinvite="${esc(name)}">Invite to this chat</button>` : "")
         + `<button type="button" data-chatfriend="${esc(name)}" data-add="${friend ? 0 : 1}">${friend ? "Remove friend" : "Add friend"}</button>`
         + `<button type="button" data-profile="${esc(name)}">Their page · Report</button>`
-        + `<button type="button" data-chatblock="${esc(name)}" data-add="${blocked ? 0 : 1}" class="${blocked ? "" : "warn"}">${blocked ? "Unblock" : "Block"}</button>`);
+        + `<button type="button" data-chatblock="${esc(name)}" data-add="${blocked ? 0 : 1}" class="${blocked ? "" : "warn"}">${blocked ? "Unblock" : "Block"}</button>`));
+  }
+  function menuAt(anchor, html) {
+    const m = document.createElement("div");
+    m.className = "chat-menu";
+    m.id = "chatMenu";
+    m.innerHTML = html;
     document.body.appendChild(m);
     const b = anchor.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(b.left, window.innerWidth - m.offsetWidth - 8)) + "px";
     m.style.top = (b.bottom + 4 + m.offsetHeight > window.innerHeight - 8 ? Math.max(8, b.top - m.offsetHeight - 4) : b.bottom + 4) + "px";
+    return m;
   }
   function closeChatMenu() { const m = document.getElementById("chatMenu"); if (m) m.remove(); }
 
@@ -5001,7 +5258,9 @@
       const badge = r.kind === "global" ? (c.pubNew[r.id] && c.room !== r.id && !off ? `<span class="chat-unread dot"></span>` : "") : r.unread ? `<span class="chat-unread">${r.unread > 99 ? "99+" : r.unread}</span>` : "";
       const sub = r.kind === "global" ? (off ? "not joined · click to join" : `everyone · ${c.onlineCount} online`) : others.length > 1 ? `${others.length + 1} players · ${others.filter((m) => m.online).length} online` : others.length ? (others[0].online ? "online" : "offline") : "just you";
       const icon = r.kind === "global" ? `<i class="chat-hash">#</i>` : pdot(others.some((m) => m.online));
-      return `<button type="button" class="chat-room ${r.id === c.room ? "on" : ""} ${off ? "off" : ""}" data-chatroom="${r.id}">${icon}<span class="chat-room-name"><b${r.kind === "global" && !r.lang ? "" : " data-no-i18n"}>${esc(chatTitle(r))}</b><span class="faint">${esc(sub)}</span></span>${badge}</button>`;
+      const how = bellOf(r.id);
+      const bell = r.kind !== "global" || off ? "" : `<button type="button" class="chat-bell ${how}" data-chatbell="${r.id}" aria-haspopup="menu" title="Notices: ${BELLS.find(([k]) => k === how)[1]}" aria-label="Notices: ${BELLS.find(([k]) => k === how)[1]}">${bellSvg(how)}</button>`;
+      return `<div class="chat-room-row"><button type="button" class="chat-room ${r.id === c.room ? "on" : ""} ${off ? "off" : ""}" data-chatroom="${r.id}">${icon}<span class="chat-room-name"><b${r.kind === "global" && !r.lang ? "" : " data-no-i18n"}>${esc(chatTitle(r))}</b><span class="faint">${esc(sub)}</span></span>${badge}</button>${bell}</div>`;
     }).join("");
   }
   function chatHeadHtml() {
@@ -5034,7 +5293,8 @@
       const t = d.toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit" });
       if (l.info) return sep + `<div class="chat-line info"><span class="chat-time">${t}</span><span class="chat-text">${esc(l.text)}</span></div>`;
       const mine = c.me && l.user === c.me.id;
-      return sep + `<div class="chat-line ${mine ? "mine" : ""}" data-no-i18n><span class="chat-time">${t}</span><button type="button" class="chat-name" data-chatname="${esc(l.name)}">${esc(l.name)}</button><span class="chat-text">${esc(l.text)}</span></div>`;
+      const inv = inviteOf(l);
+      return sep + `<div class="chat-line ${mine ? "mine" : ""}" data-no-i18n><span class="chat-time">${t}</span><button type="button" class="chat-name" data-chatname="${esc(l.name)}">${esc(l.name)}</button>${inv ? inviteLineHtml(l, inv, list) : `<span class="chat-text">${esc(l.text)}</span>`}</div>`;
     }).join("");
   }
   function chatSideHtml() {
@@ -5044,7 +5304,7 @@
     const inRoom = (name) => priv && r.members.some((m) => m.name.toLowerCase() === name.toLowerCase());
     const f = S.friends;
     const row = (name, online, sub, flag) => `<div class="chat-person">${pdot(online)}<span class="chat-person-name">${flag || ""}${chatName(name)}${sub ? `<span class="faint">${esc(sub)}</span>` : ""}</span>
-      <span class="chat-person-do">${priv && !inRoom(name) ? `<button type="button" class="btn tiny" data-chatinvite="${esc(name)}">Invite</button>` : ""}<button type="button" class="btn tiny ghost" data-chatwith="${esc(name)}">Message</button></span></div>`;
+      <span class="chat-person-do">${priv && !inRoom(name) ? `<button type="button" class="btn tiny" data-chatinvite="${esc(name)}">Invite</button>` : ""}<button type="button" class="btn tiny ghost" data-chatwith="${esc(name)}">Message</button></span>${online ? inviteBtn(name, "btn tiny chat-to-lobby") : ""}</div>`;
     const where = (x) => (x.lobby ? (x.lobby.in_game ? "in a battle" : x.lobby.queue ? "in a ranked match" : "in a lobby") : x.online ? "online" : x.last_seen ? `last here ${when(x.last_seen)}` : "offline");
     const friends = !f ? (S.friendsError ? failState(S.friendsError, "Your friends", "friends") : listState("loading", "Looking for your friends…"))
       : !f.length ? listState("empty", "No friends yet", "Add one by name below, or click a name in the chat.")
@@ -5064,6 +5324,135 @@
   // (the launcher's language changed and no rooms were picked yet: the default room follows it)
   window.addEventListener("sc64:lang", () => { if (!S.chat.pub && S.chat.on && S.chat.rooms.some((r) => r.lang)) chatPubSet(chatPubNow(), false); });
 
+  // --- an invitation to the player's lobby (TODO 273): a private message (lobby-invite.js). The one invited gets a bar with Join on
+  // any page and a Windows notice; the line in the chat has Join too. ---
+  const INVITE_GAP = 30000;  // (one invitation per person in this time, sent and heard)
+  const INVITE_LIFE = 2 * 3600;  // (seconds: an older line has no Join; a server started again counts its lobbies from 1)
+  S.inv = { sent: {}, heard: {}, looks: {}, bar: null };
+  const inviteLobby = (o) => (o && o.member && o.lobby && o.lobby.setup && !o.running && !o.lobby.starting && !o.lobby.in_game && !o.lobby.queue ? o.lobby : null);
+  const inLobbyNow = (l, name) => (l.members || []).some((m) => String(m.name).toLowerCase() === name.toLowerCase());
+  const invitedNow = (name) => Date.now() - (S.inv.sent[name.toLowerCase()] || 0) < INVITE_GAP;
+  // the button on a player's row: only while this player is in a lobby that has not started, and the other is online and not in it
+  function inviteBtn(name, cls = "btn tiny") {
+    const l = inviteLobby(S.online);
+    if (!l || !Api.chatCall || isMe(name) || name === S.online.user || inLobbyNow(l, name)) return "";
+    return `<button type="button" class="${cls}" data-lobbyinvite="${esc(name)}" ${invitedNow(name) ? "disabled" : ""} title="They get a private message with a Join button">${invitedNow(name) ? "Invited" : "Invite to my lobby"}</button>`;
+  }
+  const drawInviteBtns = () => { if (S.view === "chat") drawChat(); else if (S.view === "players" || S.view === "home") render(); };
+  async function inviteSend(name) {
+    if (invitedNow(name)) return;
+    const l = inviteLobby(await Api.onlineInfo().catch(() => null));
+    if (!l) return toast("You are not in a lobby now, or its game has started.", 4000);
+    if (inLobbyNow(l, name)) return toast(`${name} is in your lobby already.`, 4000);
+    const key = name.toLowerCase();
+    if (invitedNow(name)) return;
+    S.inv.sent[key] = Date.now();
+    drawInviteBtns();
+    const failed = (why) => { delete S.inv.sent[key]; drawInviteBtns(); toast(plainError(why, "That wasn't sent."), 6000); };
+    const room = await chatApi("POST", "/api/v1/chat/rooms", { names: [name] });
+    if (!room.ok) return failed(room.error);
+    const r = await chatApi("POST", `/api/v1/chat/rooms/${room.room}/messages`, { text: LobbyInvite.text(l, window.I18N ? I18N.lang : "en") });
+    if (!r.ok) return failed(r.error);
+    setTimeout(drawInviteBtns, INVITE_GAP + 200);
+    if (!chatRoom(room.room)) await chatOverview();
+    if (r.line) chatAdd(r.line);
+    drawChat();
+    // (the server's word filter changed it, a code perhaps: it reached them as a line without a button)
+    toast(r.line && LobbyInvite.parse(r.line.text) ? `${name} is invited to your lobby.` : `${name} got your message, but without a Join button.`, 4000);
+  }
+  // An invitation in this line: only in a private chat of two, from the other one
+  function inviteOf(l) {
+    const r = l.info || l.room <= 0 ? null : chatRoom(l.room);
+    return r && r.kind === "private" && r.members.length === 2 ? LobbyInvite.parse(l.text) : null;
+  }
+  // What the server says of that lobby: { name, map, locked }, or null: it is closed or has started, or the one who invites isn't in it
+  async function inviteCheck(from, inv) {
+    if (inv.code) return { locked: true };  // (the server tells nothing of a locked lobby before its code is given)
+    const r = await Api.onlineLobbyView(inv.id).catch(() => null);
+    const v = r && r.ok && r.lobby;
+    const there = v && (v.slots || []).filter((x) => x.kind === "player").map((x) => x.name).concat(v.observers || []).some((n) => String(n).toLowerCase() === from.toLowerCase());
+    return there && v.id === inv.id && !v.in_game && !v.queue ? { name: String(v.name || ""), map: String(v.map || "") } : null;
+  }
+  async function inviteHeard(l, inv) {
+    const key = l.name.toLowerCase();
+    if (S.mutedNames.includes(l.name) || Date.now() - (S.inv.heard[key] || 0) < INVITE_GAP) return;
+    S.inv.heard[key] = Date.now();
+    const user = S.chat.user, about = await inviteCheck(l.name, inv);
+    if (S.chat.user !== user || S.mutedNames.includes(l.name)) return;
+    if (!about) return notify(`Reforged · ${l.name}`, l.text);  // (over already: told as any private message is)
+    notify("Reforged", tr("{name} invites you to their lobby", { name: l.name }));
+    if (S.view === "chat" && S.chat.room === l.room && document.hasFocus()) return;  // (the line itself has Join)
+    S.inv.bar = { line: l.id, from: l.name, inv, about, user, at: Date.now(), looked: Date.now() };
+    drawInviteBar();
+  }
+  const inviteAbout = (a) => (a.locked ? `<span>A locked lobby: its name shows once you are in it.</span>` : `<b data-no-i18n>${esc(a.name)}</b> <span class="faint" data-no-i18n>${esc((mapByFolder(a.map) || {}).name || a.map)}</span>`);
+  const inviteJoinBtn = (line) => `<button type="button" class="btn primary tiny" data-invitejoin="${line}">${inLobby() ? "Leave and join" : "Join"}</button>`;
+  function drawInviteBar() {
+    const b = S.inv.bar, old = document.getElementById("inviteBar");
+    if (b && (S.chat.user !== b.user || S.mutedNames.includes(b.from) || (S.online && S.online.running) || (inLobby() && S.online.lobby.id === b.inv.id) || Date.now() - b.at > 600000)) S.inv.bar = null;
+    if (!S.inv.bar) { if (old) old.remove(); return; }
+    const html = `<div class="invite-text"><div><span>${esc(b.from)} invites you to their lobby</span></div><div>${inviteAbout(b.about)}</div></div><div class="row">${inviteJoinBtn(b.line)}<button type="button" class="btn ghost tiny" data-inviteno="1">Not now</button></div>`;
+    if (old && old._html === html) return;
+    const e = old || document.createElement("div");
+    e.id = "inviteBar"; e.className = "invite-bar"; e.setAttribute("role", "alert");
+    e._html = html;
+    e.innerHTML = html;
+    if (!old) document.body.appendChild(e);
+  }
+  // (with chatEnsure: the bar goes when the lobby closes, starts, or the one who invited has left it)
+  async function inviteTick() {
+    const b = S.inv.bar;
+    if (b && !b.inv.code && Date.now() - b.looked > 15000) {
+      b.looked = Date.now();
+      const about = await inviteCheck(b.from, b.inv);
+      if (S.inv.bar !== b) return;
+      if (about) b.about = about; else S.inv.bar = null;
+    }
+    drawInviteBar();
+  }
+  // The invitation as the chat shows it. The newest of the other one has the lobby's name and Join, as long as it can be joined
+  function inviteLineHtml(l, inv, list) {
+    if (S.chat.me && l.user === S.chat.me.id) return `<span class="chat-text"><i>${esc(tr("You sent an invitation to your lobby."))}</i></span>`;
+    const said = `<i>${esc(tr("{name} invites you to their lobby", { name: l.name }))}</i>`;
+    const last = list.filter((x) => x.user === l.user && LobbyInvite.parse(x.text)).pop();
+    if (last !== l || Date.now() / 1000 - l.at > INVITE_LIFE) return `<span class="chat-text">${said}</span>`;
+    const k = S.inv.looks[l.id];
+    if (!k || (!k.busy && Date.now() - k.at > 15000)) {
+      const was = k && JSON.stringify(k.about);
+      const now = S.inv.looks[l.id] = { at: Date.now(), busy: true, about: k && k.about, from: l.name, inv };
+      inviteCheck(l.name, inv).then((about) => { Object.assign(now, { about, busy: false, at: Date.now() }); if (JSON.stringify(about) !== was) drawChat(); });
+    }
+    const a = (S.inv.looks[l.id] || {}).about;
+    return `<span class="chat-text">${said}${a ? ` <span class="invite-in">${a.locked ? esc(tr("A locked lobby: its name shows once you are in it.")) : `<b>${esc(a.name)}</b>`} <button type="button" class="btn primary tiny" data-invitejoin="${l.id}">${esc(tr(inLobby() ? "Leave and join" : "Join"))}</button></span>` : ""}</span>`;
+  }
+  async function inviteJoin(line) {
+    const b = S.inv.bar && S.inv.bar.line === line ? S.inv.bar : S.inv.looks[line];
+    if (!b || S.inv.joining) return;
+    S.inv.joining = true;
+    try {
+      const o = await Api.onlineInfo().catch(() => null);
+      if (!o || !o.user) return;
+      if (o.running) return toast("Finish your battle first.", 4000);
+      const mine = o.member && o.lobby;
+      if (mine && (b.inv.code ? mine.code === b.inv.code : mine.id === b.inv.id)) { S.inv.bar = null; drawInviteBar(); return go("multiplayer"); }
+      if (mine && (mine.starting || (mine.host_id === o.me && (mine.members || []).length > 1))) return toast("Others are in your lobby: leave it first, then join.", 5000);
+      if (!(await inviteCheck(b.from, b.inv))) {
+        if (S.inv.looks[line]) S.inv.looks[line].about = null;
+        if (S.inv.bar === b) S.inv.bar = null;
+        drawInviteBar();
+        drawChat();
+        return toast(`That lobby is closed, or ${b.from} is not in it any more.`, 5000);
+      }
+      if (mine) { const r = await Api.onlineLeave(); if (r && !r.ok) return toast(plainError(r.error, "That didn't work."), 6000); }
+      if (S.inv.bar && S.inv.bar.line === line) S.inv.bar = null;
+      drawInviteBar();
+      S.mpBrowse = false;
+      go("multiplayer");
+      await refreshOnline(true);  // (the games list: a lobby on another game version is told of before the join)
+      await onlineDo(b.inv.code ? { code: b.inv.code } : { id: b.inv.id });
+    } finally { S.inv.joining = false; }
+  }
+
   // --- friends ---
   function friendsHtml() {
     if (!Api.onlineFriends) return "";
@@ -5072,7 +5461,7 @@
       const l = x.lobby;
       const where = l ? (l.in_game ? `in a battle on ${esc((mapOf(l.map) || {}).name || l.map)}` : `in ${l.queue ? "a ranked match" : "the lobby " + esc(l.name)} (${l.players})`) : x.online ? "online" : x.last_seen ? `last here ${esc(when(x.last_seen))}` : "offline";
       const join = l && !l.in_game && !l.locked && !l.queue && !inLobby() ? `<button type="button" class="btn primary tiny" data-joinlobby="${l.id}">Join</button>` : "";
-      return `<div class="mod-row"><div>${nameLink(x.name)} ${x.rated ? `<span class="faint">${x.rating}</span>` : ""}<div class="faint" style="font-size:12px">${pdot(x.online)} ${where}</div></div>${join}</div>`;
+      return `<div class="mod-row"><div>${nameLink(x.name)} ${x.rated ? `<span class="faint">${x.rating}</span>` : ""}<div class="faint" style="font-size:12px">${pdot(x.online)} ${where}</div></div>${join}${x.online ? inviteBtn(x.name) : ""}</div>`;
     };
     const list = !f ? (S.friendsError ? failState(S.friendsError, "Your friends", "friends") : listState("loading", "Looking for your friends…"))
       : !f.length ? listState("empty", "No friends yet", "Add one by name below, or from their page.")
@@ -5262,6 +5651,8 @@
   const AI_RATING = { reforged_novice: 0, reforged_apprentice: 200, reforged: 400, reforged_advanced: 700, reforged_extreme: 900,
     easy: 100, medium: 250, adaptive: 400, rush: 400, turtle: 400, tech: 400, random: 400,
     adaptivecheat: 600, rushcheat: 600, turtlecheat: 600, techcheat: 600, randomcheat: 600 };
+  // (M28's: a guess until games have measured them)
+  D.ais.filter((a) => M28.is(a.key)).forEach((a) => { const easy = /^m28aie/.test(a.key), cheats = /cheat$/.test(a.key); AI_RATING[a.key] = cheats ? (easy ? 700 : 1300) : easy ? 400 : 1000; });
   // An army's skill: an online lobby player's mean and uncertainty from the server; an AI's from AI_RATING, certain (100); a
   // Skirmish page's player a new player's (rating 0: 1500 ± 500)
   function skillOf(x) {
@@ -5327,7 +5718,9 @@
   // (U1, 2026-12-11) The host's "close every open start" / "open every closed one": one change each, for the starts there are
   function startsHtml(st) {
     const open = st.slots.filter((x) => x.kind === "open").length, closed = st.slots.filter((x) => x.kind === "closed").length;
-    return `${open && !st.resume ? `<button type="button" class="btn ghost" data-lfill="1" title="An AI on ${open === 1 ? "the open start" : "each of the " + open + " open starts"}: the kind used last in this lobby">Fill with AI</button>` : ""}${open ? `<button type="button" class="btn ghost" data-lstarts="close" title="Close the ${open} open start${open === 1 ? "" : "s"}: nobody can sit there">Close open starts</button>` : ""}${closed ? `<button type="button" class="btn ghost" data-lstarts="open" title="Open the ${closed} closed start${closed === 1 ? "" : "s"}">Open closed starts</button>` : ""}`;
+    // (TODO 273: the list's "By rating, two equal halves" as a button of its own; players had not found it there)
+    const balance = !st.resume && !S.online.lobby.queue && st.slots.filter(isArmy).length > 1 ? `<button type="button" class="btn ghost" id="balanceRating" title="Two teams as equal as can be, by the players' ratings">Balance by rating</button>` : "";
+    return `${open && !st.resume ? `<button type="button" class="btn ghost" data-lfill="1" title="An AI on ${open === 1 ? "the open start" : "each of the " + open + " open starts"}: the kind used last in this lobby">Fill with AI</button>` : ""}${balance}${open ? `<button type="button" class="btn ghost" data-lstarts="close" title="Close the ${open} open start${open === 1 ? "" : "s"}: nobody can sit there">Close open starts</button>` : ""}${closed ? `<button type="button" class="btn ghost" data-lstarts="open" title="Open the ${closed} closed start${closed === 1 ? "" : "s"}">Open closed starts</button>` : ""}`;
   }
   // (starts: the page a lobby is made on: the teams of the starts, before anybody sits there; by rating only once the players are here)
   function balanceHtml(starts = false) {
@@ -5481,8 +5874,8 @@
   async function mapUnsaid(r, save) {
     const i = r && r.ok && r.map && !mapHashIn(r.options, r.map) ? await readMapInfo(r.map, true) : null;
     if (!i || i.copies.length < 2 || i.copies[0].files === i.copies[1].files) return;
-    toast(save ? "This saved game doesn't say which of your two copies of its map it was played on. It opens with your own copy."
-      : "This replay doesn't say which of your two copies of its map it was played on. It opens with your own copy.", 9000);
+    toast(save ? "This saved game doesn't say which of your two copies of its map it was played on. It opens with the shared folder's copy."
+      : "This replay doesn't say which of your two copies of its map it was played on. It opens with the shared folder's copy.", 9000);
     await new Promise((done) => setTimeout(done, 2500));  // (read before "Opening…" takes its place)
   }
   // (a replay's map, when it isn't here: a generated one is made first, one the map vault has is fetched from there.
@@ -5500,7 +5893,8 @@
       const hit = v && v.ok && (v.maps || []).find((x) => String(x.folder).toLowerCase() === r.map.toLowerCase() && x.status === "approved");
       const got = hit ? await toastWhile(() => "Getting the replay's map from the vault first…", Api.vaultMapGet(hit.id, played).catch(() => ({ ok: false }))) : null;
       if (got && got.ok && !got.differs) { S.maps = await Api.maps(); return true; }
-      toast("This replay was played on another copy of its map, which isn't on this PC. It opens with your copy and can go differently from how the game went.", 9000);
+      toast((await sharedOff("maps", [`${r.map}|${played}`])).length ? `This replay was played on another copy of its map. ${OFF_MAP} It opens with your copy and can go differently from how the game went.`
+        : "This replay was played on another copy of its map, which isn't on this PC. It opens with your copy and can go differently from how the game went.", 9000);
       await new Promise((done) => setTimeout(done, 2500));
       return true;
     }
@@ -5516,7 +5910,7 @@
     const v = await Api.vaultMaps(r.map).catch(() => null);
     const hit = v && v.ok && (v.maps || []).find((x) => same(x.folder) && x.status === "approved");
     if (!hit) {
-      toast(`This replay's map (${r.map}) isn't on this PC${v && v.ok ? " and isn't in the map vault" : ""}.`, 8000);
+      toast(`This replay's map (${r.map}) isn't on this PC${v && v.ok ? " and isn't in the map vault" : ""}.${(await sharedOff("maps", [r.map])).length ? " " + OFF_MAP : ""}`, 8000);
       return true;
     }
     toast("Getting the replay's map from the vault first…", 6000);
@@ -5584,11 +5978,11 @@
     const mineOf = (x) => S.mods.find((m) => m.uid === x.uid);
     // (but not one the lobby this player sits in uses: our folder holds one version, and the lobby's would go for the replay's)
     const inUse = (x) => inLobby() && (S.online.lobby.setup.mods || []).some((y) => y.uid === x.uid);
-    const lacks = () => r.mods.filter((x) => { const m = mineOf(x), v = modVer(x.version); return x.uid && x.ui_only !== true && !(m && (m.builtin || inUse(x) || !m.removable || !v || copiesOf(m).some((c) => sameVer(c.version, v)))); });
+    const lacks = () => r.mods.filter((x) => modLacking(x) && !(mineOf(x) && inUse(x)));
     S.mods = await Api.mods();  // (the folder as it is now: a mod put in or taken out since the list was read)
     const missing = lacks();
     if (!missing.length) return true;
-    const found = [], none = [], unasked = [];
+    const found = [], none = [], unasked = [], off = [], there = await modsInSharedOff(missing);  // (TODO 268)
     if (Api.vaultMods && !(S.modVault && S.modVault.ok)) await loadModVault();
     const look = (x, version) => Api.cvLookup({ kind: "mod", uid: x.uid, version, content: "" }).catch(() => null);
     for (const x of missing) {
@@ -5596,12 +5990,12 @@
       if (signed && (!mine || sameVer(signed.version, played))) { found.push({ name: signed.name, signed: signed.folder }); continue; }
       let v = played ? await look(x, played) : null;
       if (!(v && v.ok && v.item) && !mine) v = await look(x, "");
-      if (v && v.ok && v.item) found.push(v.item); else (v && v.ok ? none : unasked).push(`${x.name || x.uid}${played ? ` v${played}` : ""}`);
+      if (v && v.ok && v.item) found.push(v.item); else (there.includes(x) ? off : v && v.ok ? none : unasked).push(`${x.name || x.uid}${played ? ` v${played}` : ""}`);
     }
     const auto = !!(window.CVault && CVault.state.auto);
     let without = false;
-    if (!quiet && (!auto || none.length || unasked.length)) {
-      const said = await askReplayMods(found, none, unasked);
+    if (!quiet && (!auto || none.length || unasked.length || off.length)) {
+      const said = await askReplayMods(found, none, unasked, off);
       if (!said) return false;
       without = said === "without";
     } else if (quiet && !auto) without = true;
@@ -5615,12 +6009,13 @@
     return true;
   }
   // "get", "without" or "" (closed)
-  function askReplayMods(found, none, unasked) {
+  function askReplayMods(found, none, unasked, off) {
     const d = $("#replayModsDialog"), names = (l) => l.map((x) => `<li data-no-i18n>${esc(x)}</li>`).join("");
     $("#replayModsBody").innerHTML = `<p>This replay was played with mods you don't have, or have in another version. Without them it plays out wrong.</p>
       ${found.length ? `<p class="muted">In the Mod Vault:</p><ul>${names(found.map((x) => x.name))}</ul>` : ""}
       ${none.length ? `<p class="muted">Not in the Mod Vault:</p><ul>${names(none)}</ul>` : ""}
       ${unasked.length ? `<p class="muted">The Mod Vault can't be reached now, so these were not looked for:</p><ul>${names(unasked)}</ul>` : ""}
+      ${off.length ? `<p class="muted">In the shared folder, which is switched off (Mod Vault, Installed):</p><ul>${names(off)}</ul>` : ""}
       ${found.length ? `<p class="faint">Mods run code on your computer. Download only mods from people you trust.</p>` : ""}`;
     $("#replayModsGet").hidden = !found.length;
     return new Promise((done) => {
@@ -5984,11 +6379,11 @@
     const teams = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     const pick = (key, label, words) => `<label><span class="lbl">${label}</span><select data-mmcfg="${key}" ${busy ? "disabled" : ""}>${genOpt("", "Random", c[key])}${(words || []).map((w) => genOpt(w, genWord(w), c[key])).join("")}${!c[key] || (words || []).includes(c[key]) ? "" : genOpt(c[key], genWord(c[key]), c[key])}</select></label>`;
     const own = S.maps.filter((x) => x.source === "yours");
-    const folder = m.info && m.info.maps_folder ? `<p class="faint" style="font-size:12.5px; margin:8px 0 0"><span>Your maps folder:</span> <span data-no-i18n>${esc(m.info.maps_folder)}</span></p>` : "";
+    const folder = m.info && m.info.maps_folder ? `<p class="faint" style="font-size:12.5px; margin:8px 0 0"><span>Reforged's maps folder:</span> <span data-no-i18n>${esc(m.info.maps_folder)}</span></p>` : "";
     const help = `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Make a map</span></div><div class="panel-body">
         <p class="muted" style="margin:0 0 8px; font-size:13px; line-height:1.5">The Map Maker below makes a new map and lets you move its starts and resource spots, then play it or share it. To shape the terrain itself you need a map editor.</p>
         <p style="margin:0 0 8px; font-size:13px">Reforged Map Editor, coming later</p>
-        <p class="muted" style="margin:0; font-size:13px; line-height:1.5">A map is one folder with its .scmap, _scenario.lua, _save.lua and _script.lua files. Put a map's folder in your maps folder and it shows in the Installed tab by itself.</p>${folder}
+        <p class="muted" style="margin:0; font-size:13px; line-height:1.5">A map is one folder with its .scmap, _scenario.lua, _save.lua and _script.lua files. Put a map's folder in Reforged's maps folder and it shows in the Installed tab by itself.</p>${folder}
         ${Api.openFolder ? `<div style="margin-top:10px"><button class="btn ghost tiny" data-folder="maps">Open maps folder</button></div>` : ""}</div></div>`;
     const left = `<div class="panel"><div class="panel-head"><span class="panel-title">1. Make a map</span></div><div class="panel-body">
         <div class="gen-grid" style="grid-template-columns: 1fr 1fr">
@@ -6178,6 +6573,7 @@
   async function removeVaultMod(folder, uid) {
     const v = ((S.modVault && S.modVault.mods) || []).find((x) => x.folder === folder) || {};
     const r = await Api.vaultModRemove(folder, uid);
+    if (window.VaultUpd) VaultUpd.askShared();
     toast(r.ok ? `${v.name || folder} is deleted from this PC. The vault has it whenever you want it again.` : plainError(r.error, "Not removed."), 6000);
     S.mods = await Api.mods();
     await loadModVault();
@@ -6659,7 +7055,7 @@
   function mapCopiesHtml(m) {
     if (!m.twice) return "";
     const b = (which, on, text) => `<button type="button" class="btn tiny ${on ? "primary" : "ghost"}" data-mapcopy="${which}" data-mapfolder="${esc(m.folder)}" aria-pressed="${on}">${text}</button>`;
-    return `<div class="faint" style="font-size:12.5px; margin-top:4px" data-mapcopies="${esc(m.folder)}"><span>You have two copies.</span> ${b("reforged", !!m.ours, "Reforged's copy")} ${b("mine", !m.ours, "Your own copy")} <span>An online game always uses the host's version.</span></div>`;
+    return `<div class="faint" style="font-size:12.5px; margin-top:4px" data-mapcopies="${esc(m.folder)}"><span>You have two copies.</span> ${b("reforged", !!m.ours, "Reforged's copy")} ${b("mine", !m.ours, "The shared folder's copy")} <span>An online game always uses the host's version.</span></div>`;
   }
 
   const lobbyModName = (x) => (S.mods.find((m) => m.uid === x.uid) || x.info || {}).name || x.uid;
@@ -6670,11 +7066,11 @@
     // (lobby8: another game build than the lobby's: said first, with the update; Ready waits for it)
     const gap = buildGap(S.online.lobby.version);
     if (gap) out.push(buildGapText(gap));
-    if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : "You don't have this map.");  // ([mapgen] 0.19.0)
+    if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : `You don't have this map.${inSharedOff("maps", st.map) ? " " + OFF_MAP : ""}`);  // ([mapgen] 0.19.0)
     else if (mapDiffers()) out.push(mapDiffersText());
     (st.mods || []).filter((x) => !S.mods.some((m) => m.uid === x.uid)).forEach((x) => {
       const v = signedOf(x), ver = lobbyModVer(x);
-      out.push(v ? `You don't have the mod “${v.name}”: get it from the vault (${mbOf(v.bytes)}).` : `You don't have the mod “${lobbyModName(x)}”${ver ? ` (version ${ver})` : ""}.${noVaultText(x)}`);
+      out.push(v ? `You don't have the mod “${v.name}”: get it from the vault (${mbOf(v.bytes)}).` : `You don't have the mod “${lobbyModName(x)}”${ver ? ` (version ${ver})` : ""}.${inSharedOff("mods", x.uid) ? " " + OFF_MOD : noVaultText(x)}`);
     });
     // (0.18.4) one here in another version than the lobby's
     lobbyModBlocks().forEach((d) => out.push(d.text));
@@ -6921,7 +7317,7 @@
     const job = S.modJob && S.modJob.running ? S.modJob : null;
     const row = (v) => {
       const mine = job && job.folder === v.folder;
-      const remove = !lobby && (v.state === "installed" || v.state === "update") ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Deleted from this PC: the vault has it whenever you want it again">Remove</button>` : "";
+      const remove = !lobby && (v.ours !== false || sharedOld("mods", v.folder)) && (v.state === "installed" || v.state === "update") ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Deleted from this PC: the vault has it whenever you want it again">Remove</button>` : "";
       const act = mine ? `<button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button>`
         : v.state === "absent" ? `<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>${v.cached ? "Resume" : "Install"}</button>`
         : v.state === "update" ? `${remove}<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>Update</button>`
@@ -6955,7 +7351,7 @@
     const maker = (a) => String(a || "").split(/[;(]/)[0].trim();
     const card = (v) => {
       const mine = job && job.folder === v.folder;
-      const remove = v.state === "installed" || v.state === "update" ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Deleted from this PC: the vault has it whenever you want it again">Remove</button>` : "";
+      const remove = (v.ours !== false || sharedOld("mods", v.folder)) && (v.state === "installed" || v.state === "update") ? `<button type="button" class="btn ghost tiny" data-vaultremove="${esc(v.folder)}" data-uid="${esc(v.uid)}" title="Deleted from this PC: the vault has it whenever you want it again">Remove</button>` : "";
       const act = mine ? `<button type="button" class="btn ghost tiny" data-vaultcancel="1">Cancel</button>`
         : v.state === "absent" ? `<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>${v.cached ? "Resume" : "Install"}</button>`
         : v.state === "update" ? `${remove}<button type="button" class="btn primary" data-vaultget="${esc(v.folder)}" ${job ? "disabled" : ""}>Update</button>`
@@ -7017,7 +7413,7 @@
     // (0.18.0: those the vault has are one press away, in its part below)
     const fromVault = missing.filter(signedOf);
     const where = fromVault.length === missing.length ? `Get ${missing.length > 1 ? "them" : "it"} from the vault below.`
-      : `Put ${missing.length > 1 ? "them" : "it"} in your mods folder${fromVault.length ? " (or get those the vault has, below)" : ""}, then press Look for new mods.`;
+      : `Put ${missing.length > 1 ? "them" : "it"} in Reforged's mods folder${fromVault.length ? " (or get those the vault has, below)" : ""}, then press Look for new mods.${missing.some((x) => inSharedOff("mods", x.uid)) ? " " + (missing.length > 1 ? "Some are in the shared folder, which is switched off (Mod Vault, Installed)." : OFF_MOD) : ""}`;
     // (0.18.4: those here in another version than the lobby's)
     const diffs = lobby && !lobbyHost() ? lobbyModDiffs() : [];
     return `${install}${missing.length ? `<div class="mod-missing">The lobby's battle has ${missing.length > 1 ? "mods" : "a mod"} you don't have: <b data-no-i18n>${missing.map((x) => esc((vaultModOf(x.uid) || {}).name || lobbyModName(x))).join(", ")}</b>. ${where}</div>` : ""}${diffs.map((d) => `<div class="mod-missing" data-moddiff="${esc(d.uid)}">${esc(d.text)}</div>`).join("")}
@@ -7137,6 +7533,7 @@
     [S.install, S.engines, S.maps, S.mods, S.replays, S.logs, S.content] = await Promise.all([Api.install(), Api.engines(), Api.maps(), Api.mods(), Api.replays(),
       Api.logs ? Api.logs() : [], Api.content ? Api.content() : []]);
     if (Api.onlineInfo) S.online = await Api.onlineInfo();
+    loadShared();
     syncPlayerName(S.online);
     loadGameProfile();
     loadMe();  // (0.17: the player's rating at the side bar's foot)

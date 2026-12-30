@@ -668,6 +668,23 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .chat-page > * { min-width: 0; }
 .chat-rooms .panel-body { display: grid; gap: 4px; max-height: calc(100vh - 430px); min-height: 120px; overflow-y: auto; }
 .chat-room { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid transparent; background: none; color: var(--text-2); cursor: pointer; text-align: left; font: inherit; }
+/* (TODO 273: an invitation to a lobby) */
+.invite-bar { position: fixed; right: 24px; bottom: 104px; z-index: 45; display: grid; gap: 10px; max-width: 360px; padding: 14px 16px; border: 1px solid var(--cyan-2); background: var(--bg-2); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); font-size: 13.5px; }
+.invite-text { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.invite-bar .row { gap: 8px; }
+.invite-in { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-left: 6px; }
+.chat-to-lobby { margin-left: auto; }
+/* (TODO 273: a public room's bell) */
+.chat-room-row { display: flex; align-items: stretch; gap: 2px; min-width: 0; }
+.chat-room-row .chat-room { flex: 1; min-width: 0; }
+.chat-bell { flex: none; position: relative; width: 30px; padding: 0; border: 1px solid transparent; background: none; color: var(--text-2); cursor: pointer; display: grid; place-items: center; }
+.chat-bell svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.chat-bell i { position: absolute; right: 2px; bottom: 7px; font: 700 10px/1 var(--font); color: var(--cyan); background: var(--bg-2); border-radius: 50%; }
+.chat-bell.all { color: var(--cyan); }
+.chat-bell.off { color: var(--text-3); }
+.chat-bell:hover, .chat-bell:focus-visible { border-color: var(--line-2); color: var(--text); }
+.chat-menu button.on { color: var(--cyan); }
+.chat-menu button.on::after { content: " \2713"; }
 .chat-room:hover { background: rgba(63, 140, 255, 0.07); color: var(--text); }
 .chat-room.off { opacity: 0.6; }
 .chat-room.on { border-color: var(--line-2); background: rgba(63, 140, 255, 0.12); color: var(--text); }
@@ -700,11 +717,12 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .chat-say { display: flex; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
 .chat-say input { flex: 1; min-width: 0; }
 .chat-side { display: grid; gap: 16px; align-content: start; }
-.chat-person { display: flex; align-items: center; gap: 9px; padding: 6px 0; border-top: 1px solid rgba(26, 43, 71, 0.6); }
+/* (TODO 273: the buttons go to a line of their own when they don't fit beside the whole name; the grey line under it doesn't count) */
+.chat-person { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; padding: 6px 0; border-top: 1px solid rgba(26, 43, 71, 0.6); }
 .chat-person:first-child { border-top: 0; }
-.chat-person-name { display: grid; min-width: 0; flex: 1; font-size: 13px; }
-.chat-person-name .faint { font-size: 11.5px; }
-.chat-person-do { display: flex; gap: 4px; flex: none; }
+.chat-person-name { display: grid; min-width: 0; flex: 1 1 auto; font-size: 13px; }
+.chat-person-name .faint { font-size: 11.5px; width: 0; min-width: 100%; }
+.chat-person-do { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .chat-online { max-height: 320px; overflow-y: auto; }
 .chat-legend { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11.5px; }
 .chat-menu { position: fixed; z-index: 60; display: grid; min-width: 180px; padding: 6px; border: 1px solid var(--line-2); background: var(--bg-2); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); }
@@ -1013,6 +1031,14 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .ph-meta { font-size: 12.5px; white-space: nowrap; }
 .ph-note { margin: -2px 0 14px; max-width: 860px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
 .ph-note button.link { font-weight: 600; }
+/* (TODO 268) where the mods and maps are, on the Installed tabs */
+.own-folders { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line, rgba(255, 255, 255, 0.12)); font-size: 12.5px; line-height: 1.5; }
+.own-folders p { margin: 0 0 6px; }
+.own-folders p:last-child { margin-bottom: 0; }
+.own-folders .path { overflow-wrap: anywhere; user-select: text; color: var(--text-3); }
+.own-folders label.check { font-size: 13px; color: var(--text-1, inherit); margin-bottom: 2px; }
+.own-ask { margin-top: 10px; padding: 9px 12px; border: 1px solid rgba(255, 210, 63, 0.45); font-size: 13px; }
+.own-ask .row { gap: 8px; flex-wrap: wrap; }
 .mp-head + .ph-note { margin-top: -4px; }
 .mp-tab .mp-count:empty { display: none; }
 @container page (max-width: 760px) {
@@ -1504,6 +1530,8 @@ img.cropped { object-fit: contain; }
 .vupd-said { margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
 .vupd-said.bad { color: var(--warn); }
 .map-card.inst { cursor: default; }
+/* (TODO 268: "Copy to Reforged's folder" is longer than the card is wide) */
+.map-card.inst .btn.tiny { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; line-height: 1.25; letter-spacing: 0.06em; }
 .map-card.inst:hover { transform: none; border-color: var(--line); }
 .vupd-err { font-size: 12px; color: var(--warn); padding: 0 0 4px; }
 

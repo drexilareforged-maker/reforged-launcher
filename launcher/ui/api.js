@@ -100,9 +100,16 @@ window.Api = (() => {
     mapContents: (folders) => invoke("map_contents", { folders }),
     mapCopy: (folder, which) => invoke("map_copy", { folder, which }),
     mapsOwnFolder: () => invoke("maps_own_folder"),
+    // (TODO 268, src-tauri/src/folders.rs: Reforged's own folders, and the ones shared with other game clients, which can be switched off)
+    sharedFolders: () => invoke("shared_folders"),
+    sharedRemovable: () => invoke("shared_removable"),
+    sharedAbout: (kind) => invoke("shared_about", { kind }),
+    sharedUse: (kind, on) => invoke("shared_use", { kind, on }),
+    sharedCopy: (kind, id) => invoke("shared_copy", { kind, id: id || null }),
+    sharedHas: (kind, ids) => invoke("shared_has", { kind, ids }),
     modCopy: (uid, which) => invoke("mod_copy", { uid, which }),
     setMuted: (names) => invoke("set_muted", { names }),
-    openFolder: (which) => invoke("open_folder", { which }),  // (the player's maps or mods folder, in Explorer; 2026-11-30)
+    openFolder: (which) => invoke("open_folder", { which }),  // (a maps or mods folder, in Explorer: "maps", "mods" are ours, "shared-maps", "shared-mods" the shared ones)
     openLink: (which) => invoke("open_link", { which }),  // (Ko-fi, Patreon, Discord, YouTube in the browser: online.json's links; 2026-12-06)
     refreshMaps: () => invoke("refresh_maps"),
     factionLogos: () => invoke("faction_logos"),  // (0.16.3: the factions' logos from the player's own game, src/factions.rs)
@@ -394,7 +401,7 @@ window.Session = (() => {
     D.options.forEach((o) => { if (o.lobbyOnly) delete options[o.key]; });
     // (fix-loudsetup, 2026-12-21: an option marked `needsAI` (the LOUD AI's strength and adaptive settings) goes to the game only while an
     // army has that AI; LOUD mode has its own set)
-    if (!config.loud) D.options.forEach((o) => { if (o.needsAI && !players.some((p) => p.AIPersonality === o.needsAI)) delete options[o.key]; });
+    if (!config.loud) D.options.forEach((o) => { if (o.needsAI && !players.some((p) => D.aiFits(o.needsAI, p.AIPersonality))) delete options[o.key]; });
     // (U3, 2026-12-11: the start positions are the launcher's, drawn before the launch when TeamSpawn says so (app.js
     // drawBattle): the game always gets "fixed", which the original's AIs read, and a revealed value as ReforgedReveal,
     // with which game ui-59 labels every army's start when the battle begins)
@@ -428,6 +435,8 @@ window.Session = (() => {
     // default, and not if a lobby's setup holds it)
     // (loudonline: an AI marked `onlineSince: n` plays in a lobby of game build ui-n or later; in an older one it is the Reforged AI Advanced)
     const build = +((/ui-(\d+)/.exec(lobby.version || "") || [0, 0])[1]);
+    // (M28's seat then: that, or in Vanilla the game's Adaptive)
+    const older = (key) => (window.M28.is(key) && (s.options || {}).ReforgedMode === "vanilla" ? "adaptive" : "reforged_advanced");
     const options = Object.assign(Object.fromEntries(D.options.filter((o) => !o.skirmishOnly).map((o) => [o.key, o.def])), s.options || {});
     D.options.forEach((o) => { if (o.skirmishOnly) delete options[o.key]; });
     return {
@@ -436,7 +445,7 @@ window.Session = (() => {
       mods: s.mods || [],
       slots: (s.slots || []).map((x) => ({
         // (loudonline: an AI this lobby's game build has not got online (AI: LOUD before ui-83): the Reforged AI Advanced)
-        spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: ((D.ais.find((a) => a.key === x.ai) || {}).onlineSince || 0) > build ? "reforged_advanced" : x.ai, faction: x.faction, team: x.team, color: x.color,
+        spot: x.spot, kind: x.kind === "player" ? "human" : x.kind === "ai" ? "ai" : "open", ai: ((D.ais.find((a) => a.key === x.ai) || {}).onlineSince || 0) > build ? older(x.ai) : x.ai, faction: x.faction, team: x.team, color: x.color,
         owner: x.kind === "player" ? String(x.user) : "", name: x.kind === "player" ? names[x.user] || "Player" : "",
       })),
       // (the AIs belong to nobody: with the host's command source they were defeated when the host left, the game's

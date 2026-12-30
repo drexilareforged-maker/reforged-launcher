@@ -7,7 +7,8 @@
 //!   a replay, a save   the copy it was played on, by the same hash, which is among the game's options; without one the player's
 //!                      own, where every launcher before this put its maps too. When the lobby gave none, the launcher keeps which copy
 //!                      it was (`remember`), and that counts as the file's own word
-//!   any other start    the player's choice (Map Vault, Installed), else his own; Reforged's when an older launcher put the other
+//!   any other start    the player's choice (Map Vault, Installed), else his own: Reforged's when an older launcher put the other, or when
+//!                      he put it in Reforged's folder himself (TODO 268, `by_hand`), else the shared folder's
 //! The hash covers the files the game compares at an online start and no others (ui/user/identity.cpp kContentExts), so two
 //! copies with different hashes can't start together, and a readme, a picture or a Thumbs.db makes no difference.
 use crate::{str_of, vaultupdates, App};
@@ -47,11 +48,11 @@ pub(crate) fn place_of(maps: &Path, key: &str) -> (PathBuf, String) {
     }
 }
 
-fn plain(folder: &str) -> bool {
+pub(crate) fn plain(folder: &str) -> bool {
     !folder.is_empty() && !folder.starts_with('.') && !folder.contains(['/', '\\', ':']) && !folder.contains("..")
 }
 
-fn is_map(dir: &Path) -> bool {
+pub(crate) fn is_map(dir: &Path) -> bool {
     dir.is_dir() && crate::catalog::scenario_in(dir, &dir.file_name().unwrap_or_default().to_string_lossy()).is_some()
 }
 
@@ -71,12 +72,19 @@ pub(crate) fn files_hash(root: &Path, dir: &Path) -> Option<String> {
     crate::modcopies::battle_hash(root, dir)
 }
 
-/// The copies of a map here: (is it ours, where), ours first
-pub(crate) fn copies(maps: &Path, folder: &str) -> Vec<(bool, PathBuf)> {
+/// The shared folder is used (TODO 268, folders.rs)
+fn shared(root: &Path) -> bool {
+    crate::folders::shared_on(root, "maps")
+}
+
+/// The copies of a map here: (is it ours, where), ours first. (TODO 268: one in the shared folder only while that is used)
+pub(crate) fn copies(root: &Path, maps: &Path, folder: &str) -> Vec<(bool, PathBuf)> {
     if !plain(folder) {
         return Vec::new();
     }
-    [(true, own_dir(maps).join(folder)), (false, maps.join(folder))].into_iter().filter(|(_, p)| is_map(p)).collect()
+    let mut l = vec![(true, own_dir(maps).join(folder)), (false, maps.join(folder))];
+    l.retain(|(ours, p)| is_map(p) && (*ours || shared(root)));
+    l
 }
 
 fn choice(root: &Path, folder: &str) -> Option<bool> {
@@ -84,7 +92,7 @@ fn choice(root: &Path, folder: &str) -> Option<bool> {
     l.get(folder.to_lowercase()).and_then(Value::as_str).map(|w| w == "reforged")
 }
 
-fn choose(root: &Path, folder: &str, ours: bool) -> Result<(), String> {
+pub(crate) fn choose(root: &Path, folder: &str, ours: bool) -> Result<(), String> {
     let mut s = crate::read_settings(root);
     let mut l = s.get("mapCopies").and_then(Value::as_object).cloned().unwrap_or_default();
     l.insert(folder.to_lowercase(), json!(if ours { "reforged" } else { "mine" }));
@@ -101,7 +109,10 @@ pub(crate) struct Twice {
 }
 
 pub(crate) fn twice(root: &Path, maps: &Path) -> Vec<Twice> {
-    let mut rec = None;
+    if !shared(root) {
+        return Vec::new();
+    }
+    let mut rec: Option<serde_json::Map<String, Value>> = None;
     folders_in(&own_dir(maps)).into_iter().filter_map(|ours| {
         let folder = name_of(&ours);
         let mine = maps.join(&folder);
@@ -115,11 +126,44 @@ pub(crate) fn twice(root: &Path, maps: &Path) -> Vec<Twice> {
         } else {
             choice(root, &folder).unwrap_or_else(|| {
                 let rec = rec.get_or_insert_with(|| vaultupdates::map_record(root));
-                crate::mapgen::is_generated(&folder) || rec.keys().any(|k| k.eq_ignore_ascii_case(&folder))
+                crate::mapgen::is_generated(&folder) || rec.keys().any(|k| k.eq_ignore_ascii_case(&folder)) || by_hand(root, &ours, rec)
             })
         };
         Some(Twice { folder, ours, mine, use_ours })
     }).collect()
+}
+
+// (TODO 268) What the launcher itself put in our folder, for a lobby or because the player asked: launcher/state/maps-put.json,
+// { folder in small letters: the hash of its files }. Any other map there, or one with other files since, the player put there
+fn put_file(root: &Path) -> PathBuf {
+    root.join("launcher").join("state").join("maps-put.json")
+}
+
+fn put_list(root: &Path) -> Option<serde_json::Map<String, Value>> {
+    fs::read(put_file(root)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned())
+}
+
+fn write_put(root: &Path, l: serde_json::Map<String, Value>) {
+    let _ = fs::create_dir_all(put_file(root).parent().unwrap());
+    let _ = fs::write(put_file(root), Value::Object(l).to_string());
+}
+
+/// The first start of a launcher that keeps the list: what is in our folder by then counts as put there by the launcher, as before
+pub(crate) fn list_put(root: &Path, maps: &Path) {
+    let _one = hold(&PLACE);
+    if put_list(root).is_none() {
+        let l = folders_in(&own_dir(maps)).into_iter().filter(|p| !crate::mapgen::is_generated(&name_of(p)))
+            .filter_map(|p| Some((name_of(&p).to_lowercase(), json!(files_hash(root, &p)?)))).collect();
+        write_put(root, l);
+    }
+}
+
+fn by_hand(root: &Path, ours: &Path, rec: &serde_json::Map<String, Value>) -> bool {
+    let (Some(l), Some(now)) = (put_list(root), files_hash(root, ours)) else { return false };
+    let folder = name_of(ours);
+    // (one an older launcher fetched after a newer one ran is in the vault's record only)
+    l.get(&folder.to_lowercase()) != Some(&json!(now))
+        && !rec.iter().any(|(k, e)| k.eq_ignore_ascii_case(&own_key(&folder)) && crate::folders::as_recorded(root, ours, e))
 }
 
 /// The maps of our own folder that the starts here use
@@ -130,7 +174,7 @@ pub(crate) fn in_use(root: &Path, maps: &Path) -> Vec<PathBuf> {
 
 /// The copy of this map in use here
 pub(crate) fn picked(root: &Path, maps: &Path, folder: &str) -> Option<PathBuf> {
-    let mut all = copies(maps, folder);
+    let mut all = copies(root, maps, folder);
     if all.len() == 2 {
         let ours = twice(root, maps).iter().find(|t| t.folder.eq_ignore_ascii_case(folder)).map_or(true, |t| t.use_ours);
         all.retain(|c| c.0 == ours);
@@ -140,13 +184,13 @@ pub(crate) fn picked(root: &Path, maps: &Path, folder: &str) -> Option<PathBuf> 
 
 /// The copy with these files
 pub(crate) fn exact(root: &Path, maps: &Path, folder: &str, files: &str) -> Option<PathBuf> {
-    copies(maps, folder).into_iter().map(|c| c.1).find(|p| files_hash(root, p).as_deref() == Some(files))
+    copies(root, maps, folder).into_iter().map(|c| c.1).find(|p| files_hash(root, p).as_deref() == Some(files))
 }
 
 /// This very map of the vault is here, in our folder or the player's
 pub(crate) fn vaults_here(root: &Path, maps: &Path, item: &Value) -> bool {
     let content = str_of(item, "content").to_ascii_lowercase();
-    content.len() == 64 && copies(maps, str_of(item, "folder")).iter().any(|c| crate::modcopies::content(root, &c.1, true).as_deref() == Some(content.as_str()))
+    content.len() == 64 && copies(root, maps, str_of(item, "folder")).iter().any(|c| crate::modcopies::content(root, &c.1, true).as_deref() == Some(content.as_str()))
 }
 
 // ---- what a start finds ----
@@ -220,11 +264,13 @@ fn finds_ours(root: &Path, battle: &Battle, t: &Twice) -> bool {
 }
 
 /// The folders this start finds at /maps: (folder, mount point). None: ours is empty and the player's is mounted whole, as before
-/// there was ours. A folder is mounted whole when all of it is to be found (the game then sees a map added while it runs), else
+/// there was ours. (TODO 268: with the shared folder switched off always a list, which takes that folder's place, nothing of it in it)
+/// A folder is mounted whole when all of it is to be found (the game then sees a map added while it runs), else
 /// folder by folder without the maps whose other copy is meant: two mounted at one place would mix, file by file
 pub(crate) fn mounts(root: &Path, maps: &Path, battle: &Battle) -> Option<Vec<(PathBuf, String)>> {
     let own = own_dir(maps);
-    if folders_in(&own).is_empty() {
+    let shared = shared(root);
+    if shared && folders_in(&own).is_empty() {
         return None;
     }
     let (mut not_ours, mut not_mine) = (Vec::new(), Vec::new());
@@ -233,7 +279,7 @@ pub(crate) fn mounts(root: &Path, maps: &Path, battle: &Battle) -> Option<Vec<(P
     }
     let mut out = Vec::new();
     for (dir, without) in [(maps, not_mine), (own.as_path(), not_ours)] {
-        if !dir.is_dir() {
+        if !dir.is_dir() || (dir == maps && !shared) {
             continue;
         }
         if without.is_empty() {
@@ -250,7 +296,7 @@ pub(crate) fn mounts(root: &Path, maps: &Path, battle: &Battle) -> Option<Vec<(P
 pub(crate) fn paths_text(folders: &[(PathBuf, String)]) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\r', '\n'], ""));
     let list: String = folders.iter().map(|(p, at)| format!("        {{ dir = {}, mountpoint = {} }},\n", q(&p.display().to_string()), q(at))).collect();
-    format!("-- (TODO 253) The maps this start finds: one copy of each, from your maps folder and from {}\ndo\n    local maps = {{\n{}    }}\n    \
+    format!("-- (TODO 253) The maps this start finds: one copy of each, from {} and, while it is used, from the shared maps folder\ndo\n    local maps = {{\n{}    }}\n    \
              local mine = \"My Games\\\\Gas Powered Games\\\\Supreme Commander Forged Alliance\\\\maps\"\n    local insert = table.insert\n    \
              table.insert = function(t, a, b)\n        if b ~= nil then return insert(t, a, b) end\n        \
              if type(a) == 'table' and a.mountpoint == '/maps' and string.sub(tostring(a.dir), -string.len(mine)) == mine then\n            \
@@ -285,7 +331,7 @@ pub(crate) fn unsaid(root: &Path, maps: &Path, setup: &Value) -> Option<(String,
     }
     let battle = Battle::Lobby(folder.clone(), hash);
     let ours = twice(root, maps).iter().find(|t| t.folder.eq_ignore_ascii_case(&folder)).map(|t| finds_ours(root, &battle, t));
-    let at = copies(maps, &folder).into_iter().find(|c| ours.map_or(true, |o| c.0 == o))?.1;
+    let at = copies(root, maps, &folder).into_iter().find(|c| ours.map_or(true, |o| c.0 == o))?.1;
     Some((folder, files_hash(root, &at)?))
 }
 
@@ -302,6 +348,15 @@ pub(crate) fn remember(root: &Path, folder: &str, files: &str, replay: &Path) ->
 }
 
 // ---- a map put in our folder ----
+
+/// (TODO 268) Our folder put in order as the player's used to be (mapfix.rs: a .zip dropped in, a map a folder too deep, a renamed one),
+/// since he puts maps there by hand now. The vault's and the generated ones stay as they are
+pub(crate) fn tidy_own(root: &Path, maps: &Path, game_maps: &Path, cache: &Path) -> crate::mapfix::Tidy {
+    let _one = hold(&PLACE);
+    let rec = vaultupdates::map_record(root);
+    let leave = |f: &str| crate::mapgen::is_generated(f) || rec.keys().any(|k| k.eq_ignore_ascii_case(&own_key(f)));
+    crate::mapfix::tidy(&own_dir(maps), Some(maps), game_maps, &cache.join("map-zips-own.json"), &cache.join("map-unpack"), &leave)
+}
 
 /// The map unpacked at `new` put in our folder, `want` (a hash) checked first. The one of that name there goes: deleted when it is
 /// as the vault gave it or has the new one's files, else kept in "maps-removed". Gives that as a sentence ("" when nothing was kept)
@@ -344,6 +399,11 @@ pub(crate) fn put(root: &Path, maps: &Path, new: &Path, want: &str) -> Result<St
     }
     crate::modcopies::forget_hashes(root, &to);
     vaultupdates::forget_map(root, &own_key(&folder));
+    // (no list yet: list_put makes it, with this one in it)
+    if let (Some(mut l), Some(h)) = (put_list(root), files_hash(root, &to)) {
+        l.insert(folder.to_lowercase(), json!(h));
+        write_put(root, l);
+    }
     Ok(match aside {
         Some((at, true)) => { let _ = fs::remove_dir_all(at); String::new() }
         Some((at, false)) => format!("The map \"{}\" made room for this one in Reforged's maps folder. It is kept: {}", folder, at.display()),
@@ -429,7 +489,7 @@ pub async fn map_contents(app: tauri::State<'_, App>, folders: Vec<String>) -> R
         let mut out = serde_json::Map::new();
         for f in folders {
             let everyones = plain(&f) && (build.join(&f).is_dir() || game.as_ref().map_or(false, |g| g.join(&f).is_dir()));
-            let list = if everyones { Vec::new() } else { copies(&maps, &f) };
+            let list = if everyones { Vec::new() } else { copies(&root, &maps, &f) };
             let use_ours = picked(&root, &maps, &f).map_or(false, |p| p.starts_with(own_dir(&maps)));
             let list: Vec<Value> = list.iter().map(|(ours, p)| json!({ "ours": ours, "files": files_hash(&root, p), "content": crate::modcopies::content(&root, p, true) })).collect();
             out.insert(f, json!({ "copies": list, "ours": use_ours }));
@@ -544,7 +604,7 @@ mod tests {
         // the vault has another one than the host: nothing is put anywhere
         let r = get(&root, &maps, &vault(6, "Big.v0001", "a third one"), &hosts, false).unwrap();
         assert_eq!(r["differs"], true);
-        assert!(copies(&maps, "Big.v0001").len() == 1);
+        assert!(copies(&root, &maps, "Big.v0001").len() == 1);
         // the vault has the host's
         let r = get(&root, &maps, &host, &hosts, false).unwrap();
         assert_eq!(r["aside"], "");

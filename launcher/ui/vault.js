@@ -197,12 +197,12 @@ window.CVault = (() => {
       ${shareFormHtml()}${ownModsHtml()}`;
   }
 
-  const ownCopy = (m) => (m.copies ? m.copies.find((c) => !c.ours) : m);
+  // (TODO 268: one the player put in Reforged's own folder himself is his too; one the vault gave is not)
+  const ownCopy = (m) => { const l = m.copies && m.copies.length ? m.copies : [m]; return l.find((c) => !c.ours) || (window.VaultUpd && VaultUpd.isVaultMod(m) ? null : l[0]); };
   function ownModsHtml() {
     const s = S();
     if (st.share || !signedIn()) return "";
     if (!canShare()) return soonLine();
-    // (TODO 245: the copies in the player's own folder, not those Reforged fetched)
     const own = (s.mods || []).filter((m) => m.removable && !m.builtin && ownCopy(m)).map((m) => Object.assign({}, m, { version: ownCopy(m).version, name: ownCopy(m).name || m.name }));
     return `<details class="more" style="margin:14px 0" open><summary>Share one of your own mods to the vault</summary>
       ${own.length ? `<table class="slots" style="margin-top:10px"><tbody>${own.map((m) => `<tr><td><b data-no-i18n>${esc(m.name)}</b> <span class="faint" style="font-size:12px" data-no-i18n>v${esc(m.version)}${m.author ? " · " + esc(m.author) : ""}</span></td><td style="text-align:right"><button type="button" class="btn ghost tiny" data-cv="sharemod" data-uid="${esc(m.uid)}">Share</button></td></tr>`).join("")}</tbody></table>`
@@ -423,7 +423,7 @@ window.CVault = (() => {
     if (creditMissing(f)) return H.toast("Name the original's author, its licence and a link to its source (or tick that it was made here).", 6000);
     f.busy = true;
     refresh();
-    const r = await Api.cvModShare({ folder: f.folder, author: f.author, permission: f.permission, note: f.note || "", description: f.description || "", licence: f.licence || "", terms: String(info().terms_version), rights: true, credit: creditOf(f) })
+    const r = await Api.cvModShare({ folder: f.folder, ours: !!f.ours, author: f.author, permission: f.permission, note: f.note || "", description: f.description || "", licence: f.licence || "", terms: String(info().terms_version), rights: true, credit: creditOf(f) })
       .catch((e) => ({ ok: false, error: String(e) }));
     f.busy = false;
     if (!r.ok) { refresh(); return H.toast(H.plainError(r.error, "Not shared."), 9000); }
@@ -586,7 +586,7 @@ window.CVault = (() => {
         const m = (S().mods || []).find((x) => x.uid === t.dataset.uid);
         if (!m) return;
         const folder = String((ownCopy(m) || {}).path || m.folder || "").split(/[\\/]/).filter(Boolean).pop() || "";
-        st.share = { uid: m.uid, folder, author: m.author || (S().online && S().online.user) || "", permission: "author", note: "", description: "", licence: "", terms: false, rights: false, busy: false };
+        st.share = { uid: m.uid, folder, ours: !!(ownCopy(m) || {}).ours, author: m.author || (S().online && S().online.user) || "", permission: "author", note: "", description: "", licence: "", terms: false, rights: false, busy: false };
         return refresh();
       }
       case "cancelmod": st.share = null; return refresh();

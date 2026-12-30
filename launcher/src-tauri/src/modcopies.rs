@@ -254,11 +254,13 @@ fn folders_in(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The mod folders this start finds, one for each folder name and each uid. None: our folder is empty and the player's is
-/// mounted whole, as before there was ours. Err: a sentence for the player
+/// mounted whole, as before there was ours. (TODO 268: with the shared folder switched off always a list, empty or not: it takes that
+/// folder's place) Err: a sentence for the player
 pub(crate) fn mounts(base: &Base, battle: &Battle) -> Result<Option<Vec<PathBuf>>, String> {
     let root = &base.root;
     let Ok(mods) = crate::player_mods_folder_of(base) else { return Ok(None) };
     let own = own_dir(&mods);
+    let shared = crate::folders::shared_on(root, "mods"); // (TODO 268)
     let list = crate::player_mods(base);
     let mut first: Vec<(PathBuf, String)> = Vec::new(); // (the battle's mods: folder, name)
     match battle {
@@ -266,6 +268,7 @@ pub(crate) fn mounts(base: &Base, battle: &Battle) -> Result<Option<Vec<PathBuf>
             let mut wrong = Vec::new();
             for w in want {
                 match list.iter().find(|m| str_of(m, "uid") == w.uid) {
+                    None if !crate::folders::off_has(root, "mods", &[w.uid.clone()]).is_empty() => wrong.push(format!("the mod \"{}\" is only in the shared folder, which is switched off (Mod Vault, Installed)", w.name)),
                     None => wrong.push(format!("the mod \"{}\"{} is not here", w.name, if w.version.is_empty() { String::new() } else { format!(" version {}", w.version) })),
                     Some(m) if m["removable"] != json!(true) => {} // (inside the original game's own files)
                     Some(m) => match for_battle(root, m, w) {
@@ -283,7 +286,7 @@ pub(crate) fn mounts(base: &Base, battle: &Battle) -> Result<Option<Vec<PathBuf>
         }
         Battle::Own => first.extend(list.iter().filter(|m| m["enabled"] == json!(true) && m["ui_only"] != json!(true) && m["removable"] == json!(true)).map(|m| (PathBuf::from(str_of(m, "folder")), str_of(m, "name").to_string()))),
     }
-    if folders_in(&own).is_empty() {
+    if shared && folders_in(&own).is_empty() {
         return Ok(None);
     }
     let mut at: HashMap<String, String> = HashMap::new(); // (folder name: whose)
@@ -305,7 +308,7 @@ pub(crate) fn mounts(base: &Base, battle: &Battle) -> Result<Option<Vec<PathBuf>
     let used = list.iter().filter(|m| m["removable"] == json!(true)).map(|m| (m["enabled"] == json!(true), PathBuf::from(str_of(m, "folder"))));
     let mut used: Vec<(bool, PathBuf)> = used.collect();
     used.sort_by_key(|x| !x.0);
-    for p in used.into_iter().map(|x| x.1).chain(folders_in(&own)).chain(folders_in(&mods)) {
+    for p in used.into_iter().map(|x| x.1).chain(folders_in(&own)).chain(if shared { folders_in(&mods) } else { Vec::new() }) {
         let uid = uid_of(&p);
         if at.contains_key(&lower_name(&p)) || (!uid.is_empty() && uids.contains(&uid)) {
             continue;
@@ -323,7 +326,7 @@ pub(crate) fn mounts(base: &Base, battle: &Battle) -> Result<Option<Vec<PathBuf>
 pub(crate) fn paths_text(folders: &[PathBuf]) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\r', '\n'], ""));
     let list: String = folders.iter().map(|p| format!("        {{ dir = {}, mountpoint = {} }},\n", q(&p.display().to_string()), q(&format!("/mods/{}", p.file_name().unwrap_or_default().to_string_lossy())))).collect();
-    format!("-- (TODO 245) The mods this start finds: one copy of each, from your mods folder and from {}\ndo\n    local mods = {{\n{}    }}\n    local insert = table.insert\n    \
+    format!("-- (TODO 245) The mods this start finds: one copy of each, from {} and, while it is used, from the shared mods folder\ndo\n    local mods = {{\n{}    }}\n    local insert = table.insert\n    \
              table.insert = function(t, a, b)\n        if b ~= nil then return insert(t, a, b) end\n        \
              if type(a) == 'table' and a.mountpoint == '/mods' then\n            for _, m in ipairs(mods) do insert(t, m) end\n            mods = {{}}\n            return\n        end\n        \
              return insert(t, a)\n    end\nend\n", OWN, list)

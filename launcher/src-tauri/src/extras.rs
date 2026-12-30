@@ -497,10 +497,8 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
             return Err("That isn't a map folder's name.".into());
         }
         let maps = player_maps().ok_or("Your Documents folder wasn't found.")?;
-        let dir = maps.join(&folder);
-        if !dir.is_dir() {
-            return Err("Only maps in your own maps folder can be shared.".into());
-        }
+        // (TODO 268: the copy in use, in our folder or, while it is used, the shared one)
+        let dir = crate::mapcopies::picked(&root, &maps, &folder).ok_or("Only maps in your own maps folder can be shared.")?;
         // (not one of the original game's: by name, then by the map file's bytes)
         if let Some(game) = find_game(Some(&root)).map(|(d, _)| d.join("maps")) {
             if game.join(&folder).exists() {
@@ -516,17 +514,19 @@ pub async fn vault_map_share(app: tauri::State<'_, App>, folder: String, author:
             }
         }
         // (every file of the folder against the install's own archives, and no program in it)
-        crate::communityvault::check_map_folder(&root, &folder)?;
+        crate::communityvault::check_folder(&root, &dir, "map")?;
         let entry = catalog_entry(&root, &folder).unwrap_or(Value::Null);
-        // (the licence's record, in the map's folder, so it travels with every copy of the zip)
+        // (the licence's record, among the map's files in the zip; the map's own folder is only read, TODO 268)
         let record = crate::mapmaker::licence_file(&folder, author.trim(), &permission, note.trim(), &edits, &crate::mapmaker::now_text());
-        fs::write(dir.join("LICENSE-REFORGED.txt"), record).map_err(|e| format!("The licence file couldn't be written in the map's folder: {}", e))?;
+        let sent = crate::folders::to_send(&root, &dir, &record)?;
         let tmp = root.join("launcher").join("cache").join("vault").join("upload.zip");
         fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&tmp);
         let mut c = Command::new(crate::diag::tar_exe());
-        c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(&maps)).arg(&folder);
-        let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e))?;
+        c.arg("-a").arg("-c").arg("-f").arg(crate::diag::tar_path(&tmp)).arg("-C").arg(crate::diag::tar_path(sent.parent().unwrap())).arg(sent.file_name().unwrap());
+        let o = hidden(&mut c).output().map_err(|e| format!("tar.exe: {}", e));
+        let _ = fs::remove_dir_all(sent.parent().unwrap());
+        let o = o?;
         if !o.status.success() {
             return Err(format!("The map couldn't be zipped: {}", crate::diag::text_of(&o.stderr).trim()));
         }
@@ -558,6 +558,11 @@ fn player_mods_dir(root: &Path) -> Result<PathBuf, String> {
     crate::player_mods_folder(root)
 }
 
+/// (TODO 268) Beside our mods folder: a mod is unpacked or copied there whole, then put in place in one move
+fn mod_staging(own: &Path) -> PathBuf {
+    own.with_file_name("mods-install-partial")
+}
+
 pub(crate) fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("{}: {}", to.display(), e))?;
     for e in fs::read_dir(from).map_err(|e| format!("{}: {}", from.display(), e))?.flatten() {
@@ -571,14 +576,32 @@ pub(crate) fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A mod put in the player's mods folder: a folder with a mod_info.lua, or a .zip of one (its mod_info.lua at its top,
+/// A mod put in Reforged's own mods folder (TODO 268; before, the shared one): a folder with a mod_info.lua, or a .zip of one (its mod_info.lua at its top,
 /// or in the one folder it holds). Nothing already there is written over.
 #[tauri::command]
 pub async fn mod_install(app: tauri::State<'_, App>, path: String) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok((|| {
+    crate::online::off(move || ok(install_mod(&root, &path))).await
+}
+
+fn unzip_mod(zip: &Path, into: &Path) -> Result<(), String> {
+    match crate::mapfix::unzip_exact(zip, into) {
+        Ok(()) => Ok(()),
+        Err(crate::mapfix::Unzip::Bad(e)) => Err(format!("The zip couldn't be unpacked: {}", e)),
+        Err(crate::mapfix::Unzip::Other(_)) => unzip(zip, into), // (stored in a way it doesn't read: tar.exe, as before)
+    }
+}
+
+pub(crate) fn install_mod(root: &Path, path: &str) -> Result<Value, String> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let own = crate::modcopies::own_dir(&player_mods_dir(root)?);
+    let staging = mod_staging(&own);
+    let _ = fs::remove_dir_all(&staging);
+    let done = (|| {
         let src = PathBuf::from(path.trim().trim_matches('"'));
-        let mods = player_mods_dir(&root)?;
+        let mods = staging.clone();
+        fs::create_dir_all(&own).map_err(|e| format!("{}: {}", own.display(), e))?;
         fs::create_dir_all(&mods).map_err(|e| format!("{}: {}", mods.display(), e))?;
         let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let name = if src.is_dir() {
@@ -586,13 +609,11 @@ pub async fn mod_install(app: tauri::State<'_, App>, path: String) -> Result<Val
                 return Err("That folder has no mod_info.lua: it isn't a mod.".into());
             }
             let to = mods.join(src.file_name().ok_or("That folder has no name.")?);
-            if to.exists() {
-                return Err(format!("Your mods folder has {} already.", to.file_name().unwrap().to_string_lossy()));
-            }
             copy_dir(&src, &to)?;
             to.file_name().unwrap().to_string_lossy().to_string()
         } else if src.extension().map_or(false, |e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("scd")) && src.is_file() {
-            let names = zip_names(&src)?;
+            // (our own reader first, as in unzip_mod: tar.exe can't list some zips with Cyrillic names)
+            let names = crate::mapfix::package_names(&src).or_else(|_| zip_names(&src))?;
             if names.iter().any(|n| !safe_entry(n)) {
                 return Err("That zip holds a path that leaves its folder: not unpacked.".into());
             }
@@ -600,66 +621,78 @@ pub async fn mod_install(app: tauri::State<'_, App>, path: String) -> Result<Val
             if infos.iter().any(|n| n.eq_ignore_ascii_case("mod_info.lua")) {
                 // (the mod's files at the zip's top: unpacked into a folder named after the zip)
                 let to = mods.join(&stem);
-                if to.exists() {
-                    return Err(format!("Your mods folder has {} already.", stem));
-                }
-                unzip(&src, &to)?;
+                unzip_mod(&src, &to)?;
                 stem
             } else {
                 let tops: std::collections::BTreeSet<String> = infos.iter().filter(|n| n.split('/').count() == 2).map(|n| n.split('/').next().unwrap().to_string()).collect();
                 let top = match tops.len() {
                     1 => tops.into_iter().next().unwrap(),
                     0 => return Err("That zip has no mod_info.lua: it isn't a mod.".into()),
-                    _ => return Err("That zip holds several mods: unpack it into your mods folder yourself (Mods, Open folder).".into()),
+                    _ => return Err("That zip holds several mods: unpack it into Reforged's mods folder yourself (Mod Vault, Installed, Open mods folder).".into()),
                 };
                 if names.iter().any(|n| !n.starts_with(&format!("{}/", top)) && n != &top) {
                     return Err("That zip holds more than its mod's folder: unpack it yourself.".into());
                 }
-                if mods.join(&top).exists() {
-                    return Err(format!("Your mods folder has {} already.", top));
-                }
-                unzip(&src, &mods)?;
+                unzip_mod(&src, &mods)?;
                 top
             }
         } else {
             return Err("Drop a mod's folder or its .zip.".into());
         };
+        let (uid, _) = crate::vaultmods::installed(&mods, &name).ok_or("That mod's mod_info.lua can't be read.")?;
+        if uid.is_empty() {
+            return Err("That mod's mod_info.lua names no uid: the game can't use it.".into());
+        }
+        if own.join(&name).exists() {
+            return Err(format!("Reforged's mods folder has a folder named {} already.", name));
+        }
+        // (the same mod in another folder: the list takes one of the two and hides the other)
+        if crate::modcopies::own_has(&player_mods_dir(root)?, &uid) {
+            return Err("Reforged's mods folder has that mod already, in another folder: remove it first.".into());
+        }
+        crate::modcopies::put(root, &mods.join(&name), None)?;
         Ok(json!({ "folder": name }))
-    })()))
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    done
 }
 
-/// A mod in the player's mods folder taken out of it (moved to mods-removed beside it, so nothing is lost), and off.
+/// A mod in Reforged's own mods folder taken out of it (moved to mods-removed beside it, so nothing is lost), and off. One that is
+/// only in the shared folder stays there (TODO 268), unless an earlier launcher put it there and it is as it came (TODO 273)
 #[tauri::command]
 pub async fn mod_remove(app: tauri::State<'_, App>, uid: String) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok((|| {
-        let mods = player_mods_dir(&root)?;
-        let found = crate::player_mods(&crate::mods_base(&root)).into_iter().find(|m| str_of(m, "uid") == uid).ok_or("That mod isn't installed.")?;
-        let folder = PathBuf::from(str_of(&found, "folder"));
-        let own = crate::modcopies::own_dir(&mods);
-        let ours = folder.parent() == Some(own.as_path());
-        if !folder.is_dir() || !(ours || folder.parent() == Some(mods.as_path())) {
-            return Err("Only mods in your own mods folder can be removed here.".into());
+    crate::online::off(move || ok(player_mods_dir(&root).and_then(|mods| remove_mod(&crate::mods_base(&root), &mods, &uid)))).await
+}
+
+pub(crate) fn remove_mod(base: &crate::Base, mods: &Path, uid: &str) -> Result<Value, String> {
+    let root = base.root.as_path();
+    let found = crate::player_mods(base).into_iter().find(|m| str_of(m, "uid") == uid).ok_or("That mod isn't installed.")?;
+    let own = crate::modcopies::own_dir(mods);
+    let copy = |ours: bool| found["copies"].as_array().into_iter().flatten().find(|c| c["ours"] == json!(ours)).map(|c| PathBuf::from(str_of(c, "path")));
+    let name = |f: &Path| f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let _one = crate::modcopies::placing();
+    let folder = match copy(true).filter(|f| f.is_dir() && f.parent() == Some(own.as_path())) {
+        Some(f) => f,
+        None => {
+            let f = copy(false).filter(|f| f.is_dir() && f.parent() == Some(mods)).ok_or("Only mods in your own mods folder can be removed here.")?;
+            crate::folders::may_remove(root, "mods", mods, &name(&f))?;
+            f
         }
-        let aside = mods.parent().unwrap().join("mods-removed");
-        fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
-        let to = aside.join(format!("{}-{}", folder.file_name().unwrap().to_string_lossy(), crate::stamp()));
-        sc64_online::place::rename(&folder, &to).map_err(|e| format!("It couldn't be moved (is the game running?): {}", e))?;
-        if ours {
-            crate::vaultmods::forget_install(&root, &crate::vaultmods::own_key(&folder.file_name().unwrap().to_string_lossy()));
-        }
-        // (TODO 245: the other copy of it is still here, and stays on or off as it was)
-        if found["copies"].as_array().map_or(0, |l| l.len()) > 1 {
-            return Ok(json!({ "moved_to": to.display().to_string() }));
-        }
+    };
+    let ours = folder.parent() == Some(own.as_path());
+    let to = crate::folders::keep_aside(&folder, &mods.with_file_name("mods-removed"))?;
+    crate::vaultmods::forget_install(root, &if ours { crate::vaultmods::own_key(&name(&folder)) } else { name(&folder) });
+    // (TODO 245: the other copy of it is still here, and stays on or off as it was)
+    if found["copies"].as_array().map_or(0, |l| l.len()) < 2 {
         // (and off: out of the launcher's list of the player's sim mods)
-        let mut s = crate::read_settings(&root);
+        let mut s = crate::read_settings(root);
         if let Some(list) = s.get_mut("mods").and_then(Value::as_array_mut) {
-            list.retain(|u| u.as_str() != Some(uid.as_str()));
-            let _ = fs::write(crate::settings_file(&root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default());
+            list.retain(|u| u.as_str() != Some(uid));
+            let _ = fs::write(crate::settings_file(root), serde_json::to_string_pretty(&Value::Object(s)).unwrap_or_default());
         }
-        Ok(json!({ "moved_to": to.display().to_string() }))
-    })()))
+    }
+    Ok(json!({ "moved_to": to.display().to_string() }))
 }
 
 // --- Rehost: a replay's setup ---
