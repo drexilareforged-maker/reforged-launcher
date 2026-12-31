@@ -195,6 +195,7 @@ window.Api = (() => {
     onlineSettings: () => invoke("online_settings"),  // (replays1: the account's sharing choice, server 0.8.1)
     onlineSettingsSet: (shareReplays) => invoke("online_settings_set", { shareReplays: !!shareReplays }),
     onlineFlagSet: (country) => invoke("online_settings_set", { country }),  // (the flag beside one's name: two letters, "" for none; server 0.9.4)
+    onlineLookSet: (avatar, emblem) => invoke("online_settings_set", { avatar, emblem }),  // (names of ui/avatars.js, "" for none; a server that has them says so)
     windowsCountry: () => invoke("windows_country"),  // (Windows' own region setting, only to offer that flag first)
     onlineReplayAbout: (id) => invoke("online_replay_about", { id }),  // (what a replay's file says of its game; server 0.9.4)
     onlineReport: (name, reason) => invoke("online_report", { name, reason }),
@@ -237,12 +238,21 @@ window.Api = (() => {
     vaultMapRecord: () => invoke("vault_map_record"),
     // rsurv1 (0.23.0, src-tauri/src/survival.rs): the Reforged Survival tab: the server's seed, boards and the player's own results,
     // the games started from the tab and their results, a Ranked result sent with its replay, a kept run's replay fetched
-    survivalGet: (what, scope, week) => invoke("survival_get", { what, scope: scope || null, week: week == null ? null : week }),
+    survivalGet: (what, scope, week, table) => invoke("survival_get", { what, scope: scope || null, week: week == null ? null : week, table: table == null ? null : table }),
     survivalLaunched: (o) => invoke("survival_launched", o),
     survivalState: () => invoke("survival_state"),
     survivalForget: (id) => invoke("survival_forget", { id }),
     survivalSend: (id) => invoke("survival_send", { id }),
     survivalReplayGet: (id, engine) => invoke("survival_replay_get", { id, engine }),
+    campaignMaps: () => invoke("campaign_maps"),  // (TODO 265: the missions' pictures, of the player's own install)
+    // (src-tauri/src/campaign.rs) the campaign's missions: their times, sent with the replay, and the boards
+    campaignGet: (what, mission, difficulty, scope) => invoke("campaign_get", { what, mission: mission || null, difficulty: difficulty || null, scope: scope || null }),
+    campaignLaunched: (log, build) => invoke("campaign_launched", { log, build: build || null }),
+    campaignState: () => invoke("campaign_state"),
+    campaignForget: (id) => invoke("campaign_forget", { id }),
+    campaignSend: (id) => invoke("campaign_send", { id }),
+    campaignRemove: (run) => invoke("campaign_remove", { run }),
+    campaignReplayGet: (id, engine) => invoke("campaign_replay_get", { id, engine }),
     modsHidden: () => invoke("mods_hidden"),
     replaySetup: (file) => invoke("replay_setup", { file }),
     discordState: () => invoke("discord_state"),
@@ -282,6 +292,7 @@ window.Api = (() => {
     // [unitdb] 0.23.13 (src-tauri/src/unitdb.rs): every unit with its numbers in both games, made by the installed game
     unitTable: (engine) => invoke("unit_table", { engine }),
     hotkeysRead: () => invoke("hotkeys_read"),
+    gameRunning: () => invoke("game_running"),  // (TODO 302: the notification sounds are silent while a game runs)
     hotkeysSave: (edits) => invoke("hotkeys_save", { edits }),
     // text of a file the player chose (read on the page), or null for the other client's default file; read as data only
     keyImportPreview: (text) => invoke("keyimport_preview", { text: text == null ? null : String(text) }),
@@ -441,8 +452,13 @@ window.Session = (() => {
     const build = +((/ui-(\d+)/.exec(lobby.version || "") || [0, 0])[1]);
     // (M28's seat then: that, or in Vanilla the game's Adaptive)
     const older = (key) => (window.M28.is(key) && (s.options || {}).ReforgedMode === "vanilla" ? "adaptive" : "reforged_advanced");
-    const options = Object.assign(Object.fromEntries(D.options.filter((o) => !o.skirmishOnly).map((o) => [o.key, o.def])), s.options || {});
+    // (TODO 265: a campaign mission's lobby has no game options but its own three, server/src/mission.rs; the mission brings its rules)
+    const options = lobby.campaign === true ? Object.assign({ UnitCap: "500", GameSpeed: "adjustable", SC64AITakeover: "teammate" }, s.options || {})
+      : Object.assign(Object.fromEntries(D.options.filter((o) => !o.skirmishOnly).map((o) => [o.key, o.def])), s.options || {});
     D.options.forEach((o) => { if (o.skirmishOnly) delete options[o.key]; });
+    // (0.23.22, TODO 300) ... but for the cheats its host switched on in it, by the server's word on the lobby: the word every
+    // member's launcher starts its own game by (online/src/session.rs cheats_told)
+    if (lobby.cheats === true) options.CheatsEnabled = "true";
     return {
       map: s.map,
       build,

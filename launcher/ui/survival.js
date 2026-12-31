@@ -10,6 +10,9 @@
 // Needs: server 0.8.0 for the seed and the boards (an older server answers 404: "not available yet", and Practice still works); a signed-in
 // account for Ranked only; the game build that has the mode (SINCE). app.js gives this file its hooks once (Survival.init); i18n.js puts ru.json's
 // words in place of the English ones written here (WORDS and PATTERNS list them).
+// The wave tables (2026-12-30, game build ui-110): 1 = the old waves, 2 = the new ones (the next wave comes by the clock). The server says which one
+// this week's Ranked is played on (none said: the old ones); Practice has a choice from ui-110 on, the new ones unless picked otherwise. The boards
+// never mix them: in a week on the new waves there is a third board, "All time, old waves".
 window.Survival = (() => {
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   let H = null;   // hooks: { S, Api, toast, render, plainError, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, refreshMaps, loc, defaultColors }
@@ -17,6 +20,8 @@ window.Survival = (() => {
   const MAP = "reforged_survival_crater"; // the map's name in the vault, without its version
   const KEY_FACTION = "sc64.rsurv.faction";
   const KEY_COLOUR = "sc64.rsurv.colour"; // [surv47] (a player: his icons were hard to see on blue ground)
+  const TABLES_SINCE = 110;               // the first game build that has the new waves
+  const KEY_WAVES = "sc64.rsurv.waves";   // Practice's waves: "old", else the new ones
   const KEY_PRACTICE = "sc64.rsurv.practice";  // (0.23.1: the Practice difficulty last started on this tab; the footer Play uses it)
 
   const st = {
@@ -24,10 +29,11 @@ window.Survival = (() => {
     seedAt: 0,           // when it was read (ms), for the clock
     seedError: "",       // why there is none (the server's words)
     unavailable: false,  // the server has no such routes (older than 0.8.0)
-    boards: { week: null, all: null },
-    boardError: { week: "", all: "" }, meError: "",
+    boards: { week: null, all: null, old: null },
+    boardError: { week: "", all: "", old: "" }, meError: "",
     me: null,
     tab: "week",
+    rules: 0,            // "How it plays": the wave table picked there (0: this week's)
     runs: [],            // the games started here: the program's records, newest first
     running: false,      // a game of this copy runs now
     loaded: false, loading: false,
@@ -73,8 +79,22 @@ window.Survival = (() => {
     "Opening the replay…", "Fetching the replay…", "Install the map to watch it.",
     "Play Survival", "Get the map", "Reforged Survival needs its map",
     "Your run", "Best this week", "Best of all time", "Last Ranked run", "The game server can't be reached. Try again in a moment.",
+    "Waves", "New waves", "Old waves", "All time, old waves", "Best of all time, old waves", "Ranked can't be paused.",
+    "This week is still played on the old waves. The new ones start on Monday.",
+    "Build while the dome is up. After four minutes it drops and the first wave comes out of the dark.",
+    "The waves come by the clock, whether the last one is dead or not. The pauses get shorter every round until there are none (Hard: from round 10, Ranked: 12, Easy: 18).",
+    "Destroy every enemy before the next wave and the dome comes back until then. Otherwise it stays down and your buildings outside its new edge are lost.",
+    "From round 8 on nobody can tell what comes: mixed factions, land and air, any experimental, and special waves. Every game is different; in Ranked everybody has the same waves for a week.",
+    "In a long game the enemy builds heavy artillery and missile launchers. You are told where and when they fire. Destroy them, or use shields and strategic missile defence. While one stands the dome stays open.",
+    "The run ends when your commander dies. Rank: most rounds, then the longest time, then the score.",
+  ];
+  // The server's sentences about the waves (server/src/survival.rs): these are translated too
+  const SERVER_WORDS = [
+    "This week's Ranked is played on new waves. Update the launcher and the game first (game build ui-110 or later).",
+    "That run was played on other waves than this week's.",
   ];
   const PATTERNS = [
+    "This week's Ranked needs game build ui-{#n} or later. Update the game first.",
     "Needs game build ui-{#n} or later. This copy has {x}.", "{#n} rounds", "{#n} round", "Week {#n}", "Seed {#n}", "{#n} players", "{#n} player",
     "Could not start it: {x}", "{x} survived {#n} rounds", "This week: place {#n}", "All time: place {#n}", "Place {#n} of {#m}", "{#n} rounds in {x}",
     "Round {#n}", "{#n} points",
@@ -107,9 +127,14 @@ window.Survival = (() => {
   const setColour = (n) => { try { localStorage.setItem(KEY_COLOUR, String(n)); } catch { /* private mode */ } };
   const lastPractice = () => { try { return localStorage.getItem(KEY_PRACTICE) === "hard" ? "hard" : "easy"; } catch { return "easy"; } };
   const setPractice = (m) => { try { localStorage.setItem(KEY_PRACTICE, m === "hard" ? "hard" : "easy"); } catch { /* private mode */ } };
+  const hasTables = () => H.buildNo() >= TABLES_SINCE;
+  const waves = () => { try { return localStorage.getItem(KEY_WAVES) === "old" ? 1 : 2; } catch { return 2; } };
+  const setWaves = (n) => { try { localStorage.setItem(KEY_WAVES, n === 1 ? "old" : "new"); } catch { /* private mode */ } };
+  const weekTable = () => (st.seed && st.seed.table) || 1;
+  const wavesName = (n) => (n === 2 ? "New waves" : "Old waves");
   const FACTIONS = [[0, "Random"], [1, "UEF"], [2, "Aeon"], [3, "Cybran"], [4, "Seraphim"]];
   // (an error as the page shows it: a server out of reach said so, in the page's own words (no problem window opens by itself); the server's own refusal kept as it came)
-  const errLine = (e) => (!e || /^RF-\d{3}\|/.test(String(e)) || RF.isNet(e) ? T("The game server can't be reached. Try again in a moment.") : `<span data-no-i18n>${esc(e)}</span>`);
+  const errLine = (e) => (!e || /^RF-\d{3}\|/.test(String(e)) || RF.isNet(e) ? T("The game server can't be reached. Try again in a moment.") : SERVER_WORDS.includes(String(e)) ? T(e) : `<span data-no-i18n>${esc(e)}</span>`);
   const pending = () => st.runs.some((r) => r.status === "playing" || r.status === "result" || (r.status === "failed" && !r.final));
 
   // ---- asking ----
@@ -120,7 +145,7 @@ window.Survival = (() => {
   };
   async function loadServer() {
     if (!H.Api.survivalGet) return;
-    if (!signedIn()) { st.seed = null; st.me = null; st.boards = { week: null, all: null }; st.seedError = ""; return; }
+    if (!signedIn()) { st.seed = null; st.me = null; st.boards = { week: null, all: null, old: null }; st.seedError = ""; return; }
     const [seed, week, all, mine] = await Promise.all([
       H.Api.survivalGet("seed").catch((e) => ({ ok: false, error: String(e) })),
       H.Api.survivalGet("board", "week").catch((e) => ({ ok: false, error: String(e) })),
@@ -132,12 +157,16 @@ window.Survival = (() => {
     if (a.ok) { st.seed = a.v; st.seedAt = Date.now(); st.seedError = ""; } else { st.seed = null; st.seedError = st.unavailable ? "" : a.error; }
     // (each board, and the player's own results, by itself: one that did not come stayed at "Loading…" when the other had)
     const why = (x) => (x.ok || st.unavailable ? "" : x.error);
-    st.boardError = { week: why(b), all: why(c) };
+    // (a week on the new waves: the old ones' all-time board beside)
+    const o = a.ok && a.v.table === 2 ? answerOf(await H.Api.survivalGet("board", "all", null, 1).catch((e) => ({ ok: false, error: String(e) }))) : null;
+    st.boardError = { week: why(b), all: why(c), old: o ? why(o) : "" };
     st.meError = why(d);
     if (b.ok) st.boards.week = b.v;
     if (c.ok) st.boards.all = c.v;
+    if (!o) st.boards.old = null;
+    else if (o.ok) st.boards.old = o.v;
     if (d.ok) st.me = d.v;
-    if (st.unavailable) { st.boards = { week: null, all: null }; st.me = null; }
+    if (st.unavailable) { st.boards = { week: null, all: null, old: null }; st.me = null; }
   }
   async function loadState() {
     if (!H.Api.survivalState) return [];
@@ -217,6 +246,8 @@ window.Survival = (() => {
       if (!signedIn()) return "Ranked needs a sign-in: it gets this week's seed from the server and sends your result. Practice works without one.";
       if (st.unavailable) return "This server has no Reforged Survival boards yet (it needs server 0.8.0). Practice works; Ranked and the boards come with the server's update.";
       if (!st.seed) return st.seedError ? "The game server can't be reached. Practice works; Ranked needs it for this week's seed." : "Ranked can't start without this week's seed.";
+      const need = st.seed.min_build || TABLES_SINCE;
+      if (weekTable() === 2 && H.buildNo() < need) return ["This week's Ranked needs game build ui-{#n} or later. Update the game first.", { n: need }];
     }
     return "";
   }
@@ -234,6 +265,8 @@ window.Survival = (() => {
       ReforgedMode: "reforged", ReforgedRSurvival: "on", ReforgedRSurvivalMode: mode, ReforgedRSurvivalSeed: seed,
       Victory: "demoralization", CheatsEnabled: "false", UnitCap: "1000",
     });
+    // (an older game knows no other waves than the old ones, and no such option)
+    if (hasTables()) options.ReforgedRSurvivalTable = String(mode === "ranked" ? weekTable() : waves());
     delete options.RestrictedCategories;
     const mine = colour(), theirs = colourList().find((c) => c !== mine);
     const slots = [
@@ -327,16 +360,17 @@ window.Survival = (() => {
         ${colourRow}
         <div class="rs-mode"><div class="rs-mode-head"><b>${T("Weekly challenge")}</b><span class="tag mag">${T("Ranked")}</span></div>
           <p class="muted">${T("Everyone plays the same waves this week: the same seed, any faction. Your result goes on the boards with its replay.")}</p>
-          ${facts}<p class="faint rs-small">${T("A new seed every Monday at 00:00 UTC.")}</p>
+          ${facts}<p class="faint rs-small">${T("A new seed every Monday at 00:00 UTC.")}</p>${seed && weekTable() === 1 && seed.table_from === seed.week + 1 ? note("This week is still played on the old waves. The new ones start on Monday.") : ""}
           <div class="rs-row"><button type="button" class="btn mag big" data-rs="play" data-mode="ranked" ${rankedWhy || st.busy ? "disabled" : ""}>${T("Play Ranked")}</button>
             ${!signedIn() && configured() ? `<button type="button" class="btn" data-rs="signin">${T("Sign in")}</button>` : ""}</div>
           ${offer ? note(rankedWhy, "warn") : ""}${server}</div>
         <div class="rs-mode"><div class="rs-mode-head"><b>${T("Practice")}</b><span class="tag">${T("Easy")}</span><span class="tag">${T("Hard")}</span></div>
-          <p class="muted">${T("Not ranked and nothing is sent. The waves follow how you are doing: softer on Easy, harder on Hard. Strategic missiles are allowed.")}</p>
+          <p class="muted">${T("Not ranked and nothing is sent. The waves follow how you are doing: softer on Easy, harder on Hard. Strategic missiles are allowed.")}</p>${hasTables() ? `
+          <div class="rs-fac"><span class="lbl">${T("Waves")}</span><div class="seg" id="rsWaves">${[2, 1].map((n) => `<button type="button" data-rs="waves" data-n="${n}" class="${waves() === n ? "on" : ""}">${T(wavesName(n))}</button>`).join("")}</div></div>` : ""}
           <div class="rs-row"><button type="button" class="btn primary" data-rs="play" data-mode="easy" ${practiceWhy || st.busy ? "disabled" : ""}>${T("Easy")}</button>
             <button type="button" class="btn" data-rs="play" data-mode="hard" ${practiceWhy || st.busy ? "disabled" : ""}>${T("Hard")}</button></div>
           ${practiceWhy ? note(practiceWhy, "warn") : ""}</div>
-        <p class="faint rs-small rs-timer" data-rs-timer>${T("Every wave has a time limit; when it runs out the dome closes and what is left of the wave is destroyed. Ranked can't be paused.")}</p>
+        <p class="faint rs-small rs-timer" data-rs-timer>${T(rulesTable() === 2 ? "Ranked can't be paused." : "Every wave has a time limit; when it runs out the dome closes and what is left of the wave is destroyed. Ranked can't be paused.")}</p>
         ${getMap}${startingNote}${st.startError ? note(["Could not start it: {x}", { x: st.startError }], "bad") : ""}
       </div></div>`;
   }
@@ -378,9 +412,10 @@ window.Survival = (() => {
     return `<tr class="${own ? "rs-own" : ""}" data-rs-row="${esc(e.rank)}"><td class="spot">${esc(e.rank)}</td><td>${H.nameIn(e.name)}${own ? ` <span class="tag mag">${T("You")}</span>` : ""}${checkTag(e)}</td><td class="rs-r" data-no-i18n>${esc(e.rounds)}</td><td class="rs-r" data-no-i18n>${esc(fmtTime(e.seconds))}</td><td class="rs-r" data-no-i18n>${esc(e.score)}</td><td class="rs-r">${watch}</td></tr>`;
   };
   function boardPanel() {
-    const key = st.tab === "all" ? "all" : "week";
+    const two = weekTable() === 2;
+    const key = st.tab === "all" || (st.tab === "old" && two) ? st.tab : "week";
     const b = st.boards[key];
-    const tabs = `<div class="seg" id="rsTabs"><button type="button" data-rs="tab" data-tab="week" class="${key === "week" ? "on" : ""}">${T("This week")}</button><button type="button" data-rs="tab" data-tab="all" class="${key === "all" ? "on" : ""}">${T("All time")}</button></div>`;
+    const tabs = `<div class="seg" id="rsTabs"><button type="button" data-rs="tab" data-tab="week" class="${key === "week" ? "on" : ""}">${T("This week")}</button><button type="button" data-rs="tab" data-tab="all" class="${key === "all" ? "on" : ""}">${T("All time")}</button>${two ? `<button type="button" data-rs="tab" data-tab="old" class="${key === "old" ? "on" : ""}">${T("All time, old waves")}</button>` : ""}</div>`;
     let body;
     if (!signedIn()) body = `<div class="list-state" data-liststate="empty"><b>${T(configured() ? "Sign in" : "Ranked needs the game server. This copy has none set up. Practice works.")}</b>${configured() ? `<span>${T("Ranked needs a sign-in: it gets this week's seed from the server and sends your result. Practice works without one.")}</span><button type="button" class="btn tiny" data-rs="signin">${T("Sign in")}</button>` : ""}</div>`;
     else if (st.unavailable) body = `<div class="list-state" data-liststate="unavailable"><b>${T("This server has no Reforged Survival boards yet (it needs server 0.8.0). Practice works; Ranked and the boards come with the server's update.")}</b></div>`;
@@ -391,7 +426,7 @@ window.Survival = (() => {
       const mine = b.mine;
       const inList = mine && list.some((e) => e.rank === mine.rank && e.name === mine.name);
       const rows = list.map(entryHtml).join("") + (mine && !inList ? `<tr class="rs-gap"><td colspan="6">…</td></tr>${entryHtml(mine)}` : "");
-      const head = `<div class="rs-boardhead">${key === "week" && b.week != null ? `<span class="tag accent">${T("Week")} <b data-no-i18n>${esc(b.week)}</b></span>` : ""}${key === "week" && b.seed ? `<span class="tag mag">${T("Seed")} <b data-no-i18n>${esc(b.seed)}</b></span>` : ""}<span class="tag"><b data-no-i18n>${esc(b.total || 0)}</b> ${T("Players")}</span></div>`;
+      const head = `<div class="rs-boardhead">${key === "week" && b.week != null ? `<span class="tag accent">${T("Week")} <b data-no-i18n>${esc(b.week)}</b></span>` : ""}${key === "week" && b.seed ? `<span class="tag mag">${T("Seed")} <b data-no-i18n>${esc(b.seed)}</b></span>` : ""}${b.table ? `<span class="tag" data-rs-waves="${esc(b.table)}">${T(wavesName(b.table))}</span>` : ""}<span class="tag"><b data-no-i18n>${esc(b.total || 0)}</b> ${T("Players")}</span></div>`;
       body = `${head}${list.length ? `<table class="slots rs-board" data-rs-board="${key}"><thead><tr><th>#</th><th>${T("Player")}</th><th class="rs-r">${T("Rounds")}</th><th class="rs-r">${T("Time")}</th><th class="rs-r">${T("Score")}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
         : `<p class="faint">${T(key === "week" ? "Nobody has a run yet this week." : "Nobody has a run yet.")}</p>`}`;
     }
@@ -402,16 +437,29 @@ window.Survival = (() => {
     const line = (label, e) => `<div class="rs-bestline" data-rs-best="${esc(label)}"><span class="lbl">${T(label)}</span>${e ? `<b data-no-i18n>#${esc(e.rank)}</b><span data-no-i18n>${esc(e.rounds)}</span> <span>${T("Rounds")}</span> <span data-no-i18n>${esc(fmtTime(e.seconds))}</span> <span data-no-i18n>${esc(e.score)}</span> <span>${T("Score")}</span>` : `<span class="faint">-</span>`}</div>`;
     const m = st.me;
     const body = !signedIn() || st.unavailable ? `<p class="faint">${T("Nothing yet. Play a Ranked run.")}</p>`
-      : m ? line("Best this week", m.best_week) + line("Best of all time", m.best_all) : `<p class="faint">${st.meError ? errLine(st.meError) : T("Loading…")}</p>`;
+      : m ? line("Best this week", m.best_week) + line("Best of all time", m.best_all) + (m.best_all_old !== undefined ? line("Best of all time, old waves", m.best_all_old) : "") : `<p class="faint">${st.meError ? errLine(st.meError) : T("Loading…")}</p>`;
     return `<div class="panel"><div class="panel-head"><span class="panel-title">${T("Your best")}</span></div><div class="panel-body">${body}</div></div>`;
   }
+  // The waves "How it plays" (and the line under the play buttons) speak of: the ones picked there, else this week's, else what the game plays by default
+  const rulesTable = () => (hasTables() && st.rules) || (st.seed ? weekTable() : hasTables() ? 2 : 1);
   function rulesPanel() {
-    return `<div class="panel"><div class="panel-head"><span class="panel-title">${T("How it plays")}</span></div><div class="panel-body rs-rules">${dome}<ol>
-      <li>${T("You start in the middle of a dark map under a dome, with four mass extractors.")}</li>
-      <li>${T("Build while the dome is up. When it drops, a wave comes out of the dark from every side.")}</li>
+    const now = rulesTable();
+    const pick = hasTables() ? `<div class="seg" id="rsRules">${[2, 1].map((n) => `<button type="button" data-rs="rules" data-n="${n}" class="${now === n ? "on" : ""}">${T(wavesName(n))}</button>`).join("")}</div>` : "";
+    const outside = `<li>${T("Anything still outside the dome when it closes is destroyed. The Recall button sends your units home.")}</li>`;
+    const wave = now === 2 ? `<li>${T("Build while the dome is up. After four minutes it drops and the first wave comes out of the dark.")}</li>
+      <li>${T("The waves come by the clock, whether the last one is dead or not. The pauses get shorter every round until there are none (Hard: from round 10, Ranked: 12, Easy: 18).")}</li>
+      <li>${T("Destroy every enemy before the next wave and the dome comes back until then. Otherwise it stays down and your buildings outside its new edge are lost.")}</li>
+      ${outside}
+      <li>${T("From round 8 on nobody can tell what comes: mixed factions, land and air, any experimental, and special waves. Every game is different; in Ranked everybody has the same waves for a week.")}</li>
+      <li>${T("In a long game the enemy builds heavy artillery and missile launchers. You are told where and when they fire. Destroy them, or use shields and strategic missile defence. While one stands the dome stays open.")}</li>
+      <li>${T("The run ends when your commander dies. Rank: most rounds, then the longest time, then the score.")}</li>`
+      : `<li>${T("Build while the dome is up. When it drops, a wave comes out of the dark from every side.")}</li>
       <li>${T("Destroy every enemy and the dome comes back a little bigger, taking in 1 to 4 more mass points.")}</li>
-      <li>${T("Anything still outside the dome when it closes is destroyed. The Recall button sends your units home.")}</li>
-      <li>${T("The run ends when your commander dies. Rank: most rounds, then the shortest time, then the score.")}</li>
+      ${outside}
+      <li>${T("The run ends when your commander dies. Rank: most rounds, then the shortest time, then the score.")}</li>`;
+    return `<div class="panel"><div class="panel-head"><span class="panel-title">${T("How it plays")}</span>${pick}</div><div class="panel-body rs-rules">${dome}<ol>
+      <li>${T("You start in the middle of a dark map under a dome, with four mass extractors.")}</li>
+      ${wave}
       <li>${T("You can't build radar, sonar, map-revealing buildings, the Paragon, tier 2 and 3 mass fabricators or the biggest guns; in Ranked no nuke launchers either.")}</li></ol>
       <p class="faint">${T("With friends: host an online or LAN game as usual and pick a survival map.")}</p></div></div>`;  // (0.23.8, TODO 69)
   }
@@ -432,7 +480,9 @@ window.Survival = (() => {
     else if (a === "getmap") installMap();
     else if (a === "faction") { setFaction(+t.dataset.n); H.render(); }
     else if (a === "colour") { setColour(+t.dataset.n); H.render(); }
-    else if (a === "tab") { st.tab = t.dataset.tab === "all" ? "all" : "week"; H.render(); }
+    else if (a === "tab") { st.tab = ["all", "old"].includes(t.dataset.tab) ? t.dataset.tab : "week"; H.render(); }
+    else if (a === "waves") { setWaves(+t.dataset.n); H.render(); }
+    else if (a === "rules") { st.rules = +t.dataset.n; H.render(); }
     else if (a === "refresh") refresh(false);
     else if (a === "signin") H.go("multiplayer");
     else if (a === "watch") watch(+t.dataset.run);
@@ -446,5 +496,5 @@ window.Survival = (() => {
     document.addEventListener("click", (e) => { if (onClick(e)) e.stopPropagation(); }, true);
     boot();
   }
-  return { init, view, enter, refresh, WORDS, PATTERNS, SINCE, state: st, crater, blocked, faction, dock };
+  return { init, view, enter, refresh, WORDS, SERVER_WORDS, PATTERNS, SINCE, state: st, crater, blocked, faction, dock };
 })();

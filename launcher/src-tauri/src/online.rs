@@ -449,7 +449,7 @@ pub(crate) fn signed_call(root: &Path, method: &str, path: &str, body: Option<&V
 #[tauri::command]
 pub async fn online_lobbies(app: tauri::State<'_, App>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    off(move || ok(signed_call(&root, "GET", "/api/v1/lobbies?auto=1", None))).await  // (0.23.13: with the lobbies that start by themselves)
+    off(move || ok(signed_call(&root, "GET", "/api/v1/lobbies?auto=1&campaign=1", None))).await  // (0.23.13: with the lobbies that start by themselves; TODO 265: and the campaign missions')
 }
 
 /// (launcher 0.17) One open lobby's starts, options and mods, for the games list's details pane (server 0.7.1's
@@ -757,6 +757,8 @@ fn watch_lobby(root: PathBuf, online: Online, id: u64, mut after: u64, me: i64, 
                         },
                         // (TODO 254, server 0.9.8: a generated map nobody there could make)
                         "newmap" => chat_line(&mut s, "info", "", "This generated map couldn't be made: the lobby has another one now."),
+                        // (TODO 307, server 0.9.9)
+                        "mapvote" => chat_line(&mut s, "info", "", "The players voted for another map: the lobby has a new one now."),
                         "launch" => {
                             launch = true;
                             chat_line(&mut s, "info", "", if auto { "The game begins: starting it…" } else { "The host launched the game: starting it…" });
@@ -1149,10 +1151,26 @@ pub async fn online_host(app: tauri::State<'_, App>, online: tauri::State<'_, On
         }
         let body = json!({ "name": str_of(&config, "name"), "map": map, "locked": config["locked"].as_bool().unwrap_or(false),
                            "max_players": config["spots"].as_u64().unwrap_or(8), "version": game_version(&root), "mode": 2,
-                           "setup": config["setup"], "faction": config["faction"].as_u64().unwrap_or(1) });
+                           "setup": config["setup"], "faction": config["faction"].as_u64().unwrap_or(1),
+                           "campaign": config["campaign"] == true, "launcher": env!("CARGO_PKG_VERSION") });
         let answer = signed_call(&root, "POST", "/api/v1/lobbies", Some(&body))?;
+        if config["campaign"] == true {
+            mission_lobby(&root, &answer)?;
+        }
         enter(&root, &online, &answer, game)
     })()))
+}
+
+/// (TODO 265) A campaign mission's lobby, asked for: a server that does not know them makes an ordinary one of it, which would
+/// start the mission wrongly. It is left again, and said.
+fn mission_lobby(root: &Path, answer: &Value) -> Result<(), String> {
+    if answer["lobby"]["campaign"] == true {
+        return Ok(());
+    }
+    if let Some(id) = answer["lobby"]["id"].as_u64() {
+        let _ = signed_call(root, "POST", &format!("/api/v1/lobbies/{}/leave", id), None);
+    }
+    Err("This server can't host campaign missions yet. They come with the server's update.".into())
 }
 
 /// A saved online game resumed (task F): config { file (the save), name, locked, engine, fullscreen, size }. Its seats
@@ -1186,8 +1204,11 @@ pub async fn online_resume(app: tauri::State<'_, App>, online: tauri::State<'_, 
         let title = str_of(&config, "name").trim().to_string();
         let title = if title.is_empty() { format!("{} (resumed)", side["lobby"].as_str().unwrap_or("Online game")) } else { title };
         let body = json!({ "name": title, "map": side["map"], "locked": config["locked"].as_bool().unwrap_or(true), "version": build, "mode": 2,
-                           "max_players": side["seats"].as_array().map_or(2, |s| s.len()), "resume": resume });
+                           "max_players": side["seats"].as_array().map_or(2, |s| s.len()), "resume": resume, "launcher": env!("CARGO_PKG_VERSION") });
         let answer = signed_call(&root, "POST", "/api/v1/lobbies", Some(&body))?;
+        if side["options"]["ReforgedCoop"].is_string() {
+            mission_lobby(&root, &answer)?;
+        }
         let id = answer["lobby"]["id"].as_u64().ok_or("The server's answer has no lobby.")?;
         if let Err(e) = api(&root)?.post_bytes(&format!("/api/v1/lobbies/{}/save", id), &token(&root)?, &bytes) {
             let _ = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/leave", id), None);
@@ -1214,6 +1235,7 @@ pub async fn online_join(app: tauri::State<'_, App>, online: tauri::State<'_, On
         body["client"] = json!(2);
         body["version"] = json!(game_version(&root));
         body["faction"] = json!(config["faction"].as_u64().unwrap_or(1));
+        body["launcher"] = json!(env!("CARGO_PKG_VERSION"));  // (a campaign mission's lobby takes only a launcher that knows it)
         let answer = signed_call(&root, "POST", "/api/v1/lobbies/join", Some(&body))?;
         // (the host's game build, when it says one: both must be the same to play, so it's said before the lobby)
         let (theirs, mine) = (answer["lobby"]["version"].as_str().unwrap_or("").to_string(), game_version(&root));
@@ -1386,7 +1408,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
         let game = game_of(&config);
         let mut plan = game_plan(&root, &game)?;
         let (api, token) = (api(&root)?, token(&root)?);
-        let v = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/rejoin", id), Some(&json!({ "version": game_version(&root), "relay_proto": sc64_online::seal::PROTO })))?;
+        let v = signed_call(&root, "POST", &format!("/api/v1/lobbies/{}/rejoin", id), Some(&json!({ "version": game_version(&root), "relay_proto": sc64_online::seal::PROTO, "launcher": env!("CARGO_PKG_VERSION") })))?;
         let ticket: [u8; 16] = sc64_online::api::unhex(v["ticket"].as_str().unwrap_or("")).and_then(|t| t.try_into().ok()).ok_or("The server's answer has no relay ticket.")?;
         let me = v["you"].clone();
         let mut lobby = v["lobby"].clone();

@@ -94,6 +94,7 @@ window.Problems = (() => {
       <span class="pb-file-state" role="status"></span></div></div>`;
   }
   function drawProblem() {
+    if (Press.hold(drawProblem)) return;
     const d = $("#problemDialog");
     const it = shown;
     if (!d || !it) return;
@@ -180,6 +181,7 @@ window.Problems = (() => {
   }
   const parts = () => ["logs", "hardware", "account"].filter((k) => rep[k] && rep.data && rep.data[k]);
   function drawReport() {
+    if (Press.hold(drawReport)) return;
     const d = $("#reportDialog");
     if (!d || !rep) return;
     const r = rep.data;

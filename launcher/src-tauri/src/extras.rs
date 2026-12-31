@@ -96,19 +96,25 @@ pub async fn online_settings(app: tauri::State<'_, App>) -> Result<Value, String
 
 /// (replays1) Share this account's online games' replays, and watching them live, with every signed-in player, or not
 #[tauri::command]
-pub async fn online_settings_set(app: tauri::State<'_, App>, share_replays: Option<bool>, country: Option<String>) -> Result<Value, String> {
+pub async fn online_settings_set(app: tauri::State<'_, App>, share_replays: Option<bool>, country: Option<String>, avatar: Option<String>, emblem: Option<String>) -> Result<Value, String> {
     let root = root_of(&app)?;
-    crate::online::off(move || ok(signed_call(&root, "PUT", "/api/v1/me/settings", Some(&settings_body(share_replays, country))))).await
+    crate::online::off(move || ok(signed_call(&root, "PUT", "/api/v1/me/settings", Some(&settings_body(share_replays, country, avatar, emblem))))).await
 }
 
 /// Only what is changed is named (server 0.9.4: the flag shown beside the name too; an older server knows share_replays alone)
-fn settings_body(share_replays: Option<bool>, country: Option<String>) -> Value {
+fn settings_body(share_replays: Option<bool>, country: Option<String>, avatar: Option<String>, emblem: Option<String>) -> Value {
     let mut b = json!({});
     if let Some(on) = share_replays {
         b["share_replays"] = json!(on);
     }
     if let Some(c) = country {
         b["country"] = json!(c);
+    }
+    // (TODO 304: the avatar and the emblem beside the name; the page offers them only when the server said it has them)
+    for (k, v) in [("avatar", avatar), ("emblem", emblem)] {
+        if let Some(v) = v {
+            b[k] = json!(v);
+        }
     }
     b
 }
@@ -366,7 +372,9 @@ pub async fn net_test(app: tauri::State<'_, App>) -> Result<Value, String> {
 #[tauri::command]
 pub async fn vault_maps(app: tauri::State<'_, App>, search: String) -> Result<Value, String> {
     let root = root_of(&app)?;
-    Ok(ok(signed_call(&root, "GET", &format!("/api/v1/maps?q={}", q(search.trim())), None)))
+    let mut r = ok(signed_call(&root, "GET", &format!("/api/v1/maps?q={}", q(search.trim())), None));
+    crate::vaultupdates::mark_old(&mut r, "maps"); // (TODO 309)
+    Ok(r)
 }
 
 // tar.exe (Windows' own bsdtar) reads and writes zips: the names in one, each checked to stay inside `top`
@@ -736,9 +744,10 @@ mod tests {
 
     #[test]
     fn a_setting_names_only_itself() {
-        assert_eq!(settings_body(Some(false), None), json!({ "share_replays": false }), "as every launcher before asked");
-        assert_eq!(settings_body(None, Some("de".into())), json!({ "country": "de" }));
-        assert_eq!(settings_body(None, Some(String::new())), json!({ "country": "" }), "no flag is a choice too");
+        assert_eq!(settings_body(Some(false), None, None, None), json!({ "share_replays": false }), "as every launcher before asked");
+        assert_eq!(settings_body(None, Some("de".into()), None, None), json!({ "country": "de" }));
+        assert_eq!(settings_body(None, Some(String::new()), None, None), json!({ "country": "" }), "no flag is a choice too");
+        assert_eq!(settings_body(None, None, Some("fox".into()), Some(String::new())), json!({ "avatar": "fox", "emblem": "" }));
     }
 
     #[test]

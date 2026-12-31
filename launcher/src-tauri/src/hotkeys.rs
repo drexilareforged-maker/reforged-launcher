@@ -208,6 +208,12 @@ fn running() -> bool {
     crate::running_programs().iter().any(|n| n.starts_with("moho64ui"))
 }
 
+/// (TODO 302) Does a game run on this PC now? The page's notification sounds are silent then (sounds.js).
+#[tauri::command]
+pub async fn game_running() -> bool {
+    tauri::async_runtime::spawn_blocking(running).await.unwrap_or(false)
+}
+
 #[tauri::command]
 pub async fn hotkeys_save(edits: Vec<Value>) -> Value {
     tauri::async_runtime::spawn_blocking(move || if running() { bad("running", "") } else { save_at(&ki::our_file(), &edits) })

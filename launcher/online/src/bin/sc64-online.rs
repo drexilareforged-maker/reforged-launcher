@@ -304,7 +304,8 @@ fn main() {
                     }
                 }
                 let body = json!({"name": opt("--title").unwrap_or_default(), "map": map, "locked": has("--locked"), "max_players": spots, "version": version,
-                                  "mode": 2, "setup": {"options": options, "slots": slots}});
+                                  "mode": 2, "setup": {"options": options, "slots": slots}, "campaign": has("--campaign"),
+                                  "launcher": opt("--launcher").unwrap_or_default(), "faction": opt("--faction").and_then(|f| f.parse::<u32>().ok()).unwrap_or(1)});
                 let v = api.call("POST", "/api/v1/lobbies", Some(&token), Some(&body)).unwrap_or_else(|e| fail(&e));
                 let code = v["lobby"]["code"].as_str().unwrap_or("").to_string();
                 say(&format!("hosting lobby {} ({}), code {}, the launcher's lobby", v["lobby"]["id"], if has("--locked") { "locked" } else { "open" }, code));
@@ -320,6 +321,7 @@ fn main() {
                 };
                 body["client"] = json!(2);
                 body["version"] = json!(version);
+                body["launcher"] = json!(opt("--launcher").unwrap_or_default());
                 body["faction"] = json!(opt("--faction").and_then(|f| f.parse::<u32>().ok()).unwrap_or(3));
                 let v = api.call("POST", "/api/v1/lobbies/join", Some(&token), Some(&body)).unwrap_or_else(|e| fail(&e));
                 say(&format!("joined lobby {} of {}", v["lobby"]["id"], v["lobby"]["host"].as_str().unwrap_or("?")));
@@ -329,6 +331,15 @@ fn main() {
             let ticket: [u8; 16] = sc64_online::api::unhex(answer["ticket"].as_str().unwrap_or("")).and_then(|t| t.try_into().ok()).unwrap_or_else(|| fail("no relay ticket"));
             let me = answer["you"].clone();
             let mut after = answer["lobby"]["seq"].as_u64().unwrap_or(0);
+            // (TODO 300: --launcher <version> says this member's launcher version, as the launcher does; the host's --cheats
+            // switches them on in the lobby made, as its page does)
+            if let Some(v) = opt("--launcher") {
+                api.call("POST", &format!("/api/v1/lobbies/{}/me", id), Some(&token), Some(&json!({"stats": {"launcher": v}}))).unwrap_or_else(|e| fail(&e));
+            }
+            if role && has("--cheats") {
+                let v = api.call("POST", &format!("/api/v1/lobbies/{}/setup", id), Some(&token), Some(&json!({"options": {"CheatsEnabled": "true"}}))).unwrap_or_else(|e| fail(&e));
+                say(&format!("cheats: {}", v["lobby"]["cheats"]));
+            }
             if !role {
                 api.call("POST", &format!("/api/v1/lobbies/{}/me", id), Some(&token), Some(&json!({"ready": true}))).unwrap_or_else(|e| fail(&e));
                 say("Ready");
@@ -402,7 +413,23 @@ fn main() {
                     let defaults_text = std::fs::read_to_string(need("--defaults")).unwrap_or_else(|e| fail(&e.to_string()));
                     let json_part = defaults_text.find('{').and_then(|a| defaults_text.rfind('}').map(|b| &defaults_text[a..=b])).unwrap_or("{}");
                     let defaults: Value = serde_json::from_str(json_part).unwrap_or_else(|e| fail(&format!("the defaults: {}", e)));
-                    let text = test_session(&lobby, &defaults);
+                    // (TODO 265: --page-session FILE: the session made by the launcher's own page: this lobby goes to FILE, and what a
+                    // test makes of it with ui/api.js comes back as FILE.lua)
+                    let text = match opt("--page-session") {
+                        None => test_session(&lobby, &defaults),
+                        Some(f) => {
+                            let back = format!("{}.lua", f);
+                            std::fs::write(&f, lobby.to_string()).unwrap_or_else(|e| fail(&format!("{}: {}", f, e)));
+                            let until = Instant::now() + Duration::from_secs(60);
+                            loop {
+                                match std::fs::read_to_string(&back) {
+                                    Ok(t) if t.trim_end().ends_with('}') => break t,
+                                    _ if Instant::now() > until => fail("no session came back from the page"),
+                                    _ => std::thread::sleep(Duration::from_millis(100)),
+                                }
+                            }
+                        }
+                    };
                     if let Some(f) = opt("--session-out") {
                         let _ = std::fs::write(&f, &text);
                     }
@@ -440,7 +467,7 @@ fn main() {
                     v["battles"].as_array().and_then(|l| l.first()).and_then(|b| b["id"].as_u64()).unwrap_or_else(|| fail("no battle to come back to"))
                 }
             };
-            let v = api.call("POST", &format!("/api/v1/lobbies/{}/rejoin", id), Some(&token), Some(&json!({"version": version}))).unwrap_or_else(|e| fail(&e));
+            let v = api.call("POST", &format!("/api/v1/lobbies/{}/rejoin", id), Some(&token), Some(&json!({"version": version, "launcher": opt("--launcher").unwrap_or_default()}))).unwrap_or_else(|e| fail(&e));
             let ticket: [u8; 16] = sc64_online::api::unhex(v["ticket"].as_str().unwrap_or("")).and_then(|t| t.try_into().ok()).unwrap_or_else(|| fail("no relay ticket"));
             let me = v["you"].clone();
             let mut lobby = v["lobby"].clone();

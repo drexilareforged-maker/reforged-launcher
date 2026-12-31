@@ -571,6 +571,25 @@ fn vault_pictures(cache: &Path) -> std::collections::HashMap<String, PathBuf> {
     out
 }
 
+/// (TODO 265) The campaign's missions of the player's own install, for the co-op pages: [{ folder, km, preview }], each one's picture made
+/// from its map file once (cache/maps/<folder>.png, as the other maps'). They are no Skirmish maps, so the catalog has none of them.
+pub fn missions(game_maps: &Path, cache: &Path) -> Vec<Value> {
+    let pics = cache.join("maps");
+    let _ = fs::create_dir_all(&pics);
+    let p = Patterns::new();
+    (1..=6)
+        .map(|n| format!("X1CA_00{}", n))
+        .filter(|f| game_maps.join(f).is_dir())
+        .map(|f| {
+            let png = pics.join(format!("{}.png", f));
+            let there = png.is_file()
+                || scmap_preview(&game_maps.join(&f).join(format!("{}.scmap", f))).and_then(|d| dds_to_png(&d)).map_or(false, |p| fs::write(&png, p).is_ok());
+            let wide = scenario_in(&game_maps.join(&f), &f).and_then(|s| scenario_info(&p, &game_maps.join(&f).join(s))).and_then(|e| e["size"][0].as_f64());
+            json!({ "folder": f, "km": wide.map(|w| (w / 51.2).round_ties_even() as i64), "preview": if there { json!(format!("maps/{}.png", f)) } else { Value::Null } })
+        })
+        .collect()
+}
+
 // (TODO 253) `ours`: the maps of the launcher's own folder that the starts use (mapcopies.rs in_use): they go before one of the same name
 // in the player's folder, and say "ours": true.
 pub fn build_all(game_maps: &Path, player_maps: Option<&Path>, generated: Option<&Path>, ours: &[PathBuf], cache: &Path) -> Result<Built, String> {

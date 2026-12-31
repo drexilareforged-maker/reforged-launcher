@@ -948,7 +948,10 @@ mod tests {
     // before anything is written
     #[test]
     fn a_package_without_tar() {
-        let root = tmp("package");
+        // (a folder of its own above it: in the common temporary folder an x.txt of another program failed the check below)
+        let top = tmp("package");
+        let root = top.join("in");
+        fs::create_dir_all(&root).unwrap();
         let zip = root.join("p.zip");
         zip_raw(&zip, &[(b"./", b"", 0, false), (b"./VERSION.json", b"{}", 0, false), (b"./build-ui/", b"", 0, false), (b"./build-ui/a.exe", &[7u8; 5000], 0, true)]);
         let into = root.join("out");
@@ -976,7 +979,7 @@ mod tests {
         b[dir + 24..dir + 28].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
         fs::write(&zip, &b).unwrap();
         assert!(unzip_package(&zip, &root.join("bad")).is_err());
-        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&top);
     }
 
     // a map whose scenario names its folder in double quotes (a name with an apostrophe can't be written in single ones)

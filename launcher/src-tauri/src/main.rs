@@ -55,6 +55,7 @@ mod upnp;
 mod vaultmods;
 mod vaultupdates;
 mod survival;
+mod campaign;
 
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
@@ -1690,6 +1691,21 @@ fn engines(app: tauri::State<'_, App>) -> Value {
     Value::Array(out)
 }
 
+/// (TODO 265) The campaign's missions with their pictures (catalog.rs missions); none when the game isn't found
+#[tauri::command(async)]
+fn campaign_maps(app: tauri::State<'_, App>) -> Value {
+    let Some(root) = app.root.as_deref() else { return json!([]) };
+    let Some((game, _)) = find_game(Some(root)) else { return json!([]) };
+    let mut list = catalog::missions(&game.join("maps"), &root.join("launcher").join("cache"));
+    // (a picture's address for the page, as maps() gives it)
+    for m in list.iter_mut() {
+        if let Some(p) = m.get("preview").and_then(Value::as_str).map(str::to_string) {
+            m["preview"] = json!(cache_url(&p));
+        }
+    }
+    Value::Array(list)
+}
+
 #[tauri::command(async)]
 fn maps(app: tauri::State<'_, App>) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
@@ -3263,13 +3279,15 @@ fn main() {
                                                  extras2::online_password, extras2::online_name, extras2::online_password_reset, extras2::crash_preview, extras2::crash_send,
                                                  extras2::online_friends, extras2::online_friend, online::online_want, online::online_queue,
                                                  online::online_queue_poll, discord::discord_take_join, chat::chat_call,
-                                                 hotkeys::hotkeys_read, hotkeys::hotkeys_save, unit_table, keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
+                                                 hotkeys::hotkeys_read, hotkeys::game_running, hotkeys::hotkeys_save, unit_table, keyimport::keyimport_preview, keyimport::keyimport_apply, keyimport::game_profile,
                                                  settingsbackup::settings_backup, settingsbackup::settings_restore_preview, settingsbackup::settings_restore_apply,
                                                  mods_hidden, mods_folder, vaultupdates::vault_updates, vaultupdates::vault_update_apply, vaultupdates::vault_map_remove, vaultupdates::vault_map_record,
                                                  vaultmods::vault_mods, vaultmods::vault_mod_get, vaultmods::vault_mod_state, vaultmods::vault_mod_cancel,
                                                  vaultmods::vault_mod_remove, modcopies::mod_contents, modcopies::mod_copy, modcopies::mods_own_folder, folders::shared_folders, folders::shared_about, folders::shared_removable, folders::shared_use, folders::shared_copy, folders::shared_has, mapcopies::map_contents, mapcopies::map_copy, mapcopies::maps_own_folder,
                                                  survival::survival_get, survival::survival_launched, survival::survival_state, survival::survival_forget,
                                                  survival::survival_send, survival::survival_replay_get,
+                                                 campaign_maps, campaign::campaign_get, campaign::campaign_launched, campaign::campaign_state, campaign::campaign_forget,
+                                                 campaign::campaign_send, campaign::campaign_remove, campaign::campaign_replay_get,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,
                                                  diag::report_save, diag::content_file, diag::content_file_path, diag::routes_info,
                                                  communityvault::cv_info, communityvault::cv_status, communityvault::cv_mods, communityvault::cv_lookup,

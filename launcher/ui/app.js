@@ -78,7 +78,7 @@
   // (new armies' colours, the original game's ten first, LAUNCHER_DATA.colors: blue, red, green, gold, violet, sea green,
   // ...; then the free ones, ours among them; TODO 192: black, 7, last: only when all the others are taken)
   const DEFAULT_COLORS = [3, 1, 2, 4, 10, 9, 5, 8, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 7];
-  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", units: "Units", survival: "Reforged Survival", loud: "LOUD mode", settings: "Settings", hotkeys: "Hotkeys", about: "About", patch: "Patch notes", credits: "Credits" };
+  const TITLES = { home: "Home", play: "Skirmish", multiplayer: "Multiplayer", chat: "Chat", players: "Players", replays: "Replays", maps: "Map Vault", mods: "Mod Vault", units: "Units", survival: "Reforged Survival", campaign: "Campaign", loud: "LOUD mode", settings: "Settings", hotkeys: "Hotkeys", about: "About", patch: "Patch notes", credits: "Credits" };
   // The one engine games start on (requested: the engine fixed, with no choice offered): our own build.
   // There is no picker; other manifests (a developer's PC has some) are never offered.
   const ENGINE = "fa-remaster-fork";
@@ -150,7 +150,9 @@
     const list = BUILTIN_MAPS.concat(window.Playground ? Playground.builtins() : []).filter((b) => buildNo() >= b.since).map((b) => Object.assign({ source: "builtin", builtin: true, preview: null, spots: null }, b));
     return window.MapScenarios ? MapScenarios.note(list) : list;  // (the battle's session names the map's own scenario file)
   };
-  const mapOf = (folder) => S.maps.find((m) => m.folder === folder) || builtinMaps().find((m) => m.folder === folder);
+  const mapOf = (folder) => S.maps.find((m) => m.folder === folder) || builtinMaps().find((m) => m.folder === folder) || missionMap(folder);
+  // (coop.js: a campaign mission as the pages know a map: its name and picture; it is in no list of maps)
+  const missionMap = (folder) => (window.Coop ? Coop.asMap(folder) : undefined);
   // (vault5, 0.22.3) A map's picture is the whole map, square (a map that is not square sits in the middle, its long side
   // filling the picture). A map that is played in a smaller playable area (the catalog's "area": x0, z0, x1, z1 in map
   // units, as the start markers are) is shown CROPPED to that area, as any normal map is, and every marker (start, mass,
@@ -253,10 +255,19 @@
   // start from the Skirmish page instead. Not kept: a playground's lobby, a resumed game's, one that starts by itself.
   const hostLast = () => { const h = store.get("hostLast", null); return h && h.options && Array.isArray(h.slots) ? h : null; };
   const hostFromLast = () => !!hostLast() && store.get("hostFrom", "last") !== "skirmish";
+  // (0.23.22, TODO 300) A lobby's cheats: `on` by the server's own word, the one its members' launchers start their games by; `offered`
+  // where its host may switch them: a server that knows them (0.9.9 says "cheats", true or false, of every lobby), a game build that does,
+  // and neither a ranked 1v1 nor a lobby that starts by itself. Never kept for the next lobby (hostKeep) and never part of a setup.
+  const lobbyCheats = (l) => ({ on: !!l && l.cheats === true,
+    offered: !!l && typeof l.cheats === "boolean" && !l.campaign && !l.queue && !l.auto && !(l.setup || {}).resume
+      && +((/ui-(\d+)/.exec(l.version || "") || [0, 0])[1]) >= D.options.find((x) => x.key === "CheatsEnabled").lobbySwitch });
+  // (an option of the online lobby `l`; none: the page a lobby is made on)
+  const lobbyHas = (x, l) => !x.skirmishOnly || (!!x.lobbySwitch && (lobbyCheats(l).on || lobbyCheats(l).offered));
+  const cheatsTag = (l) => lobbyCheats(l).on ? `<span class="tag warn" data-cheats="1" title="The host turned the game's cheat tools on, for everyone in it. The game is not rated.">Cheats on</span><span class="tag">Not rated</span>` : "";
   function hostKeep(l) {
     const st = l && l.setup;
-    if (!st || !st.options || l.host_id !== (S.online || {}).me || l.auto || st.resume || S.hostPg) return;
-    store.set("hostLast", { map: st.map, options: st.options, mods: (st.mods || []).map((x) => x.uid),
+    if (!st || !st.options || l.host_id !== (S.online || {}).me || l.auto || l.campaign || st.resume || S.hostPg) return;
+    store.set("hostLast", { map: st.map, options: Object.assign({}, st.options, { CheatsEnabled: undefined }), mods: (st.mods || []).map((x) => x.uid),
       slots: st.slots.map((x) => ({ kind: x.kind === "player" ? (x.user === S.online.me ? "human" : "open") : x.kind, ai: x.ai || "", faction: x.faction || 0, team: x.team || 0, color: x.color || 0 })) });
   }
   // The setup a new lobby starts with: { options, mods, slots } for the map picked
@@ -369,6 +380,27 @@
   const modsOn = () => S.mods.filter((m) => !m.builtin && m.enabled && !m.ui_only);  // (the player's sim mods turned on)
   const mb = (bytes) => (bytes ? `${Math.round(bytes / 1048576)} MB` : "a download");
   const loc = () => (window.I18N && window.I18N.lang === "ru" ? "ru-RU" : []);  // (0.18.3: dates in the launcher's language)
+  // (TODO 301, 302) Settings' look and sound panels, drawn on their own: what is typed elsewhere on the page stays
+  function panelDraw(id, html) {
+    const p = S.view === "settings" && document.getElementById(id);
+    if (!p) return;
+    const a = document.activeElement, own = a && p.contains(a) && (a.id ? "#" + a.id : ["looktheme", "snd", "sndtry", "avatar", "emblem"].filter((k) => a.dataset[k] !== undefined).map((k) => `[data-${k}="${a.dataset[k]}"]`)[0]);
+    p.outerHTML = html;
+    if (own) { const n = document.querySelector(`#${id} ${own}`); if (n) n.focus({ preventScroll: true }); }
+  }
+  const lookDraw = () => panelDraw("lookPanel", Look.panel()), soundsDraw = () => panelDraw("soundPanel", Sounds.panel());
+  window.addEventListener("sc64:look", lookDraw);
+  // (a game of ours on this PC, or this launcher's online game; its start itself is told while no game's program runs yet)
+  Sounds.battle(async (kind) => (kind !== "start" && !!(S.online && S.online.running)) || (!!Api.gameRunning && (await Api.gameRunning()) === true));
+  // This player's lobby, each time it is asked for, on any page: its sounds, and this player's name in its chat (not while it is read)
+  let lobbyRead = null;
+  function lobbySounds(o) {
+    Sounds.lobby(o);
+    const chat = o.chat || [], id = o.member && o.lobby ? o.lobby.id : null, from = lobbyRead && lobbyRead.id === id ? Math.min(lobbyRead.n, chat.length) : chat.length;
+    lobbyRead = { id, n: chat.length };
+    if (id === null || (onlinePage() && !S.mpBrowse && document.hasFocus())) return;
+    if (chat.slice(from).some((c) => c.kind === "chat" && !isMe(c.name) && !S.mutedNames.includes(c.name) && namesMe(c.text))) Sounds.say("name");
+  }
   window.addEventListener("sc64:lang", () => render());  // (0.18.3: the page drawn again in the new language, its dates too)
   const mbOf = (bytes) => (bytes >= 1048576 ? `${Math.round(bytes / 1048576)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
   const fileSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
@@ -569,7 +601,7 @@
           <div class="hero-actions">
             <button class="btn primary big" data-go="play">Skirmish</button>
             <button class="btn big" data-go="multiplayer">Multiplayer</button>
-            ${canDo("campaign") && buildNo() >= 43 ? `<button class="btn ghost big" data-campaign="continue" title="The operation after the last one you finished">Campaign</button>` : ""}
+            <button class="btn ghost big" data-go="campaign">Campaign</button>
           </div>
         </div>
         <div class="holo"><div class="uh-slot"></div>
@@ -594,6 +626,8 @@
 
     // (launcher 0.23.0, rsurv1: Reforged Survival, drawn by survival.js)
     survival() { return window.Survival ? Survival.view() : ""; },
+    // (campaign.js: the campaign and its boards by time; coop.js: missions for several players)
+    campaign() { return window.Campaign ? Campaign.view() : ""; },
     // (launcher 0.23.2, loud2: LOUD mode, drawn by loud.js)
     loud() { return window.Loud ? Loud.view() : ""; },
     units() { return window.UnitDb ? UnitDb.view() : ""; },  // ([unitdb] 0.23.13)
@@ -605,8 +639,7 @@
       const maps = filteredMaps();
       const groups = [...new Set(D.options.map((o) => o.group))];
       return `${pageHead("Skirmish", "", `<span class="faint ph-meta">${S.fullscreen ? "Full screen" : "Window " + esc(S.size)} · <button type="button" class="link" data-go="settings">Change in Settings</button></span>
-        <button class="btn" id="openMods" title="The mods in this battle">Mods${modsOn().length ? ` · ${modsOn().length} on` : ""}</button>`)}
-      ${campaignPanel()}
+        <button class="btn" id="openMods" title="The mods in this battle">Mods${modsOn().length ? ` · ${modsOn().length} on` : ""}</button><button class="btn ghost" data-go="campaign" title="It has its own page now">Campaign</button>`)}
       <div class="play">
         <div class="panel">${mapPickHtml("play", maps)}</div>
         <div style="display:grid; gap:16px">
@@ -802,12 +835,15 @@
             : `<button type="button" class="btn ${S.shareReplays ? "primary" : ""}" id="shareReplaysToggle" style="white-space:normal; height:auto; min-height:36px; padding-top:8px; padding-bottom:8px; text-align:left; max-width:100%">${S.shareReplays ? "Share my online replays with everyone: on" : "Share my online replays with everyone: off"}</button>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">On: any signed-in player can watch the online games you play, live (a few minutes behind) and as replays afterwards. Off: only the players of the game can, in both. When another player of a game has it off, that game stays private to its players. It counts for your earlier games too.</p>`}</div></div>` : ""}
         ${flagSettingHtml()}
+        ${lookSettingHtml()}
         ${window.CVault && Api.cvLookup ? `<div class="panel"><div class="panel-head"><span class="panel-title">Maps and mods</span></div><div class="panel-body">
           <label class="gen-check" style="margin:0"><input type="checkbox" id="setAutoGet" data-cv-auto="1" ${CVault.state.auto ? "checked" : ""}> <span>Download missing maps and mods automatically</span></label>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">For lobbies you join, replays and live games: what you don't have comes from the vault, where an admin approves every map and mod. Mods run code on your computer. Off: you are asked before a mod is downloaded.</p></div></div>` : ""}
         <div class="panel"><div class="panel-head"><span class="panel-title">Language</span></div><div class="panel-body">
           <div class="seg" id="langSeg" data-no-i18n>${[["en", "English"], ["ru", "Русский"]].map(([k, n]) => `<button type="button" data-setlang="${k}" lang="${k}" class="${(window.I18N ? window.I18N.lang : "en") === k ? "on" : ""}">${n}</button>`).join("")}</div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p></div></div>
+        ${Look.panel()}
+        ${Sounds.panel()}
         ${serverRouteHtml()}
         <div class="panel"><div class="panel-head"><span class="panel-title">You</span></div><div class="panel-body">
           <label class="lbl" for="playerName">Name in skirmish and LAN games</label><div class="row" style="gap:8px; flex-wrap:wrap"><input type="text" id="playerName" value="${esc(S.playerName)}" maxlength="24" style="width:260px">
@@ -922,6 +958,7 @@
     await mapUnsaid(setup, true);
     const build = await gameForReplay(r.file, true);  // ([oldsave] the version that wrote it)
     const res = await Api.launch({ engine: r.engine, kind: "continue", save: r.file, game_build: build, fullscreen: S.fullscreen, size: S.size });
+    if (res.ok && !res.preview && window.Campaign) Campaign.launched(res.log, build);  // (it may be a mission's)
     toast(res.ok ? (build ? `Continuing ${r.name} with game version ${build}, which saved it: it catches up first…` : `Continuing ${r.name}: it catches up first…`) : "Could not continue it: " + plainError(res.error, "try again in a moment."), res.ok ? 3200 : 6000);
   }
   // (TODO 268) What this saved game was played with lies in a shared folder that is switched off, and not here: said, and it isn't started
@@ -1299,6 +1336,7 @@
     return cols ? `<div class="um-grid">${cols}</div>` : `<p class="faint">No unit by that name.</p>`;
   }
   function drawUnitMgr() {
+    if (Press.hold(drawUnitMgr)) return;
     const d = $("#unitsDialog");
     if (!d || !d.open || !S.um) return;
     const um = S.um, on = umOn(), body = $("#umBody"), top = body.scrollTop;
@@ -1389,7 +1427,7 @@
     if (inLobby()) {
       const l = S.online.lobby, st = l.setup;
       const armiesHere = st.slots.filter((x) => x.kind === "player" || x.kind === "ai").length;
-      const sub = `${esc(mapTitle(st.map))} · ${armiesHere} armies · ${l.members.length} in the lobby`;
+      const sub = `${esc(mapTitle(st.map))}${inMission() ? "" : ` · ${armiesHere} armies`} · ${l.members.length} in the lobby`;
       if (S.online.running || l.starting) {
         const last = (S.online.lines || []).slice(-1)[0] || "Starting every player's game";
         return { led: "busy", title: "Starting the game", sub: esc(last), bar: true, button: { label: "In game", disabled: true } };
@@ -1498,6 +1536,7 @@
     return { led: "warn", title: `${p.code} · ${RF.title(p.code)}`, sub: esc(RF.tryit(p.code, RF.facts(p.code, p.detail, Problems.factsNow()))), button, err: p, retry };
   }
   function drawDock() {
+    if (Press.hold(drawDock)) return;
     moneyOff = noMoney();
     if (moneyOff) supportHide(false);
     const d = dockState();
@@ -1526,6 +1565,7 @@
   const SB_ICONS = {
     home: SVG(`<path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-6h4v6"/>`),
     play: SVG(`<path d="M12 3 4 7v6c0 4 3.5 7 8 8 4.5-1 8-4 8-8V7z"/><path d="M9 12l2 2 4-4"/>`),
+    campaign: SVG(`<path d="M6 21V4"/><path d="M6 4.5c4-2.5 8 2.5 13 0v9c-5 2.5-9-2.5-13 0"/>`),
     multiplayer: SVG(`<circle cx="8" cy="8" r="3"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M2.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M14 14.6c.8-.4 1.6-.6 2.5-.6 2.3 0 4.2 1.6 4.8 4.5"/>`),
     chat: SVG(`<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 10h8M8 13h5"/>`),
     players: SVG(`<path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8.5 20h7M9.5 17h5"/>`),
@@ -1540,7 +1580,7 @@
     loud: SVG(`<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>`),
     settings: SVG(`<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>`),
   };
-  const SB_GROUPS = [["Play", ["home", "play", "survival", "loud", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods", "units"]], ["Reforged", ["patch", "about", "credits"]]];
+  const SB_GROUPS = [["Play", ["home", "play", "campaign", "survival", "loud", "multiplayer"]], ["Community", ["chat", "players"]], ["Library", ["replays", "maps", "mods", "units"]], ["Reforged", ["patch", "about", "credits"]]];
   function drawSidebar() {
     // (vault5, 0.22.3: Maps and Mods are the Map Vault and the Mod Vault; the mods window is only in a game's setup)
     const item = (k) => `<button type="button" class="nav sb-item" data-view="${k}" title="${TITLES[k]}">${SB_ICONS[k]}<span class="sb-label">${TITLES[k]}</span>${k === "chat" ? `<span class="nav-badge" id="chatBadge" hidden></span>` : `<span class="sb-count" id="sbCount-${k}" hidden></span>`}</button>`;
@@ -1557,6 +1597,7 @@
     c.closest(".sb-item").title = TITLES[view] + (n ? `: ${title}` : "");
   }
   function sbUpdate() {
+    if (Press.hold(sbUpdate)) return;
     document.querySelectorAll(".sb-item.nav").forEach((b) => {
       const on = b.dataset.view === S.view;
       b.classList.toggle("active", on);
@@ -1566,6 +1607,8 @@
     const signed = !!(o.configured && o.user);
     const open = signed && S.onlineLobbies ? S.onlineLobbies.filter((g) => !g.in_game).length : 0;
     setCount("multiplayer", open, `${open} open game${open === 1 ? "" : "s"}`);
+    const camp = signed ? (S.missions || []).filter((g) => !g.in_game).length : 0;
+    setCount("campaign", camp, `${camp} open mission${camp === 1 ? "" : "s"}`);
     const friends = signed && S.friends ? S.friends.filter((f) => f.online).length : 0;
     setCount("players", friends, `${friends} friend${friends === 1 ? "" : "s"} online`);
     const pc = document.getElementById("sbCount-players");
@@ -1589,7 +1632,7 @@
     } else {
       const r = S.me && S.me.rated ? S.me.rating : null;
       const [up, state] = S.lobbiesError ? [false, "Server unreachable"] : inLobby() ? [true, o.running || (o.lobby && o.lobby.starting) ? "In a battle" : "In a lobby"] : [true, "Online"];
-      html = `<span class="avatar">${esc(o.user.slice(0, 1).toUpperCase())}</span><span class="sb-user-text"><b data-no-i18n>${esc(o.user)}</b><span class="sb-user-state">${pdot(up)} ${esc(state)}<span class="sb-rating">${r != null ? `Rating ${r}` : S.me ? "Unrated" : ""}</span></span></span>`;
+      html = `${S.me && Avatars.html(S.me.avatar, "chip") || `<span class="avatar">${esc(o.user.slice(0, 1).toUpperCase())}</span>`}<span class="sb-user-text"><b data-no-i18n>${esc(o.user)}</b><span class="sb-user-state">${pdot(up)} ${esc(state)}<span class="sb-rating">${r != null ? `Rating ${r}` : S.me ? "Unrated" : ""}</span></span></span>`;
       title = `${o.user}: ${r != null ? "rating " + r : "not rated yet"}, ${state.toLowerCase()}. Your page.`;
     }
     if (c._html !== html) { c.innerHTML = html; c._html = html; }
@@ -1611,14 +1654,14 @@
   let sbBusy = false;
   async function sbRefresh() {
     const o = S.online;
-    if (!o || !o.configured || !o.user || S.view === "multiplayer" || sbBusy) return;
+    if (!o || !o.configured || !o.user || onlinePage() || sbBusy) return;
     sbBusy = true;
     try { await sbRefreshNow(o); } finally { sbBusy = false; }
   }
   async function sbRefreshNow(o) {
     if (Api.onlineLobbies) {
       const r = await askList(Api.onlineLobbies(), "lobbies");
-      if (r.ok) { S.onlineLobbies = r.lobbies; S.lobbiesError = ""; } else if (!/sign in/i.test(r.error || "")) S.lobbiesError = r.error || "No answer.";
+      if (r.ok) { S.onlineLobbies = takeLobbies(r); S.lobbiesError = ""; } else if (!/sign in/i.test(r.error || "")) S.lobbiesError = r.error || "No answer.";
     }
     if (Api.onlineStatus && !S.lobbiesError) {
       const st = await Api.onlineStatus().catch(() => null);
@@ -1700,6 +1743,8 @@
   }
   window.addEventListener("resize", () => lobbyFit(true));
   function render() {
+    if (Press.hold(render)) return;  // (press.js: never while a button is being pressed; so the other drawing functions)
+    if (S.view === "multiplayer" && inMission()) return go("campaign");  // (a mission's lobby is on the Campaign page, however it was come to)
     closePop();
     document.title = `${D.appName} · ${TITLES[S.view]}`;
     $("#tbPage").textContent = S.view === "multiplayer" && inLobby() && !S.mpBrowse ? "Multiplayer · Lobby" : TITLES[S.view];
@@ -1736,6 +1781,7 @@
   }
   // (at: the place gone back to, or {} on the way to a player's page: TODO 294)
   function go(view, at = null) {
+    if (inMission() && (view === "multiplayer" || (view === "campaign" && S.view === "multiplayer"))) { view = "campaign"; S.mpBrowse = false; Campaign.setTab("coop"); }
     closeChatMenu();
     if (!at) { S.back = []; S.pr = null; }
     S.rp = (at && at.rp) || null;
@@ -1750,6 +1796,7 @@
     if (view === "play" || view === "multiplayer") readLoudRule();
     if (view === "maps" || view === "play" || view === "survival") checkMaps(true);  // ([B1] 0.18.5: maps added to the folder meanwhile)
     if (view === "survival" && window.Survival) Survival.enter();
+    if (view === "campaign" && window.Campaign) Campaign.enter();
     if (view === "loud" && window.Loud) Loud.enter();
     if (view === "hotkeys" && window.Hotkeys) Hotkeys.enter();
     if (view === "units" && window.UnitDb) UnitDb.enter();
@@ -1765,6 +1812,10 @@
     S.lanTimer = null;
     clearInterval(S.onlineTimer);
     S.onlineTimer = null;
+    if (view === "campaign") {  // (its Co-op tab: the open missions and the lobby, as below)
+      if (onlinePage()) refreshOnline(true);
+      S.onlineTimer = setInterval(() => { if (onlinePage()) refreshOnline(); }, 1000);
+    }
     if (view === "multiplayer") {
       refreshLanGames();
       S.lanTimer = setInterval(refreshLanGames, 4000);
@@ -1793,7 +1844,7 @@
         if (changed && S.view === view) render();
       }).catch(() => {});
     }
-    if (["home", "replays", "settings", "multiplayer"].includes(view)) {
+    if (["home", "replays", "settings", "multiplayer", "campaign"].includes(view)) {
       Promise.all([Api.replays(), Api.logs ? Api.logs() : [], Api.saves ? Api.saves() : []]).then(([replays, logs, saves]) => {
         const changed = JSON.stringify([replays, logs, saves]) !== JSON.stringify([S.replays, S.logs, S.saves]);
         S.replays = replays, S.logs = logs, S.saves = saves;
@@ -2074,6 +2125,11 @@
     if (t.dataset.vaultremove) return removeVaultMod(t.dataset.vaultremove, t.dataset.uid || "");
     if (t.id === "vaultModCancel" || t.dataset.vaultcancel) return Api.vaultModCancel ? Api.vaultModCancel() : null;
     if (t.id === "discordToggle") return toggleDiscord();
+    if (t.dataset.avatar !== undefined) return lookPick({ avatar: t.dataset.avatar });
+    if (t.dataset.emblem !== undefined) return lookPick({ emblem: t.dataset.emblem });
+    if (t.dataset.golook) { go("settings"); const e = $("#avatarPanel"); if (e) e.scrollIntoView({ block: "start" }); else S.lookSoon = true; return; }
+    if (t.dataset.looktheme) { Look.setTheme(t.dataset.looktheme); return lookDraw(); }
+    if (t.dataset.sndtry) return Sounds.play(t.dataset.sndtry).then((ok) => { if (!ok) toast("No sound could be played.", 4000); });
     if (t.id === "shareReplaysToggle") return toggleShareReplays();
     if (t.dataset.flagset !== undefined) return setFlag(t.dataset.flagset);
     if (t.dataset.route && t.closest("#routeSeg")) return setServerRoute(t.dataset.route);
@@ -2153,6 +2209,7 @@
     if (t.dataset.lfill) return lobbyFill();
     if (t.id === "lobserve") return lobbyChange({ observe: true }, true);
     if (t.id === "lvoteStart") return lobbyVote({ start: t.dataset.on === "1" });
+    if (t.id === "lvoteMap") return lobbyVote({ map: t.dataset.on === "1" });
     if (t.dataset.lvote !== undefined) return lobbyVote({ out: +t.dataset.lvote, on: t.dataset.on === "1" });
     if (t.dataset.lropen !== undefined) { const k = +t.dataset.lropen; S.lrOpen = t.getAttribute("aria-expanded") === "true" ? -1 : k; return render(); }
     if (t.id === "lobbyAllOpts") { lobbyAllOpts(!lobbyAllOpts()); return render(); }
@@ -2272,6 +2329,9 @@
       return lobbyChange(t.value.startsWith("ai:") ? { slot: x.spot, kind: "ai", ai: t.value.slice(3) } : { slot: x.spot, kind: t.value }, false);
     }
     if (t.id === "sizeSel") { S.size = t.value; save(); return drawDock(); }
+    if (t.id === "lookSize") return Look.setSize(t.value === "auto" ? "auto" : +t.value);
+    if (t.dataset.snd) { Sounds.tick(t.dataset.snd, t.checked); return soundsDraw(); }
+    if (t.id === "sndVol") { Sounds.volume(t.value, true); return Sounds.play("message"); }
     // (U2: the map lists' filters, kept on this PC)
     if (t.id === "vmPlayers") { S.vmFilter.players = +t.value; return render(); }  // (0.23.11: the Map Vault's own)
     if (t.id === "vmSize") { S.vmFilter.size = +t.value; return render(); }
@@ -2293,6 +2353,7 @@
   });
   document.addEventListener("input", (e) => {
     const t = e.target;
+    if (t.id === "sndVol") { Sounds.volume(t.value); $("#sndVolNow").textContent = `${t.value} %`; return; }
     if (t.dataset.gen && (t.type === "text")) return genField(t, true);  // ([mapgen] 0.19.0)
     if (t.id === "mapSearch") {
       S.filter.q = t.value;
@@ -2538,6 +2599,10 @@
     S.lanGames = r.ok ? r.games : null;
     S.lanError = r.ok ? "" : String(r.error).replace(/^The network couldn't be asked: /, "");
     if (JSON.stringify([S.lanGames, S.lanError]) === was) return;
+    drawLanGames();
+  }
+  function drawLanGames() {
+    if (Press.hold(drawLanGames)) return;
     const el = $("#lanGames");
     if (el && S.view === "multiplayer") el.innerHTML = lanGamesHtml(ready(lanEngine()));
     if (S.view === "multiplayer") putHtml($("#mpTabs"), mpTabsHtml(), true);  // (0.17: the LAN tab's count)
@@ -2548,6 +2613,11 @@
   // Ready. The host's Launch starts every player's game straight into the battle. Every change goes to the server,
   // which answers with the lobby as it is now; the other players' changes come in its events (refreshOnline).
   const inLobby = () => !!(S.online && S.online.member && S.online.lobby && S.online.lobby.setup);
+  // (TODO 265) ... a campaign mission's; and the pages that show open lobbies and one's own: Multiplayer, and Campaign > Co-op
+  const inMission = () => inLobby() && S.online.lobby.campaign === true && !!window.Coop;
+  const onlinePage = () => S.view === "multiplayer" || (S.view === "campaign" && !!window.Coop && Campaign.tab() === "coop");
+  // (the server's list: the missions' lobbies apart from the battles', and whether it has such lobbies at all)
+  const takeLobbies = (r) => { S.missionServer = r.campaign === true; S.missions = (r.lobbies || []).filter((g) => g.campaign === true); return (r.lobbies || []).filter((g) => g.campaign !== true); };
   // (a saved online game's seats in a line: "Alice, Bob and 1 AI")
   const seatLinks = (o) => {
     const ais = (o.seats || []).filter((x) => x.kind === "ai").length;
@@ -2643,7 +2713,13 @@
   function lobbyProblems(l) {
     const st = l.setup;
     const out = [];
-    if (st.slots.filter((x) => x.kind === "player" || x.kind === "ai").length < 2) out.push("A battle needs two armies: add an AI or wait for a player.");
+    if (st.slots.filter((x) => x.kind === "player" || x.kind === "ai").length < 2) out.push(l.campaign ? "A mission together needs two players at least." : "A battle needs two armies: add an AI or wait for a player.");
+    // (TODO 265: a mission's lobby: whose launcher or game is too old, and who of a saved one is missing; the server refuses the start as well)
+    if (l.campaign) {
+      l.members.filter((m) => m.campaign_old).forEach((m) => out.push(`${m.name}'s launcher is too old for a mission together: it needs an update.`));
+      l.members.filter((m) => m.build_old).forEach((m) => out.push(`${m.name}'s game is too old for a mission together: it needs version ui-${Coop.FIRST_BUILD} or newer.`));
+      if (st.resume) st.slots.filter((x) => x.kind === "player" && !x.user).forEach((x) => out.push(`${x.seat_name || "?"} isn't here: a saved mission goes on with the players who began it.`));
+    }
     // (lobby8: who lacks the map or a mod, by name, before the general "waiting")
     const others = l.members.filter((m) => m.id !== l.host_id);
     const lack = others.map((m) => ({ m, n: memberNeeds(m).filter((x) => x.kind === "map" || x.kind === "mod") })).filter((x) => x.n.length);
@@ -2654,7 +2730,9 @@
     const waiting = others.filter((m) => !m.ready && !lacking.has(m.id)).map((m) => m.name);
     if (waiting.length) out.push(`Waiting for ${waiting.join(", ")} to press Ready.`);
     // (lobby8: a member on another game build: said plainly, with what to do, not as the game's "differs" at the start)
-    others.filter((m) => l.version && m.version !== l.version).forEach((m) => out.push(`${m.name}'s game is build ${m.version || "unknown"}; this lobby runs build ${l.version}. They need to update their game before the start.`));
+    others.filter((m) => l.version && m.version !== l.version && !m.build_old).forEach((m) => out.push(`${m.name}'s game is build ${m.version || "unknown"}; this lobby runs build ${l.version}. They need to update their game before the start.`));
+    // (0.23.22: with cheats on, whose launcher would start its game without them; the server refuses the start as well)
+    l.members.filter((m) => m.cheats_old).forEach((m) => out.push(`Cheats are on, and ${m.name}'s launcher is too old for them: it needs an update.`));
     if (!mapOf(st.map)) out.push(isGen(st.map) ? genMissingText(st.map) : `You don't have this map.${inSharedOff("maps", st.map) ? " " + OFF_MAP : ""}`);  // ([mapgen] 0.19.0)
     if (st.resume && !l.save_ready) out.push("The saved game is still going to the server.");
     return out;
@@ -2665,10 +2743,11 @@
   // (colour, faction, name, rating, Ready or not), the open starts under them; the chat with who is here; beside them the
   // map with its starts and the options and mods as a list, the host's as choices. Launch or Ready is the dock's button.
   // (the options of an online game as rows, for the lobby and the page a lobby is made on; attr: what a choice does, "" for words only)
-  function optRowsHtml(options, slots, attr) {
+  // (l: the online lobby they are of, for the one option only a lobby itself can have: lobbyHas)
+  function optRowsHtml(options, slots, attr, l) {
     return [...new Set(D.options.map((x) => x.group))].map((g) => {
       // (flow fields, 2026-12-09: no Skirmish-only option in an online lobby)
-      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && !x.skirmishOnly && optShown(x, options, slots)).map((x) => {
+      const rows = optList(options.ReforgedMode).filter((x) => x.group === g && lobbyHas(x, l) && optShown(x, options, slots)).map((x) => {
         const v = String(options[x.key]);
         const changed = v !== String(x.def);
         const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
@@ -2682,6 +2761,13 @@
       return rows ? `<div class="opt-group">${esc(g)}</div>${rows}${g === "Survival" ? survivalNote(options) : ""}` : "";
     }).join("");
   }
+  // (the chat of a lobby's page, a battle's or a mission's)
+  function lobbyChatPanel(o, l, watchers) {
+    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" && modChatText(c) ? `<div class="cl info">${esc(modChatText(c))}</div>` : c.kind === "chat" ? `<div class="cl" data-no-i18n>${markOf(l.members.find((x) => x.name === c.name))}<b>${cnWrap(nameIn(c.name, true), memberColorByName(c.name))}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
+    return `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
+        <div class="panel-body"><div class="chat-log" id="chatLog" data-lobby="${l.id}" aria-live="polite">${chatLines}</div>
+          <div class="row lobby-say"><input type="text" id="lchat" placeholder="Say something to the lobby" maxlength="300" value="${esc(S.chatDraft || "")}" aria-label="Chat to the lobby"><button class="btn" id="lchatSend">Send</button></div></div></section>`;
+  }
   function lobbyView() {
     const o = S.online, l = o.lobby, st = l.setup;
     const resume = st.resume || null;  // (a saved game resumed: its map, options and armies the save's; task F)
@@ -2689,7 +2775,7 @@
     const m = mapOf(st.map);
     const starting = !!(l.starting || o.running);
     const maps = filteredMaps();
-    const options = Object.assign(Object.fromEntries(D.options.map((x) => [x.key, x.def])), st.options || {});
+    const options = Object.assign(Object.fromEntries(D.options.map((x) => [x.key, x.def])), st.options || {}, { CheatsEnabled: String(lobbyCheats(l).on) });
     const mine = st.slots.find((x) => x.kind === "player" && x.user === o.me);
     const watchers = st.observers || [];
     const hostName = (lobbyMember(l.host_id) || {}).name || l.host || "";
@@ -2700,7 +2786,7 @@
     const readyN = others.filter((x) => x.ready).length;
     const me = lobbyMe();
     // (the head: the lobby's name and marks; its code, the games list a click away, the player staying in their lobby)
-    const marks = `${l.locked ? `<span class="tag" title="Only players with its code can join">Locked</span>` : `<span class="tag accent" title="Listed in Custom games">Open</span>`}${l.auto ? `<span class="tag mag" title="Nobody is its host: the game starts when every start is taken and everyone is ready">Starts by itself</span>` : ""}${l.queue ? `<span class="tag mag">Ranked 1v1</span>` : ""}${resume ? `<span class="tag mag">Resumed</span>` : ""}${starting ? `<span class="tag accent">Starting</span>` : ""}`;
+    const marks = `${l.locked ? `<span class="tag" title="Only players with its code can join">Locked</span>` : `<span class="tag accent" title="Listed in Custom games">Open</span>`}${l.auto ? `<span class="tag mag" title="Nobody is its host: the game starts when every start is taken and everyone is ready">Starts by itself</span>` : ""}${l.queue ? `<span class="tag mag">Ranked 1v1</span>` : ""}${resume ? `<span class="tag mag">Resumed</span>` : ""}${cheatsTag(l)}${starting ? `<span class="tag accent">Starting</span>` : ""}`;
     const right = `${codeBox(l.code, true)}${starting || l.queue ? "" : `<button class="btn ghost" id="mpBrowse" title="The games list; you stay in this lobby">${browseLabel()}</button>`}<button class="btn" id="onLeave">Leave lobby</button>`;
     const auto = l.auto && !starting ? l.auto : null;
     const note = `${l.auto ? "Starts by itself" : `Host ${chatName(hostName)}`} · ${esc(mapTitle(st.map))} · ${l.locked ? "only players with the code can join" : "listed in Custom games, and the code works too"}${l.version ? ` · Game ${esc(l.version)}` : ""}`;
@@ -2716,6 +2802,10 @@
     const nSit = st.slots.filter((x) => x.kind === "player" && x.user).length, votedStart = auto ? (auto.start || []).includes(o.me) : false;
     const startVote = auto && mine && nSit >= 2 && auto.go_in == null && st.slots.some((x) => x.kind === "open")
       ? `<button type="button" class="btn ${votedStart ? "primary" : ""}" id="lvoteStart" data-on="${votedStart ? 0 : 1}" aria-pressed="${votedStart}" title="Begin without waiting for the other starts: more than half of the players must vote for it">${votedStart ? "Voted to start now" : "Vote to start now"}</button><span class="faint" data-startvotes="${(auto.start || []).length}">${(auto.start || []).length} of ${auto.need_start} votes</span>` : "";
+    // (TODO 307, server 0.9.9: only the lobbies whose map is made from its name say who votes for another one)
+    const votedMap = !!auto && (auto.map || []).includes(o.me);
+    const mapVote = auto && Array.isArray(auto.map) && mine && auto.go_in == null
+      ? `<button type="button" class="btn ${votedMap ? "primary" : ""}" id="lvoteMap" data-on="${votedMap ? 0 : 1}" aria-pressed="${votedMap}" title="Another generated map in place of this one: more than half of the players must vote for it">${votedMap ? "Voted for a new map" : "Vote for a new map"}</button><span class="faint" data-mapvotes="${auto.map.length}">${auto.map.length} of ${auto.need_map} votes</span>` : "";
     const state = starting ? "The game is starting." : auto ? autoState : lobbyHost() ? (problems.length ? problems[0] : "Everyone is ready. Press Launch below.")
       : !mine ? "You're watching. Take an open start to play." : missing.length ? missing[0] : me.ready ? "You're ready. Waiting for the host to launch." : "Press Ready below when you're set.";
     const ok = starting || (auto ? !!mine && !missing.length && (me.ready || auto.ready_in == null) : lobbyHost() ? !problems.length : !!me.ready && !missing.length);
@@ -2739,7 +2829,7 @@
     const softHere = starting ? "" : diffs.filter((d) => d.soft).map((d) => `<div class="faint lobby-mod-soft" style="flex-basis:100%; font-size:12.5px">${esc(d.text)}</div>`).join("");
     const modsN = (st.mods || []).length;
     const bar = `<div class="lobby-bar" id="lobbyBar">
-        <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}${startsHtml(st)}` : ""}${startVote}
+        <div class="lobby-bar-do">${host && !starting ? `<span class="lobby-bar-lbl">Host</span><button type="button" class="btn ${S.lobbyMaps ? "primary" : ""}" id="lobbyMaps" aria-expanded="${!!S.lobbyMaps}">${S.lobbyMaps ? "Close the maps" : "Change map"}</button>${l.queue ? "" : balanceHtml()}${startsHtml(st)}` : ""}${startVote}${mapVote}
           <button type="button" class="btn ${host && !starting ? "" : "ghost"}" id="openMods" data-for="lobby" title="${host && !starting ? "The mods in this battle: you pick, every player needs them" : "The mods in this battle"}">Mods${modsN ? ` · ${modsN} on` : ""}</button>
           ${mine && !starting && !l.queue ? `<button type="button" class="btn ghost" id="lobserve" title="Watch the battle instead: your start opens">Watch instead</button>` : ""}</div>
         <div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(state)}</span>${clock}${gameServerHtml(l)}${oldLaunchersHtml(l)}${vaultHere}${mapOdd}${others.length ? `<span class="faint">${readyN} of ${others.length} ready</span>` : ""}</div>${softHere}
@@ -2763,10 +2853,7 @@
         <div class="panel-body"><div class="lobby-teams">${cols}</div>${openHtml}
           ${watching.length ? `<div class="lt-open"><div class="pt-head">Watching</div><div class="lr-list">${watching.map(watchRow).join("")}</div></div>` : ""}${m28Note(st.slots, true)}</div></section>`;
     // (the chat, under the players and as wide: TODO 287)
-    const chatLines = (o.chat || []).filter((c) => !(c.kind === "chat" && S.mutedNames.includes(c.name))).slice(-80).map((c) => c.kind === "chat" && modChatText(c) ? `<div class="cl info">${esc(modChatText(c))}</div>` : c.kind === "chat" ? `<div class="cl" data-no-i18n><b>${cnWrap(nameIn(c.name, true), memberColorByName(c.name))}:</b> ${esc(c.text)}</div>` : `<div class="cl ${c.kind}">${esc(c.text)}</div>`).join("");
-    const chatPanel = `<section class="panel lobby-chat" aria-label="Lobby chat"><div class="panel-head"><span class="panel-title">Chat</span><span class="faint" style="font-size:12px">${l.members.length} in the lobby${watchers.length ? ` · ${watchers.length} watching` : ""}</span></div>
-        <div class="panel-body"><div class="chat-log" id="chatLog" data-lobby="${l.id}" aria-live="polite">${chatLines}</div>
-          <div class="row lobby-say"><input type="text" id="lchat" placeholder="Say something to the lobby" maxlength="300" value="${esc(S.chatDraft || "")}" aria-label="Chat to the lobby"><button class="btn" id="lchatSend">Send</button></div></div></section>`;
+    const chatPanel = lobbyChatPanel(o, l, watchers);
     // (U2, 2026-12-11: the preview's large window, and its resource icons shown or hidden)
     const mapTools = m && m.preview ? `<div class="map-tools"><button type="button" class="btn ghost tiny" data-lbig="1" title="The map's preview large, with its starts">Large preview</button>${m.mass || m.hydro ? `<button type="button" class="btn ghost tiny" data-lres="1" aria-pressed="${!!S.showRes}" title="Mass points and hydrocarbon vents on the preview">${S.showRes ? "Hide resources" : "Show resources"}</button>` : ""}</div>` : "";
     // (U1, 2026-12-11: the host paints teams: a team picked here, then a click on each army's marker on the map puts it there)
@@ -2793,7 +2880,7 @@
           ${paintBar}
           <div class="spot-hint${host && !starting && S.paint != null ? " now" : ""}">${host && !starting && S.paint != null ? "Click an army's marker to put it on the team you painted." : host && !starting ? "Numbers are teams. Click an open start to take it; drag an army onto another start to swap them (or click one, then the other); right-click a start to close or open it." : "Numbers are teams. Click an open start to take it."}</div></div></section>${bigMapHtml(m, st, starting)}`;
     // (the options and mods as a list: the host's as choices, the others' as words; a changed one marked)
-    const optRows = optRowsHtml(options, st.slots, host && !starting ? "data-lopt" : "");
+    const optRows = optRowsHtml(options, st.slots, host && !starting ? "data-lopt" : "", l);
     const rc = window.UnitMgr.vanilla(window.UnitMgr.keys(options.RestrictedCategories)).read;
     const restrict = host && !starting ? restrictHtml(options.RestrictedCategories, true, options.ReforgedMode)
       : !isVanilla(options.ReforgedMode) ? restrictHtml(options.RestrictedCategories, false, options.ReforgedMode)
@@ -2807,9 +2894,9 @@
     // (lobby8: the rules at a glance: only what differs from the standard, the unit restrictions and the mods; "All settings" opens the
     // full list below it (the host's choices are there). The host sees it open until they choose otherwise.)
     const allOn = !!lobbyAllOpts();  // (0.23.13: closed until the player opens it, the host's too: the page stays as the draft has it)
-    const glance = optList(options.ReforgedMode).filter((x) => !x.skirmishOnly && optShown(x, options, st.slots) && String(options[x.key]) !== String(x.def)).map((x) => {
+    const glance = optList(options.ReforgedMode).filter((x) => lobbyHas(x, l) && optShown(x, options, st.slots) && String(options[x.key]) !== String(x.def)).map((x) => {
       const v = String(options[x.key]);
-      const text = (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
+      const text = x.key === "CheatsEnabled" ? "On, not rated" : (optValues(x, options.ReforgedMode, true).find(([k]) => k === v) || x.values.find(([k]) => k === v) || [v, v])[1];
       const stdText = (x.values.find(([k]) => k === String(x.def)) || [x.def, x.def])[1];
       return `<div class="rg-row" data-rg="${esc(x.key)}" title="${esc("Standard: " + stdText)}"><span class="rg-k">${esc(x.label)}</span><span class="rg-v">${esc(text)}</span></div>`;
     });
@@ -2821,7 +2908,7 @@
     const optsPanel = `<section class="panel lobby-opts" aria-label="Options and mods"><div class="panel-head"><span class="panel-title">Options</span><span class="faint" style="font-size:12px">${host && !starting ? "Yours to set, as the host" : "Set by the host"}</span></div>
         <div class="panel-body"><div class="lo-list">${optRows}</div>${restrict}
           <div class="opt-group">Mods</div>${modList || `<p class="faint pane-p">None: the game as it is.</p>`}</div></section>`;
-    const notes = `${resume ? `<div class="mp-banner"><b>Resuming a saved game: <span data-no-i18n>${esc(resume.name || "")}</span></b><span>${resume.saved ? `Saved ${esc(new Date(resume.saved * 1000).toLocaleString(loc(), { dateStyle: "medium", timeStyle: "short" }))}` : ""}${resume.saved_by ? ` by ${esc(resume.saved_by)}` : ""}. Each player takes their seat back; anyone may take an empty one. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div>` : ""}
+    const notes = `${lobbyCheats(l).on ? `<div class="mp-banner warn" id="lobbyCheats"><b>Cheats are on in this game.</b><span>Every player in it can use the game's cheat tools: make units (Alt+F2), teleport them, take resources. It is not rated.</span></div>` : ""}${resume ? `<div class="mp-banner"><b>Resuming a saved game: <span data-no-i18n>${esc(resume.name || "")}</span></b><span>${resume.saved ? `Saved ${esc(new Date(resume.saved * 1000).toLocaleString(loc(), { dateStyle: "medium", timeStyle: "short" }))}` : ""}${resume.saved_by ? ` by ${esc(resume.saved_by)}` : ""}. Each player takes their seat back; anyone may take an empty one. Every player's game catches up from the save first${l.save_ready ? "" : " (the save is still going to the server)"}.</span></div>` : ""}
       ${o.notice ? `<div class="mp-banner warn" role="alert"><b>The last start was called off.</b><span>${esc(plainError(o.notice, "Try again."))}</span></div>` : ""}
       ${starting ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div>
         <div class="panel-body"><ul class="online-lines">${lines.map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}`;
@@ -2880,6 +2967,7 @@
     return `<div class="panel-head"><span class="panel-title">Other games</span><span class="row" style="gap:8px">${all ? `<span class="tag" data-lgcount="${n}">${n}</span>` : ""}<button type="button" class="btn ghost tiny" id="lgBrowse" data-lgbrowse="1" title="The games list; you stay in this lobby">Browse games</button><button type="button" class="btn ghost tiny" id="lgToggle" aria-expanded="${open}">${open ? "Hide" : "Show"}</button></span></div>${open ? `<div class="panel-body" id="lgBody">${body}</div>` : ""}`;
   }
   function drawLobbyGames() {
+    if (Press.hold(drawLobbyGames)) return;
     if (!(S.view === "multiplayer" && inLobby() && !S.mpBrowse)) return;
     putHtml($("#lobbyGames"), lobbyGamesHtml(), true);
     const b = $("#mpBrowse"), h = browseLabel();
@@ -3051,7 +3139,7 @@
       if (op.map && lobbyHost() && !S.hostPg && mapOf(op.map)) { S.map = op.map; store.set("map", S.map); }  // (TODO 175: the next lobby is on it too)
       autoSync();
     }
-    if (S.view === "multiplayer") render();
+    if (onlinePage()) render();
   }
   // (0.23.14) "Add AI": the kind of the last AI in this lobby, else the list's first
   function lobbyNextAi() {
@@ -3258,14 +3346,14 @@
   const ICON_LIST = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12"/></svg>`;
   // (the tab, filters, sort and cards-or-list kept on this PC; the search only while the launcher is open)
   const mpSave = () => store.set("mp", Object.assign({}, S.mp, { q: "" }));
-  const mapByFolder = (folder) => S.maps.find((x) => (x.folder || "").toLowerCase() === String(folder || "").toLowerCase());
+  const mapByFolder = (folder) => S.maps.find((x) => (x.folder || "").toLowerCase() === String(folder || "").toLowerCase()) || missionMap(folder);
   const gameMap = (g) => mapByFolder(g.map);
   const clock = (sec) => {
     const t = Math.max(0, Math.floor(sec || 0)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s).padStart(2, "0");
   };
   const ago = (sec) => (sec == null ? "" : sec < 60 ? "just now" : sec < 3600 ? `${Math.floor(sec / 60)} min ago` : `${Math.floor(sec / 3600)} h ago`);
-  const mpGame = (id) => (S.onlineLobbies || []).find((g) => g.id === id);
+  const mpGame = (id) => (S.onlineLobbies || []).concat(S.missions || []).find((g) => g.id === id);
   // (a game's starts, from server 0.7.1's list: the armies in it, how many of them AIs, the open starts; null from 0.7.0)
   const seats = (g) => (g.armies != null ? { armies: g.armies, ais: g.ais || 0, open: g.open || 0, max: g.max_players || g.armies + (g.open || 0) } : null);
   const isFull = (g) => { const s = seats(g); return s ? s.open === 0 : g.players >= g.max_players; };
@@ -3337,14 +3425,19 @@
     if (o.user && S.lobbiesError && S.mp.tab !== "lan") out.push(`<div class="mp-banner warn" id="mpUnreachable" role="alert"><b>The game server can't be reached.</b><span>Skirmish and LAN games still work. Trying again every few seconds.</span></div>`);
     const e = onlineEngine();
     if (o.user && S.mp.tab !== "lan" && !ready(e)) out.push(`<div class="mp-banner"><span>${!e ? "This copy can't play online." : !installed(e) ? "The game isn't installed yet: press Continue below." : "One more download first: press Continue below."}</span></div>`);
-    // (0.13.0) a battle under way that this player left: back into it
+    out.push(rejoinHtml());
+    return out.join("");
+  }
+  // (0.13.0) a battle under way that this player left: back into it
+  function rejoinHtml() {
+    const o = S.online || {}, e = onlineEngine();
     if (o.user && !inLobby() && (S.rejoinable || []).length) {
-      out.push(`<div class="rejoin-card"><div class="lbl">Your battle is still going</div>${S.rejoinable.map((g) => {
+      return `<div class="rejoin-card"><div class="lbl">Your battle is still going</div>${S.rejoinable.map((g) => {
         const gm = mapByFolder(g.map);
         return `<div class="row" style="gap:12px; align-items:center"><span><b data-no-i18n>${esc(g.name)}</b> on ${esc(gm ? gm.name : g.map)} · ${g.players} still in it</span>
-          <button class="btn primary" data-rejoin="${g.id}" ${ready(e) ? "" : "disabled"} title="Your game catches up with the battle, then you play on">Rejoin</button></div>`; }).join("")}</div>`);
+          <button class="btn primary" data-rejoin="${g.id}" ${ready(e) ? "" : "disabled"} title="Your game catches up with the battle, then you play on">Rejoin</button></div>`; }).join("")}</div>`;
     }
-    return out.join("");
+    return "";
   }
   function mpToolbarHtml() {
     const on = (key) => (key === "hideModded" ? S.hideModded : S.mp[key]);
@@ -3411,6 +3504,7 @@
     if (g.auto) t.push(`<span class="tag mag" title="Nobody is its host: the game starts when every start is taken and everyone is ready">Starts by itself</span>`);
     if (g.queue) t.push(`<span class="tag mag">Ranked</span>`);
     if (g.resume) t.push(`<span class="tag mag" title="A saved game resumed: its players take their seats back">Resumed</span>`);
+    if (lobbyCheats(g).on) t.push(cheatsTag(g));
     if (g.mods) t.push(`<span class="tag" title="Sim mods on">Mods${typeof g.mods === "number" ? " " + g.mods : ""}</span>`);
     if (g.friend || friendsIn(g).length) t.push(`<span class="tag accent" title="${esc(friendsIn(g).join(", ") || "Your friend hosts it")}">Friend</span>`);
     if (otherBuild(g)) t.push(`<span class="tag soon" title="Its game build is not yours: the lobby says what differs">Build ${esc(g.version)}</span>`);
@@ -3513,8 +3607,8 @@
     if (!v || !v.options) return "";
     const diff = [];
     for (const o of D.options) {
-      if (o.skirmishOnly) continue;  // (flow fields, 2026-12-09: an online game never has it)
-      const val = v.options[o.key];
+      if (!lobbyHas(o, v)) continue;  // (flow fields, 2026-12-09: an online game never has it)
+      const val = o.key === "CheatsEnabled" ? String(lobbyCheats(v).on) : v.options[o.key];
       if (val == null || String(val) === String(o.def)) continue;
       diff.push([o.label, (o.values.find(([k]) => k === String(val)) || [])[1] || String(val)]);
     }
@@ -3632,6 +3726,8 @@
     if (n) { n.focus(); if (caret) try { n.setSelectionRange(caret[0], caret[1]); } catch { /* not a text field */ } }
   }
   function drawOnline(force) {
+    if (Press.hold(drawOnline, force)) return;
+    if (S.view === "campaign" && onlinePage() && !inLobby()) return Coop.draw(force);
     if (S.view !== "multiplayer" || (inLobby() && !S.mpBrowse)) return;
     if (mpShapeNow() !== mpShape) return render();
     const o = S.online || {};
@@ -3727,16 +3823,17 @@
     const o = await Api.onlineInfo();
     syncPlayerName(o);
     let lobbies = S.onlineLobbies;
+    const missionsWas = JSON.stringify([S.missions, S.missionServer]);
     const errorWas = S.lobbiesError;
     // (the lobby list from the server every 3 s at most; this copy's own lobby is followed by the launcher itself; 0.17:
     // also while the player browses the list from their lobby. A list that can't be had keeps the last one, and says why.)
     // (lobby6, PR-109: also while the lobby page's Other games panel is on it, shown or put away: its count is on the Browse games button)
     const lgPanel = !!(o.member && o.lobby && !o.lobby.starting && !o.lobby.queue && !S.mpBrowse);
-    if (o.configured && o.user && !o.running && (!o.member || S.mpBrowse || lgPanel) && Api.onlineLobbies && S.view === "multiplayer" && (force || !S.lobbiesAt || Date.now() - S.lobbiesAt > 2800)) {
+    if (o.configured && o.user && !o.running && (!o.member || S.mpBrowse || lgPanel) && Api.onlineLobbies && onlinePage() && (force || !S.lobbiesAt || Date.now() - S.lobbiesAt > 2800)) {
       S.lobbiesAt = Date.now();
       const r = await askList(Api.onlineLobbies(), "lobbies");
-      if (r.ok) { lobbies = r.lobbies; S.lobbiesError = ""; }
-      else if (/sign in/i.test(r.error || "")) { lobbies = null; o.user = null; S.lobbiesError = ""; }
+      if (r.ok) { lobbies = takeLobbies(r); S.lobbiesError = ""; }
+      else if (/sign in/i.test(r.error || "")) { lobbies = S.missions = null; o.user = null; S.lobbiesError = ""; }
       else S.lobbiesError = r.error || "No answer.";
     }
     if (!o.user) S.lobbiesError = "";
@@ -3761,29 +3858,30 @@
       Api.onlineRejoinable().then((r) => {
         if (!r || !r.ok) return;  // (no answer: the way back into the battle stays on the page)
         const list = r.battles || [];
-        if (JSON.stringify(list) !== JSON.stringify(S.rejoinable || [])) { S.rejoinable = list; if (S.view === "multiplayer" && !inLobby()) drawOnline(true); }
+        if (JSON.stringify(list) !== JSON.stringify(S.rejoinable || [])) { S.rejoinable = list; if (onlinePage() && !inLobby()) drawOnline(true); }
       });
     }
     const wasLobby = inLobby() && !S.mpBrowse;
-    const changed = JSON.stringify([o, lobbies]) !== JSON.stringify([S.online, S.onlineLobbies]) || errorWas !== S.lobbiesError;
+    const changed = JSON.stringify([o, lobbies]) !== JSON.stringify([S.online, S.onlineLobbies]) || errorWas !== S.lobbiesError || missionsWas !== JSON.stringify([S.missions, S.missionServer]);
     // (lobby6, PR-109: nothing changed but the games list: only the lobby page's panel is drawn again, not the whole lobby)
     const listOnly = changed && JSON.stringify(o) === JSON.stringify(S.online) && errorWas === S.lobbiesError;
     // (a game that ended: its replay is in the lists now)
     if (S.online && S.online.running && !o.running) { Api.replays().then((r) => { S.replays = r; }); S.vault = null; }
     const who = JSON.stringify([o.user, o.launcher]) !== JSON.stringify([S.online && S.online.user, S.online && S.online.launcher]);
     if (who && o.user) loadMe();
-    const wasIn = inLobby();
+    const wasIn = inLobby(), wasOn = !!(S.online && S.online.running);
     S.online = o, S.onlineLobbies = lobbies;
     autoSync();
+    lobbySounds(o);
     // (U1, 2026-12-11: a member the host sent away is told so, and the host's reason)
     if (wasIn && !(o.member && o.lobby) && !o.running) {
-      const gone = (o.chat || []).slice(-4).reverse().find((c) => c.kind === "warn" && /^(The host removed you|You were moved out)/.test(c.text));
+      const gone = (o.chat || []).slice(-4).reverse().find((c) => c.kind === "warn" && (/^(The host removed you|You were moved out)/.test(c.text) || (!wasOn && c.text === "The lobby closed.")));  // (closed before a start: the host left)
       if (gone) toast(gone.text, 12000);
     }
     if (!o.user) { S.mpSel = null; S.mpViews = {}; S.mpHost = false; }
     if (!inLobby()) { S.paint = null; S.swapFrom = null; }  // (U1: the host tools of one lobby aren't the next one's)
     const lobbyNow = inLobby() && !S.mpBrowse;
-    if (S.view === "multiplayer" && (wasLobby || lobbyNow)) {
+    if (onlinePage() && (wasLobby || lobbyNow)) {
       if ((changed && !(listOnly && wasLobby && lobbyNow)) || force || wasLobby !== lobbyNow) redrawLobby();
       else if (changed) drawLobbyGames();
     } else if (changed || force) drawOnline(force);
@@ -3814,6 +3912,7 @@
   // The lobby page drawn again as it changes, where the player was: not while one of its lists is open (the next
   // change draws it), the page's scroll kept, the chat field's text and cursor kept (the chat's own scroll: lobbyChatTo)
   function redrawLobby() {
+    if (Press.hold(redrawLobby)) return;
     const a = document.activeElement;
     if (S.dragging || pop || (a && a.tagName === "SELECT" && $("#view").contains(a))) return;  // (the colours open, or an army is being dragged: drawn after)
     const typing = a && (a.id === "lchat" || a.id === "kickReason") ? [a.selectionStart, a.selectionEnd, a.id] : null;
@@ -3840,6 +3939,10 @@
       r = await Api.onlineHost(Object.assign({ name: pg.name, map: pg.map, locked: false, spots: pg.spots,
         setup: { options: lobbySent(offlineOnly(pg.options)), mods: [], slots: pg.slots }, faction: myFaction() }, game));
       if (r && r.ok) { S.hostPg = true; S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; go("multiplayer"); }
+    } else if (what && what.mission) {
+      // (coop.js: a campaign mission for two to four players; server/src/mission.rs)
+      const h = what.mission;
+      r = await Api.onlineHost(Object.assign({ campaign: true, name: `${S.online.user}'s mission`, map: h.mission, locked: h.locked, spots: h.seats, setup: { options: { Difficulty: h.level } }, faction: h.faction }, game));
     } else if (what === "host" || what === "hostAnyway") {
       // (launcher 0.12.0: the connection tested first, unless it was in the last ten minutes; a poor one is said, with
       // Host anyway)
@@ -3892,7 +3995,7 @@
     else if (what === "signup") toast("Your account is made, and you're signed in.", 3500);
     // (0.17: into a lobby, the lobby's page; signed out, nothing of the list is kept)
     if (r && r.ok && what !== "signin" && what !== "signup" && what !== "signout") { S.mpBrowse = false; S.mpHost = false; S.lobbyMaps = false; }
-    if (what === "signout") { queueSet(null); S.onlineLobbies = null; S.live = null; S.liveError = S.liveKey = ""; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.profileData = S.pr = null; S.back = []; S.queueInfo = null; S.shareReplays = null; S.shareReplaysAsked = false; S.shareError = ""; S.flag = undefined; }
+    if (what === "signout") { queueSet(null); S.onlineLobbies = S.missions = null; S.live = null; S.liveError = S.liveKey = ""; S.mpSel = null; S.mpViews = {}; S.mpHost = false; S.me = null; S.profileData = S.pr = null; S.back = []; S.queueInfo = null; S.shareReplays = null; S.shareReplaysAsked = false; S.shareError = ""; S.flag = undefined; }
     refreshOnline(true);
     if (r && r.ok && (what === "signin" || what === "signup")) Api.onlineInfo().then((o) => { S.online = o; return loadShareSetting(); }).catch(() => {});  // (0.23.14: whether to offer a flag)
     return r;
@@ -3913,7 +4016,7 @@
   // (0.23.11) The replay lists' lines: who played, by side, with the ratings they had (online games), then the mods' number
   // (their names under the mouse) and the game version it was played on. `none`: the team number that means "no team"
   // (1 in a replay's file, 0 in the server's record).
-  const mapTitle = (folder) => { const m = S.maps.find((x) => (x.folder || "").toLowerCase() === (folder || "").toLowerCase()); return m ? m.name : isGen(folder) ? tr("A new generated map") : folder || ""; };
+  const mapTitle = (folder) => { const m = mapByFolder(folder); return m ? m.name : isGen(folder) ? tr("A new generated map") : folder || ""; };
   function replayWho(players, none) {
     if (!players || !players.length) return "";
     const sides = [];
@@ -4120,7 +4223,9 @@
   const when = (t) => (t ? new Date(t * 1000).toLocaleString(loc(), { dateStyle: "medium", timeStyle: "short" }) : "");
   const resultTag = (r) => r === "victory" ? `<span class="tag accent">Won</span>` : r === "defeat" ? `<span class="tag soon">Lost</span>` : r === "draw" ? `<span class="tag">Draw</span>` : `<span class="faint">—</span>`;
   const isFriend = (name) => (S.friends || []).some((f) => f.name === name);
-  const flagOf = (x) => (window.Flags && x ? window.Flags.html(x.country || x.host_country || "") : "");  // (0.23.14)
+  // What stands before a player's name: the avatar they picked, their flag, their emblem ("" for who has none; an older server tells of none)
+  const flagOf = (x) => (x ? Avatars.html(x.avatar) + (window.Flags ? window.Flags.html(x.country || x.host_country || "") : "") + Avatars.emblem(x.emblem) : "");  // (0.23.14; TODO 304)
+  const markOf = (x) => (x ? Avatars.html(x.avatar) + Avatars.emblem(x.emblem) : "");  // (where there was never a flag)
   const nameLink = (name) => `<button type="button" class="link" data-no-i18n data-profile="${esc(name)}">${esc(name)}</button>`;
   // (TODO 294) The same in a line or a card that is a button itself: a span, so that a long line still ends in "…". In the lobby it opens
   // the small menu (menu). Plain text for what can be no account's name (an AI's) and while nobody is signed in: nobody can be looked up.
@@ -4147,7 +4252,7 @@
   function gameRows(games, who) {
     return games.map((g) => {
       const mine = g.armies.find((a) => a.name === who) || {};
-      const sides = g.armies.map((a) => `${a.user ? nameLink(a.name) : esc(aiName(a.ai))}${a.result === "victory" ? " ★" : ""}`).join(" · ");
+      const sides = g.armies.map((a) => `${a.user ? Avatars.html(a.avatar) + nameLink(a.name) : esc(aiName(a.ai))}${a.result === "victory" ? " ★" : ""}`).join(" · ");
       const change = g.rated && mine.before != null && mine.after != null ? `${mine.after - mine.before >= 0 ? "+" : ""}${mine.after - mine.before}` : "";
       const gm = mapOf(g.map);
       const state = g.status === "playing" ? `<span class="tag">Playing</span>` : who ? resultTag(mine.result) : `<span class="faint">${esc(g.status)}</span>`;
@@ -4168,12 +4273,14 @@
     const admin = S.me && S.me.admin && !p.you;
     const report = S.reportFor === p.name ? `<div class="row" style="gap:8px; margin-top:10px"><input type="text" id="reportText" placeholder="What happened (the lobby's last chat lines go with it)" maxlength="500" value="${esc(S.reportText || "")}" style="flex:1">
       <button type="button" class="btn mag" id="reportSend">Send the report</button><button type="button" class="btn ghost" id="reportCancel">Cancel</button></div>` : "";
-    return `<div class="panel"><div class="panel-head"><span class="panel-title">${flagOf(p)}<span data-no-i18n>${esc(p.name)}</span>${p.you ? " (you)" : ""}</span><span class="row" style="gap:6px">${p.online ? `<span class="tag accent">Online</span>` : ""}${p.in_lobby ? `<span class="tag">In a lobby</span>` : ""}${p.admin ? `<span class="tag gold">Admin</span>` : ""}${p.banned ? `<span class="tag warn">Banned</span>` : ""}${p.muted ? `<span class="tag soon">Muted</span>` : ""}</span></div>
+    return `<div class="panel"><div class="panel-head"><span class="panel-title">${flagOf(Object.assign({}, p, { avatar: "" }))}<span data-no-i18n>${esc(p.name)}</span>${p.you ? " (you)" : ""}</span><span class="row" style="gap:6px">${p.online ? `<span class="tag accent">Online</span>` : ""}${p.in_lobby ? `<span class="tag">In a lobby</span>` : ""}${p.admin ? `<span class="tag gold">Admin</span>` : ""}${p.banned ? `<span class="tag warn">Banned</span>` : ""}${p.muted ? `<span class="tag soon">Muted</span>` : ""}</span></div>
       <div class="panel-body">
-        <div class="profile-top"><div class="big-rating">${p.rated ? p.rating : "—"}<span>${p.rated ? `rating · ${p.rated} rated game${p.rated === 1 ? "" : "s"}` : "not rated yet"}</span></div>
+        <div class="profile-top">${Avatars.html(p.avatar, "big")}<div class="big-rating">${p.rated ? p.rating : "—"}<span>${p.rated ? `rating · ${p.rated} rated game${p.rated === 1 ? "" : "s"}` : "not rated yet"}</span></div>
           <dl class="kv">${(p.formerly || []).length ? `<dt>Formerly</dt><dd id="formerly" data-no-i18n>${esc(p.formerly.join(", "))}</dd>` : ""}<dt>Record</dt><dd>${p.wins} won · ${p.losses} lost${p.draws ? ` · ${p.draws} drawn` : ""} (${p.games} game${p.games === 1 ? "" : "s"})</dd><dt>Joined</dt><dd>${esc(when(p.created))}</dd>${p.last_seen && !p.online ? `<dt>Last here</dt><dd>${esc(when(p.last_seen))}</dd>` : ""}</dl></div>
         ${total ? `<div class="lbl" style="margin-top:12px">Factions played</div><div class="fac-bar">${facs.map((x) => `<i style="flex:${x.n}; background:${x.f.color}" title="${esc(x.f.name)}: ${x.n}"></i>`).join("")}</div>
           <div class="faint" style="font-size:12px; margin-top:4px">${facs.map((x) => `${esc(x.f.name)} ${Math.round((x.n * 100) / total)}%`).join(" · ")}</div>` : ""}
+        ${Avatars.known(p.emblems).length ? `<div class="lbl" style="margin-top:12px">Emblems</div><div class="em-list">${Avatars.list(p.emblems)}</div>` : ""}
+        ${p.you && Array.isArray(p.emblems) ? `<div class="row" style="margin-top:12px"><button type="button" class="btn ghost tiny" data-golook="1">Choose avatar and emblem</button></div>` : ""}
         ${p.you ? "" : `<div class="row" style="gap:8px; margin-top:14px; flex-wrap:wrap">${Api.onlineFriend ? `<button type="button" class="btn ${isFriend(p.name) ? "ghost" : "primary"}" data-friend="${esc(p.name)}" data-add="${isFriend(p.name) ? 0 : 1}">${isFriend(p.name) ? "Remove friend" : "Add friend"}</button>` : ""}<button type="button" class="btn ghost" data-mutename="${esc(p.name)}" title="On this PC only: their lines are hidden in your lobby chat">${muted ? "Show their chat" : "Mute their chat"}</button><button type="button" class="btn ghost" data-report="${esc(p.name)}">Report</button>
           ${admin ? `<button type="button" class="btn ghost" data-admin="mute" data-name="${esc(p.name)}" data-hours="${p.muted ? 0 : 24}">${p.muted ? "Unmute (admin)" : "Mute 24 hours (admin)"}</button>${p.banned ? `<button type="button" class="btn ghost" data-admin="unban" data-name="${esc(p.name)}">Unban</button>`
             : `<button type="button" class="btn ghost" data-admin="ban" data-name="${esc(p.name)}" data-days="7">Ban 7 days</button><button type="button" class="btn ghost" data-admin="ban" data-name="${esc(p.name)}" data-days="0">Ban for good</button>`}<button type="button" class="btn ghost" data-adminreset="${esc(p.name)}" title="A one-time code they set a new password with">Reset code</button>` : ""}</div>`}
@@ -4306,7 +4413,7 @@
     if (!again) loadProfile();
   }
   // (TODO 294) From a player's page back to where it was opened: the page as it was left, its lists' places too
-  const BACK_TO = { home: "Back to Home", replays: "Back to the replays", chat: "Back to the chat", survival: "Back to Reforged Survival", settings: "Back to Settings", players: "Back to the players" };
+  const BACK_TO = { campaign: "Back to the campaign", home: "Back to Home", replays: "Back to the replays", chat: "Back to the chat", survival: "Back to Reforged Survival", settings: "Back to Settings", players: "Back to the players" };
   function backHtml() {
     const at = S.back[S.back.length - 1];
     if (!at) return "";
@@ -4595,7 +4702,7 @@
   function lobbyMapWatch() {
     const l = S.online && S.online.lobby, st = l && l.setup;
     lobbyMapFiles();
-    if (!st || !st.map || isGen(st.map)) { S.lobbyMapMissing = null; return; }
+    if (!st || !st.map || isGen(st.map) || l.campaign) { S.lobbyMapMissing = null; return; }
     if (mapOf(st.map)) return;
     S.lobbyMapMissing = st.map;
     if (S.needHow && S.needHow.map === "vault") return;
@@ -4836,7 +4943,7 @@
     if (n !== vaultMapsAsked) return;
     // (0.17.0-test.2: no answer keeps the list it had, and says so on the page when it had none)
     S.vaultMapsError = r.ok ? "" : r.error || "No answer.";
-    if (r.ok) { S.vaultMaps = r.maps; S.vaultAdmin = !!r.admin; }
+    if (r.ok) { S.vaultMaps = r.maps.filter((m) => !m.old); S.vaultAdmin = !!r.admin; }  // (TODO 309: the newest version only)
     if (S.view === "maps") render();
     for (const v of (S.vaultMaps || []).filter((x) => x.preview && !S.vaultPreviews[x.id])) {
       const p = await Api.vaultMapPreview(v.id);
@@ -4921,7 +5028,8 @@
   }
   // --- Settings: back up and restore my settings (launcher 0.21.2, PR-151; src-tauri/src/settingsbackup.rs) ---
   // The page's own choices, as the backup keeps them (the Rust side drops what it does not know and checks the rest)
-  const settingsPageNow = () => ({ showRes: S.showRes, hideModded: S.hideModded, lobbyGames: S.lobbyGames, fullscreen: S.fullscreen, size: S.size, mp: S.mp, presets: S.presets });
+  const settingsPageNow = () => ({ showRes: S.showRes, hideModded: S.hideModded, lobbyGames: S.lobbyGames, fullscreen: S.fullscreen, size: S.size, mp: S.mp, presets: S.presets,
+    theme: Look.theme, zoom: Look.size, sounds: Sounds.kept() });
   async function settingsBackupMake() {
     const st = S.sbk;
     Object.assign(st, { phase: "busy", working: "backup", error: null, saved: null });
@@ -4959,6 +5067,9 @@
       for (const k of ["showRes", "hideModded", "lobbyGames", "fullscreen", "size"]) if (k in pg) { S[k] = pg[k]; store.set(k, pg[k]); }
       if (pg.mp) { Object.assign(S.mp, pg.mp); mpSave(); }
       if (Array.isArray(pg.presets)) { S.presets = pg.presets; store.set("presets", S.presets); }
+      if ("theme" in pg) Look.setTheme(pg.theme);
+      if ("zoom" in pg) Look.setSize(pg.zoom);
+      if (pg.sounds) Sounds.take(pg.sounds);
       if (r.mods) { try { S.mods = await Api.mods(); } catch { /* the list is read again later */ } }
       if (typeof r.discord === "boolean" && Api.discordSet && S.discord && S.discord.configured && !!S.discord.on !== r.discord) {
         await Api.discordSet(r.discord);
@@ -5027,7 +5138,7 @@
   // (replays1) The account's choice to share its online games' replays, and watching them live, with everyone signed in
   async function loadShareSetting() {
     if (!Api.onlineSettings || !S.online || !S.online.user) return;
-    const now = () => JSON.stringify([S.shareReplays, S.shareError, S.shareReplaysAsked]), was = now(), flagWas = S.flag;
+    const now = () => JSON.stringify([S.shareReplays, S.shareError, S.shareReplaysAsked, S.look]), was = now(), flagWas = S.flag;
     const r = await Promise.resolve(Api.onlineSettings()).catch((e) => ({ ok: false, error: String(e) }));
     S.shareReplaysAsked = true;
     // (an older server has no such address; any other failed answer is said, with Try again, and changes nothing known before)
@@ -5037,8 +5148,12 @@
     S.shareReplays = r.ok && typeof r.share_replays === "boolean" ? r.share_replays : null;
     // (0.23.14: the flag beside one's name. undefined: not known, or a server before 0.9.4, which has none; null: never chosen)
     S.flag = r.ok && "country" in r ? r.country : undefined;
+    // (TODO 304: null: a server that knows no avatars. A choice still on its way to the server stays as it was made)
+    if (!lookTimer) S.look = r.ok && Array.isArray(r.emblems) ? { avatar: r.avatar || "", emblem: r.emblem || "", emblems: r.emblems } : null;
+    if (S.look) lookMine();
     if (S.flag === null && S.flagHere === undefined && Api.windowsCountry) S.flagHere = await Api.windowsCountry().catch(() => "");
     if (was !== now() && S.view === "settings" || flagWas !== S.flag && ["settings", "multiplayer"].includes(S.view)) render();
+    if (S.lookSoon) { S.lookSoon = false; const e = S.view === "settings" && $("#avatarPanel"); if (e) e.scrollIntoView({ block: "start" }); }
   }
   // (0.23.14) The flag beside one's name: chosen in Settings, or offered once on the Multiplayer page with the country Windows is
   // set to. Nothing is shown until the player says so, and "No flag" is an answer.
@@ -5064,6 +5179,28 @@
     if (S.view === "multiplayer") refreshOnline(true);
     render();
   }
+  // (TODO 304) The avatar and the emblem beside one's name. Seen at once; the server is told when the player stops clicking through them.
+  let lookTimer = 0;
+  const lookSettingHtml = () => (S.look && Api.onlineLookSet && S.online && S.online.user ? Avatars.panel(S.look, S.online.user) : "");
+  function lookPick(change) {
+    if (!S.look) return;
+    Object.assign(S.look, change);
+    lookMine();
+    panelDraw("avatarPanel", lookSettingHtml());
+    clearTimeout(lookTimer);
+    lookTimer = setTimeout(async () => {
+      const user = S.online && S.online.user, at = lookTimer, r = await Api.onlineLookSet(S.look.avatar, S.look.emblem).catch((e) => ({ ok: false, error: String(e) }));
+      if (lookTimer !== at) return;  // (picked again meanwhile: that one's answer counts)
+      lookTimer = 0;
+      if (!S.online || S.online.user !== user) return;
+      if (!r.ok) { toast("That didn't change: " + plainError(r.error, "try again in a moment."), 5000); return loadShareSetting(); }
+      S.look = { avatar: r.avatar || "", emblem: r.emblem || "", emblems: r.emblems || [] };
+      lookMine();
+      panelDraw("avatarPanel", lookSettingHtml());
+    }, 700);
+  }
+  // (one's own picture in the side bar)
+  function lookMine() { if (S.me) { S.me.avatar = S.look.avatar; drawUserChip(); } }
   async function toggleShareReplays() {
     const r = await Api.onlineSettingsSet(!S.shareReplays);
     if (!r.ok) return toast("That didn't change: " + plainError(r.error, "try again in a moment."), 5000);
@@ -5171,6 +5308,12 @@
       if (S.chat.user && bellOf(n.l.room) !== "off" && !S.mutedNames.includes(n.l.name)) say(n.l);
     }, Math.max(0, wait));
   }
+  // (TODO 302) the sound of a chat's line, one for one line: a private message, or this player's name where a chat's bell lets it through
+  function chatSound(l) {
+    if (S.mutedNames.includes(l.name) || bellOf(l.room) === "off") return;
+    if (l.room > 0 && Sounds.state.kinds.message) Sounds.say("message", l.id);
+    else if (namesMe(l.text)) Sounds.say("name", l.id);
+  }
   function bellSet(room, how) {
     const b = store.get("chatBell", {});
     b[room] = how;
@@ -5277,13 +5420,13 @@
         if (!chatAdd(l)) continue;
         if ((c.me && l.user === c.me.id) || l.info || c.blocked.includes(l.name)) continue;
         const looking = S.view === "chat" && c.room === l.room && document.hasFocus();
-        if (l.room <= 0) { if (!(S.view === "chat" && c.room === l.room)) c.pubNew[l.room] = true; roomTell(l); continue; }
+        if (l.room <= 0) { if (!(S.view === "chat" && c.room === l.room)) c.pubNew[l.room] = true; roomTell(l); if (!looking) chatSound(l); continue; }
         if (looking) continue;
         const rm = chatRoom(l.room);
         if (rm) rm.unread = (rm.unread || 0) + 1;
         const quiet = bellOf(l.room) === "off", inv = inviteOf(l);
         if (inv) inviteHeard(l, inv, quiet);
-        else if (!quiet && !S.mutedNames.includes(l.name)) notify(`Reforged · ${l.name}`, l.text);
+        else if (!quiet && !S.mutedNames.includes(l.name)) { notify(`Reforged · ${l.name}`, l.text); chatSound(l); }
       }
       if (S.view === "chat") await chatMarkRead();
       if (rooms) await chatOverview();
@@ -5321,6 +5464,7 @@
   }
   // the page's parts drawn again; a field being typed in keeps its focus and cursor (its text is kept in S.chat)
   function drawChat() {
+    if (Press.hold(drawChat)) return;
     chatBadge();
     if (S.view !== "chat") return;
     const log = $("#chatLines");
@@ -5515,7 +5659,7 @@
       return `<div style="min-width:0"><div class="chat-title">${r.lang ? `<span data-no-i18n># ${esc(r.name)}</span>` : "# Reforged chat"}</div><div class="faint" style="font-size:12.5px">Everyone signed in · ${c.onlineCount} online now · words that aren't allowed show as stars · click a name to message, befriend, report or block</div></div>`
         + (both ? `<div class="chat-head-do"><button type="button" class="btn tiny ghost" id="chatPubLeave">Leave this room</button></div>` : "");
     }
-    const who = r.members.map((m) => `<span class="chat-who">${pdot(m.online)}${isMe(m.name) ? "You" : chatName(m.name)}</span>`).join("");
+    const who = r.members.map((m) => `<span class="chat-who">${pdot(m.online)}${isMe(m.name) ? "You" : markOf(m) + chatName(m.name)}</span>`).join("");
     const armed = Date.now() - c.leaveArmed < 4000;
     return `<div style="min-width:0"><div class="chat-title" data-no-i18n>${esc(chatTitle(r))}</div><div class="chat-whos">${who}</div></div>
       <div class="chat-head-do"><input type="text" id="chatInvite" placeholder="Bring in a player" maxlength="20" value="${esc(c.invite)}"><button type="button" class="btn tiny" id="chatInviteGo">Invite</button>
@@ -5537,7 +5681,7 @@
       if (l.info) return sep + `<div class="chat-line info"><span class="chat-time">${t}</span><span class="chat-text">${esc(l.text)}</span></div>`;
       const mine = c.me && l.user === c.me.id;
       const inv = inviteOf(l);
-      return sep + `<div class="chat-line ${mine ? "mine" : ""}" data-no-i18n><span class="chat-time">${t}</span><button type="button" class="chat-name" data-chatname="${esc(l.name)}">${esc(l.name)}</button>${inv ? inviteLineHtml(l, inv, list) : `<span class="chat-text">${esc(l.text)}</span>`}</div>`;
+      return sep + `<div class="chat-line ${mine ? "mine" : ""}" data-no-i18n><span class="chat-time">${t}</span>${markOf(l)}<button type="button" class="chat-name" data-chatname="${esc(l.name)}">${esc(l.name)}</button>${inv ? inviteLineHtml(l, inv, list) : `<span class="chat-text">${esc(l.text)}</span>`}</div>`;
     }).join("");
   }
   function chatSideHtml() {
@@ -5546,7 +5690,7 @@
     const priv = r && r.kind === "private";
     const inRoom = (name) => priv && r.members.some((m) => m.name.toLowerCase() === name.toLowerCase());
     const f = S.friends;
-    const row = (name, online, sub, flag) => `<div class="chat-person">${pdot(online)}<span class="chat-person-name">${flag || ""}${chatName(name)}${sub ? `<span class="faint">${esc(sub)}</span>` : ""}</span>
+    const row = (name, online, sub, flag) => `<div class="chat-person">${pdot(online)}<span class="chat-person-name"><span class="cp-n">${flag || ""}${chatName(name)}</span>${sub ? `<span class="faint">${esc(sub)}</span>` : ""}</span>
       <span class="chat-person-do">${priv && !inRoom(name) ? `<button type="button" class="btn tiny" data-chatinvite="${esc(name)}">Invite</button>` : ""}<button type="button" class="btn tiny ghost" data-chatwith="${esc(name)}">Message</button></span>${online ? inviteBtn(name, "btn tiny chat-to-lobby") : ""}</div>`;
     const where = (x) => (x.lobby ? (x.lobby.in_game ? "in a battle" : x.lobby.queue ? "in a ranked match" : "in a lobby") : x.online ? "online" : x.last_seen ? `last here ${when(x.last_seen)}` : "offline");
     const friends = !f ? (S.friendsError ? failState(S.friendsError, "Your friends", "friends") : listState("loading", "Looking for your friends…"))
@@ -5560,7 +5704,7 @@
           <div class="chat-legend faint">${pdot(true)} online <span style="width:10px"></span>${pdot(false)} offline</div></div></div>
       <div class="panel"><div class="panel-head"><span class="panel-title">Online now</span>${c.rooms.length ? `<span class="faint" style="font-size:12px">${c.onlineCount}</span>` : ""}</div>
         <div class="panel-body chat-online">${!c.rooms.length ? (c.error ? `<div class="faint">Shows once the game server answers.</div>` : listState("loading", "Looking for who is online…"))
-          : others.length ? others.map((p) => row(p.name, true, "")).join("") : `<div class="faint">${c.onlineCount > 1 ? "Only your friends, above." : "Just you for now."}</div>`}
+          : others.length ? others.map((p) => row(p.name, true, "", markOf(p))).join("") : `<div class="faint">${c.onlineCount > 1 ? "Only your friends, above." : "Just you for now."}</div>`}
           ${c.onlineCount > c.online.length ? `<div class="faint" style="font-size:12px; margin-top:8px">and ${c.onlineCount - c.online.length} more</div>` : ""}</div></div>`;
   }
 
@@ -5623,6 +5767,7 @@
     S.inv.heard[key] = Date.now();
     const user = S.chat.user, about = await inviteCheck(l.name, inv);
     if (S.chat.user !== user || S.mutedNames.includes(l.name)) return;
+    if (!quiet) { if (about) Sounds.say("invite", l.id); else chatSound(l); }
     if (!about) return quiet ? undefined : notify(`Reforged · ${l.name}`, l.text);  // (over already: told as any private message is)
     if (!quiet) notify("Reforged", tr("{name} invites you to their lobby", { name: l.name }));
     if (S.view === "chat" && S.chat.room === l.room && document.hasFocus()) return;  // (the line itself has Join)
@@ -5632,6 +5777,7 @@
   const inviteAbout = (a) => (a.locked ? `<span>A locked lobby: its name shows once you are in it.</span>` : `<b data-no-i18n>${esc(a.name)}</b> <span class="faint" data-no-i18n>${esc((mapByFolder(a.map) || {}).name || a.map)}</span>`);
   const inviteJoinBtn = (line) => `<button type="button" class="btn primary tiny" data-invitejoin="${line}">${inLobby() ? "Leave and join" : "Join"}</button>`;
   function drawInviteBar() {
+    if (Press.hold(drawInviteBar)) return;
     const b = S.inv.bar, old = document.getElementById("inviteBar");
     if (b && (S.chat.user !== b.user || S.mutedNames.includes(b.from) || (S.online && S.online.running) || (inLobby() && S.online.lobby.id === b.inv.id) || Date.now() - b.at > 600000)) S.inv.bar = null;
     if (!S.inv.bar) { if (old) old.remove(); return; }
@@ -5792,6 +5938,7 @@
     if (r.matched) {
       queueSet(null);
       toast("Match found: into its lobby", 5000);
+      Sounds.say("start");
       notify("Reforged", tr("Match found: your ranked game is starting"));
       if (S.view !== "multiplayer") go("multiplayer");
       return refreshOnline(true);
@@ -6351,6 +6498,7 @@
     return `<label><span class="lbl">${label}</span><select data-gen="${key}">${genOpt("", "Random", c[key])}${[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map((d) => genOpt(String(d), d === 0 ? "0 (least)" : d === 1 ? "1 (most)" : String(d), c[key])).join("")}</select></label>`;
   };
   function drawGen() {
+    if (Press.hold(drawGen)) return;
     const d = $("#genDialog");
     if (!d || !d.open) return;
     const c = S.gen.cfg, info = S.gen.info, lists = S.gen.lists || {};
@@ -6724,7 +6872,7 @@
   // --- the lobby's map and mods: from the vault, or from the host's launcher ---
   const lobbyAskKey = () => { const l = S.online.lobby, st = l.setup; return l.id + ":" + st.map + "|" + lobbyMapWant() + ":" + (st.mods || []).map(modAskKey).join(","); };
   async function fetchMissing() {
-    if (!inLobby() || !Api.onlineWant) return;
+    if (!inLobby() || !Api.onlineWant || inMission()) return;  // (a mission is in every player's own game)
     const st = S.online.lobby.setup, key = lobbyAskKey();
     if (S.askedFor === key) return;
     S.askedFor = key;
@@ -6898,6 +7046,16 @@
   if (window.Survival) {
     Survival.init({ nameIn, S, Api, toast, render, plainError, gameForReplay, go, mapOf, engineOf, launchKind, installed, gameBuild, buildNo, pageHead, loc, defaultColors: DEFAULT_COLORS, builtinMaps,
       refreshLists: async () => { S.maps = (await Api.maps()).sort((a, b) => a.name.localeCompare(b.name)); } });
+  }
+  // ---- (campaign.js) the campaign page: the missions' times and their boards ----
+  if (window.Campaign) {
+    Campaign.init({ nameIn, S, Api, toast, render, plainError, gameForReplay, go, pageHead, canStart: () => canDo("campaign") && buildNo() >= 43,
+      day: (t) => new Date(t * 1000).toLocaleDateString(loc(), { dateStyle: "medium" }) });
+  }
+  // ---- (coop.js, TODO 265) Campaign > Co-op: a mission for several players ----
+  if (window.Coop) {
+    Coop.init({ S, Api, render, plainError, preview, putHtml, nameIn, chatName, codeBox, flagOf, memberNeeds, gameServerHtml, lobbyProblems, lobbyMissing, lobbyHost, lobbyChange, onlineDo, inLobby, inMission, buildNo,
+      onPage: onlinePage, gameReady: () => ready(onlineEngine()), chatPanel: (l) => lobbyChatPanel(S.online, l, []), rejoinHtml, saves: () => ours(S.saves).filter((r) => r.online), seats: seatLinks });
   }
   // ---- (launcher 0.23.3, pg-launcher) the survival playground under the Reforged Survival tab: playground.js draws the cards and starts the games ----
   if (window.Playground) {
@@ -7187,20 +7345,11 @@
   }
   // (requested: a campaign option to start or continue: the game's own campaign screens, opened by
   // the fork's uimain.lua hook from game build ui-43 on; the engine's manifest names the launch "campaign")
-  function campaignPanel() {
-    if (!canDo("campaign") || buildNo() < 43) return "";
-    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><span class="panel-title">Campaign</span><span class="faint" style="font-size:12px">Forged Alliance's own story, six operations</span></div>
-      <div class="panel-body row" style="gap:8px; padding-top:12px; flex-wrap:wrap; align-items:center">
-        <button type="button" class="btn primary" data-campaign="continue" title="The operation after the last one you finished (the first, if none)">Continue the campaign</button>
-        <button type="button" class="btn" data-campaign="new" title="The first operation's briefing">New campaign</button>
-        <button type="button" class="btn ghost" data-campaign="select" title="The game's list of operations">Choose an operation</button>
-        <span class="faint" style="font-size:12.5px">Opens the game at the operation's briefing, where you choose your faction and difficulty. The campaign is a work in progress: please report what goes wrong.</span>
-      </div></div>`;
-  }
   async function launchCampaign(how) {
     const e = canDo("campaign");
     if (!e) return toast("This game build has no campaign start.", 4000);
     const r = await Api.launch({ engine: e.id, kind: "campaign", campaign: how, fullscreen: S.fullscreen, size: S.size });
+    if (r.ok && !r.preview && window.Campaign) Campaign.launched(r.log);
     if (r.preview) return toast("Opened in a browser, so nothing starts.", 3000);
     toast(r.ok ? (how === "select" ? "Opening the campaign's operations…" : "Opening the operation's briefing…") : "Could not start it: " + plainError(r.error, "try again in a moment."), r.ok ? 3200 : 6000);
   }
@@ -7289,7 +7438,7 @@
   const usedMapCopy = (i) => (i && (i.copies.find((c) => !!c.ours === !!i.ours) || i.copies[0])) || null;
   // (the lobby's map is here, but no copy has the host's files)
   function mapDiffers() {
-    if (!inLobby() || lobbyHost()) return false;
+    if (!inLobby() || lobbyHost() || inMission()) return false;
     const folder = S.online.lobby.setup.map, want = lobbyMapWant(), i = want && mapOf(folder) ? mapInfoOf(folder) : null;
     return !!i && i.copies.length > 0 && !i.copies.some((c) => c.files === want);
   }
@@ -7308,7 +7457,7 @@
   function lobbyMapFiles() {
     if (!inLobby() || S.online.running || S.online.lobby.starting) return;
     const l = S.online.lobby, st = l.setup;
-    if (!st || !st.map || st.resume) return;
+    if (!st || !st.map || st.resume || l.campaign) return;
     const seen = S.mapInfo && S.mapInfo.maps === S.maps && S.mapInfo.at[st.map];
     if (!seen || Date.now() - seen > 10000) readMapInfo(st.map, true);
     if (lobbyHost()) {
@@ -7728,6 +7877,7 @@
       ${S.mods.filter((m) => m.builtin).map((m) => `<div class="mod-row"><div><b>${esc(m.name)}</b> <span class="tag ${m.kind === "AI" ? "accent" : "gold"}">${esc(m.kind)}</span><div class="faint" style="font-size:12.5px">${esc(m.note || "")}</div></div></div>`).join("")}`;
   }
   function drawMods() {
+    if (Press.hold(drawMods)) return;
     const d = $("#modsDialog");
     if (!d || !d.open) return;
     const lobby = S.modsFor === "lobby" && inLobby();
@@ -7880,9 +8030,10 @@
     const lobbyStage = (o) => [!!o.running, !!o.member, !!(o.lobby && o.lobby.starting)].join();
     setInterval(async () => {
       const was = S.online;
-      if (S.view === "multiplayer" || !was || !was.user || !(was.running || was.member)) return;
+      if (onlinePage() || !was || !was.user || !(was.running || was.member)) return;
       const o = await Api.onlineInfo().catch(() => null);
-      if (o && S.view !== "multiplayer" && S.online === was && lobbyStage(o) !== lobbyStage(was)) refreshOnline();
+      if (o && !onlinePage()) lobbySounds(o);  // (TODO 302)
+      if (o && !onlinePage() && S.online === was && lobbyStage(o) !== lobbyStage(was)) refreshOnline();
     }, 3000);
     // (0.15.0: the chat follows the sign-in; the open chat is read when the window comes back)
     chatEnsure();

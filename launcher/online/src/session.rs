@@ -39,11 +39,22 @@ pub struct Plan {
     pub tail: Vec<String>,
 }
 
+/// (0.23.22, TODO 300) Whether this member's game is told that cheats are on (--online-cheats): by the server's word on the
+/// lobby (server 0.9.9, "cheats": true), which every member's launcher shows, and by nothing else: not by the option in
+/// the setup, nor by the host's session. Without it the game plays any setup without cheats.
+pub fn cheats_told(lobby: &Value) -> bool {
+    lobby["cheats"].as_bool() == Some(true)
+}
+
 /// (launcher 0.20.2, PR-21) The game's command as both kinds of online game start it: the program and its
 /// arguments, --gpgnet, the scripts' tail, its working folder, and no console (no_console).
-pub fn game_command(plan: &Plan, gpgnet_port: u16) -> std::process::Command {
+pub fn game_command(plan: &Plan, gpgnet_port: u16, cheats: bool) -> std::process::Command {
     let mut cmd = std::process::Command::new(&plan.exe);
-    cmd.args(&plan.args).arg("--gpgnet").arg(format!("127.0.0.1:{}", gpgnet_port)).args(&plan.tail);
+    cmd.args(&plan.args).arg("--gpgnet").arg(format!("127.0.0.1:{}", gpgnet_port));
+    if cheats {
+        cmd.arg("--online-cheats");
+    }
+    cmd.args(&plan.tail);
     if let Some(c) = &plan.cwd {
         cmd.current_dir(c);
     }
@@ -235,7 +246,7 @@ pub fn run(api: &Api, token: &str, role: Role, joined: &Value, plan: &Plan, stop
     })?;
     let (tx, rx) = mpsc::channel::<Ev>();
     let started = SystemTime::now();
-    let mut cmd = game_command(plan, server.port());
+    let mut cmd = game_command(plan, server.port(), false);  // (a lobby set up in the game: never)
     let mut child = cmd.spawn().map_err(|e| {
         link.stop();
         leave();
@@ -481,6 +492,7 @@ pub fn save_sidecar(lobby: &Value, saved_by: &Value, label: &str, build: &str, g
     let setup = &lobby["setup"];
     let names: HashMap<i64, String> = lobby["members"].as_array().cloned().unwrap_or_default().iter()
         .filter_map(|m| Some((m["id"].as_i64()?, m["name"].as_str()?.to_string()))).collect();
+    let mission = setup["options"]["ReforgedCoop"] == "shared";
     let mut seats = Vec::new();
     for s in setup["slots"].as_array().cloned().unwrap_or_default() {
         let kind = s["kind"].as_str().unwrap_or("open");
@@ -490,7 +502,8 @@ pub fn save_sidecar(lobby: &Value, saved_by: &Value, label: &str, build: &str, g
         // (the army's owner in the game: the save's own seat when this game was itself resumed, else who sat there)
         let owner = s["seat_of"].as_i64().or(s["user"].as_i64());
         // (whoever played it left during the battle, or nobody sat in it when this game resumed: the AI's now)
-        let left = s["user"].as_i64().map_or(true, |u| gone.contains(&u));
+        // (TODO 265: but a mission's players share its one army: no AI takes anybody's place, and the save goes on with all of them)
+        let left = !mission && s["user"].as_i64().map_or(true, |u| gone.contains(&u));
         let mut seat = serde_json::json!({ "spot": s["spot"], "faction": s["faction"], "team": s["team"], "color": s["color"] });
         if kind == "player" && !left {
             seat["kind"] = serde_json::json!("player");
@@ -705,7 +718,7 @@ pub fn run_direct(api: &Api, token: &str, role: DirectRole, lobby: &Value, ticke
     })?;
     let (tx, rx) = mpsc::channel::<Ev>();
     let started = SystemTime::now();
-    let mut cmd = game_command(plan, server.port());
+    let mut cmd = game_command(plan, server.port(), cheats_told(lobby));
     let rejoining = matches!(role, DirectRole::Rejoin { .. });
     let mut child = cmd.spawn().map_err(|e| {
         end_early();
@@ -1101,6 +1114,19 @@ fn kill(pid: u32) {
 mod tests {
     use super::*;
 
+    // (TODO 265) A mission's players share its army: one who left keeps their seat in the save, where a battle's goes to an AI
+    #[test]
+    fn a_missions_save_keeps_all_its_players() {
+        use serde_json::json;
+        let lobby = |o: Value| json!({ "members": [{ "id": 1, "name": "Alice" }], "setup": { "map": "X1CA_001", "options": o, "mods": [], "slots": [
+            { "spot": 1, "kind": "player", "user": 1 }, { "spot": 2, "kind": "player", "user": 2, "seat_name": "Bob" }, { "spot": 3, "kind": "open" }] } });
+        let gone = HashSet::from([2]);
+        let seats = |o: Value| save_sidecar(&lobby(o), &json!({ "name": "Alice" }), "s", "ui-110", &gone)["seats"].as_array().unwrap().iter().map(|s| (s["kind"].clone(), s["user"].clone(), s["name"].clone())).collect::<Vec<_>>();
+        assert_eq!(seats(json!({ "ReforgedCoop": "shared" }))[1], (json!("player"), json!(2), json!("Bob")));
+        assert_eq!(seats(json!({}))[1].0, json!("ai"));
+        assert_eq!(seats(json!({ "ReforgedCoop": "shared" })).len(), 2);
+    }
+
     // (relay3) The server says members cannot reach the game's relay: this PC, another player, several; nobody: no line
     #[test]
     fn a_line_when_a_member_cannot_reach_the_games_relay() {
@@ -1163,6 +1189,24 @@ mod tests {
         assert!(!log.contains("127.0.0.1") && !log.contains("abab") && !log.contains("Kestrel") && !log.contains("Ostrava"), "{}", log);
     }
 
+    // (TODO 300) The game hears of cheats only from the server's own word on the lobby, before the scripts' arguments
+    #[test]
+    fn only_the_servers_word_gives_cheats() {
+        for (lobby, told) in [
+            (serde_json::json!({ "cheats": true }), true),
+            (serde_json::json!({ "cheats": false, "setup": { "options": { "CheatsEnabled": "true" } } }), false),
+            (serde_json::json!({ "setup": { "options": { "CheatsEnabled": "true" } } }), false),
+            (serde_json::json!({ "cheats": "true" }), false),
+            (serde_json::json!({}), false),
+        ] {
+            assert_eq!(cheats_told(&lobby), told, "{}", lobby);
+        }
+        let plan = Plan { exe: PathBuf::from("game.exe"), args: vec!["--a".into()], cwd: None, replays: None, tail: vec!["--".into(), "/x".into()] };
+        let args = |cheats| game_command(&plan, 7, cheats).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+        assert_eq!(args(false), "--a --gpgnet 127.0.0.1:7 -- /x");
+        assert_eq!(args(true), "--a --gpgnet 127.0.0.1:7 --online-cheats -- /x");
+    }
+
     // (PR-21) A program the session starts has no console: it can't open CON. Before 0.20.2 the game inherited the
     // starter's console, or Windows made a window for one when the starter (the launcher) had none.
     #[cfg(windows)]
@@ -1170,7 +1214,7 @@ mod tests {
     fn the_game_is_started_without_a_console() {
         let comspec = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
         let plan = Plan { exe: PathBuf::from(comspec), args: vec!["/d".into(), "/c".into(), "echo x>CON".into()], cwd: None, replays: None, tail: Vec::new() };
-        let status = game_command(&plan, 1).status().expect("cmd.exe started");
+        let status = game_command(&plan, 1, false).status().expect("cmd.exe started");
         assert!(!status.success(), "the program opened a console (CON): it was started with one");
     }
 }

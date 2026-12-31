@@ -99,6 +99,29 @@ pub(crate) fn record_map_install(root: &Path, key: &str, item: &Value) {
     write_map(root, "vault-maps.json", &r);
 }
 
+/// (TODO 309) A mod's version as the vault shows it
+fn version_of(m: &Value) -> String {
+    if str_of(m, "version_text").is_empty() { m["version"].to_string() } else { str_of(m, "version_text").to_string() }
+}
+
+/// (TODO 309) In the vault's list (`key`: "maps" or "mods") an item with a newer version by the same uploader gets `old: true`:
+/// the vault pages leave it out (a player saw Start Positions 1 beside 2). It stays in the list and can be fetched: a lobby or
+/// a replay with the older version still needs it.
+pub(crate) fn mark_old(list: &mut Value, key: &str) {
+    let items = approved(list, key);
+    let line = |m: &Value| if key == "mods" { str_of(m, "uid").to_ascii_lowercase() } else { base_of(str_of(m, "folder")) };
+    let newer = |a: &Value, b: &Value| {
+        let by_version = if key == "mods" { version_cmp(&version_of(a), &version_of(b)) } else { folder_version(str_of(a, "folder")).cmp(&folder_version(str_of(b, "folder"))) };
+        by_version.then(a["id"].as_i64().cmp(&b["id"].as_i64())) == std::cmp::Ordering::Greater
+    };
+    for m in list.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
+        let mine = line(m);
+        if str_of(m, "status") == "approved" && !mine.is_empty() && items.iter().any(|o| o["uploader_id"] == m["uploader_id"] && line(o) == mine && newer(o, m)) {
+            m["old"] = json!(true);
+        }
+    }
+}
+
 fn approved(list: &Value, key: &str) -> Vec<Value> {
     list[key].as_array().map(|l| l.iter().filter(|m| str_of(m, "status") == "approved").cloned().collect()).unwrap_or_default()
 }
@@ -203,7 +226,6 @@ fn mod_updates(root: &Path, list: &Value) -> Result<Vec<Value>, String> {
             Some((u, v)) if u == uid && v == ver => {}
             _ => continue,
         }
-        let version_of = |m: &Value| if str_of(m, "version_text").is_empty() { m["version"].to_string() } else { str_of(m, "version_text").to_string() };
         let best = items.iter().filter(|m| str_of(m, "uid") == uid).max_by(|a, b| version_cmp(&version_of(a), &version_of(b)).then(a["id"].as_i64().cmp(&b["id"].as_i64())));
         let Some(best) = best else { continue };
         if version_cmp(&version_of(best), &ver) != std::cmp::Ordering::Greater {
@@ -464,5 +486,24 @@ mod tests {
         assert_eq!(version_cmp("2", "2.0"), Equal);
         assert_eq!(version_cmp("v10", "9"), Greater);
         assert_eq!(version_cmp("", "1"), Less);
+    }
+
+    #[test]
+    fn older_versions_are_marked() {
+        let it = |id: i64, folder: &str, uid: &str, ver: &str, by: i64, status: &str| json!({ "id": id, "folder": folder, "uid": uid, "version_text": ver, "version": 1, "uploader_id": by, "status": status });
+        let old = |l: &Value, key: &str| -> Vec<i64> { l[key].as_array().unwrap().iter().filter(|m| m["old"] == true).map(|m| m["id"].as_i64().unwrap()).collect() };
+        let mut mods = json!({ "mods": [
+            it(98, "sp", "start", "2", 7, "approved"), it(72, "sp", "start", "1", 7, "approved"), it(80, "sp", "start", "1", 8, "approved"),
+            it(81, "x", "x", "1.10", 7, "approved"), it(82, "x", "x", "1.9", 7, "approved"), it(83, "x", "x", "3", 7, "pending"), it(84, "y", "", "1", 7, "approved"), it(85, "z", "", "2", 7, "approved") ] });
+        mark_old(&mut mods, "mods");
+        assert_eq!(old(&mods, "mods"), vec![72, 82]); // (another player's copy, one still waiting and mods without a uid change nothing)
+        let mut maps = json!({ "maps": [
+            it(1, "glass", "", "", 7, "approved"), it(36, "Glass.v0002", "", "", 7, "approved"), it(14, "beach.v0008", "", "", 7, "approved"), it(60, "beach.v0010", "", "", 7, "approved"),
+            it(61, "beach.v0009", "", "", 7, "approved"), it(62, "beach.v0011", "", "", 9, "approved") ] });
+        mark_old(&mut maps, "maps");
+        assert_eq!(old(&maps, "maps"), vec![1, 14, 61]);
+        let mut none = json!({ "ok": false, "error": "No answer." });
+        mark_old(&mut none, "maps");
+        assert_eq!(none["error"], "No answer.");
     }
 }

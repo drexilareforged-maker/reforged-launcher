@@ -53,7 +53,7 @@ window.SettingsBackup = (() => {
     "Discord",
     "Muted players",
     "Mods turned on",
-    "Saved setups and how the lists look",
+    "Saved setups, look, sounds and lists",
     "On",
     "Off",
     "Changed",
@@ -153,7 +153,7 @@ window.SettingsBackup = (() => {
       if (l.muted) rows.push(["Muted players", esc(`${l.muted.now} now, ${l.muted.will} in the file`), l.muted.differs, false]);
       if (l.mods) rows.push(["Mods turned on", esc(`${l.mods.now} now, ${l.mods.will} in the file`), l.mods.differs, false]);
       const pg = l.page || { file: 0, changed: [] };
-      if (pg.file) rows.push(["Saved setups and how the lists look", esc(`${pg.changed.length} different`), pg.changed.length > 0, false]);
+      if (pg.file) rows.push(["Saved setups, look, sounds and lists", esc(`${pg.changed.length} different`), pg.changed.length > 0, false]);
       anyWrite = anyWrite || (st.launcher && rows.length > 0);
       parts.push(`<div class="ki-part"><label class="ki-check"><input type="checkbox" id="sbLauncher" ${st.launcher ? "checked" : ""} ${rows.length ? "" : "disabled"}> <b>Launcher settings</b></label></div>
         <dl class="kv ki-kv">${rows.map(([name, val, changed, lang]) => `<dt>${name}</dt><dd ${lang ? "data-no-i18n" : ""}>${val}${changed ? ` <span class="tag accent">Changed</span>` : ""}</dd>`).join("")}</dl>`);

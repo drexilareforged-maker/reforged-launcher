@@ -232,7 +232,12 @@ pub(crate) fn credit_query(c: &Value) -> String {
 #[tauri::command]
 pub async fn cv_mods(app: tauri::State<'_, App>, search: String) -> Result<Value, String> {
     let root = root_of(&app)?;
-    off(move || ok(signed_call(&root, "GET", &format!("/api/v1/mods?q={}", q(search.trim())), None))).await
+    off(move || {
+        let mut r = ok(signed_call(&root, "GET", &format!("/api/v1/mods?q={}", q(search.trim())), None));
+        crate::vaultupdates::mark_old(&mut r, "mods"); // (TODO 309)
+        r
+    })
+    .await
 }
 
 /// { kind: "map"|"mod", folder?, uid?, version?, content? } -> { item, hidden }

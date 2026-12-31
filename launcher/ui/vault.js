@@ -262,7 +262,7 @@ window.CVault = (() => {
     const r = await H.askList(Api.cvMods(st.modSearch), "mods");
     if (n !== modsAsked) return;  // (a later search is under way: its answer is the one shown)
     st.modsError = r.ok ? "" : r.error || "No answer.";
-    if (r.ok) { st.mods = r.mods; S().vaultAdmin = !!r.admin; }
+    if (r.ok) { st.mods = r.mods.filter((m) => !m.old); S().vaultAdmin = !!r.admin; }  // (TODO 309: the newest version only)
     if (S().view === "mods") refresh();
     if (S().view === "mods" || S().view === "maps") loadModPreviews();
   }

@@ -272,12 +272,13 @@ window.LAUNCHER_DATA = {
       values: [["Off", "Off"], ["5", "5 min"], ["10", "10 min"], ["20", "20 min"]] },
     // (2026-12-10, requested by a player: "can you enable cheat-menu in lobby setting? This setting is available by
     // default in the game itself. I just wanted to spawn some experimental units for footage") The original game's own
-    // option (its LAN lobby's "Cheating"; the engine reads it: sim/session.cpp). `skirmishOnly`: an online lobby, the
-    // host's setup and a lobby's battle never show or send it (api.js fromLobby deletes it, so an online battle always
-    // has lobby-defaults.js' "false"). Not `reforged`: Vanilla has the game's own cheats too. Since 54: game ui-54 maps
+    // option (its LAN lobby's "Cheating"; the engine reads it: sim/session.cpp). `skirmishOnly`: no setup a
+    // lobby is made from has it, nor does a lobby's battle take it from there (api.js fromLobby). `lobbySwitch: n` (0.23.22,
+    // TODO 300): the one Skirmish-only option a host may switch in the lobby itself, of game build ui-n or later, where every
+    // player sees it; there the server's word "cheats" counts, not the option (app.js lobbyCheats). Not `reforged`: Vanilla has the game's own cheats too. Since 54: game ui-54 maps
     // the cheat keys in a game the launcher starts and builds the create-unit menu's command.
-    { key: "CheatsEnabled", label: "Cheats", group: "Game", def: "false", since: 54, skirmishOnly: true,
-      help: "On: the game's own cheat tools, in this Skirmish only. Alt+F2 opens the create-unit menu: tick units and press Create, or double-click one, and they appear where the mouse was (click an army's name in it to choose whose they are). Alt+T teleports the selection to the mouse, Ctrl+Alt+B gives 10,000 mass and energy, Alt+Delete removes the selection, Alt+N stops all damage to units, Ctrl+Alt+Z reveals the map; more typed in the command palette (Ctrl+Shift+P): ai_InstaBuild, ai_FreeBuild, KillAll. With the Reforged (Alt) key preset, the debug keys replace its Alt+T, N, D, B, V, A, Q and W orders in this game. Online games never have cheats.",
+    { key: "CheatsEnabled", label: "Cheats", group: "Game", def: "false", since: 54, skirmishOnly: true, lobbySwitch: 110,
+      help: "On: the game's own cheat tools, for everyone in the game. Alt+F2 opens the create-unit menu: tick units and press Create, or double-click one, and they appear where the mouse was (click an army's name in it to choose whose they are). Alt+T teleports the selection to the mouse, Ctrl+Alt+B gives 10,000 mass and energy, Alt+Delete removes the selection, Alt+N stops all damage to units, Ctrl+Alt+Z reveals the map; more typed in the command palette (Ctrl+Shift+P): ai_InstaBuild, ai_FreeBuild, KillAll. With the Reforged (Alt) key preset, the debug keys replace its Alt+T, N, D, B, V, A, Q and W orders in this game. In an online lobby only the host can turn them on, every player sees it, and the game is not rated.",
       values: [["false", "Off"], ["true", "On"]] },
     { key: "RemasterDayStart", label: "Time of day", group: "World", def: "morning",
       values: [["map", "Map's own light"], ["dawn", "Dawn"], ["morning", "Morning"], ["noon", "Noon"], ["afternoon", "Afternoon"],
@@ -429,13 +430,33 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-109", build: "a951be0b", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-110", build: "2a0167b5", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-31", title: "Game ui-110 · launcher 0.23.22", items: [
+      "When a game stood still for ten seconds, our own freeze report could hold it much longer, on a slow PC for good. It no longer does.",
+      "Campaign with friends: two to four players lead one army together through the Forged Alliance missions. Open Campaign, then Co-op.",
+      "Esc skips a cinematic in a campaign mission. With friends, the player who leads the mission skips it for everyone.",
+      "Reforged Survival, new waves: they come by the clock, with ever shorter pauses. From round 8 on the units come from three or four factions and change every game. You find them under Practice.",
+      "In Reforged games, one score table at the top right in place of two (Options > Interface > Score Table brings the old pair back).",
+      "In Reforged games, the first satellite of a Novax Center comes free with the centre.",
+      "In Reforged games, guns and missile silos under construction can be given their first target.",
+      "In Reforged games, tier 3 power generators beside tier 3 artillery make it fire faster, as on tier 2.",
+      "Unloading a transport: choose units in its cargo row and the unload order starts by itself.",
+      "A planned building dragged to a new place stands there at once.",
+      "Cheats with friends: the host can switch them on in an unrated online lobby, and everyone sees it. The cheat window can be moved.",
+      "AI: LOUD finds its way on many more maps, with transports too.",
+      "AI: M28: the halt at the start of a game is much shorter. It plays exactly as before.",
+      "Reforged AI, Advanced and Extreme: more engineers in the first minutes, and mass that lies unused goes into more factories.",
+      "Boards for campaign missions by time: today, this month and all time.",
+      "Launcher: its own size, colour themes and sounds (all in Settings), avatars and emblems.",
+      "Lobbies with a generated map: the players can vote for a new map.",
+      "Map Vault and Mod Vault list only the newest version of a map or mod.",
+    ] },
     { date: "2026-12-30", title: "Game ui-109 · launcher 0.23.21", items: [
       "Reforged AI, Advanced and Extreme: takes free mass points faster, upgrades earlier on small maps, plays island maps with an air force and a missile, and keeps room under a low unit limit.",
       "Survival surprises: a new option, off at first: between waves the enemy lands artillery, sends hidden Fire Beetles, fires missiles or flies in a commander. A second option sets how much you are told.",
@@ -664,7 +685,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.21",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.22",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -703,7 +724,7 @@ window.LAUNCHER_DATA = {
       ["The Fatboy's model", "Options, Video, Fatboy Model: the original game's model (the default) or the community model by mochegonni. Only your own picture changes; the Fatboy fights the same for everyone."],
       ["Range rings for any unit", "Hover an enemy to see its weapon and intel ranges. Strategic icons grow with the screen on big screens and can be made up to three times as big; mass markers up to three times."],
       ["Hotbuild keys", "Alt and a letter places a building family (Alt+E extractor, Alt+R power, Alt+F land factory...): press again for the next tier. Every build icon shows its key; change them in Key Bindings. Four presets in Options, Interface: Original, Reforged (Alt), Reforged (single key) and Hotbuild, the classic hotbuild keyboard."],
-      ["Cheats in Skirmish", "A Skirmish option, Off by default: the game's own cheat keys, and its create-unit menu (Alt+F2) to place any unit. Online games never have cheats."],
+      ["Cheats", "A game option, Off by default: the game's own cheat keys, and its create-unit menu (Alt+F2) to place any unit. In Skirmish, and in an online lobby when its host turns them on: every player sees it, and the game is not rated."],
       ["Chat tools", "/mute, /unmute, /report and /help in the game's chat; nobody can flood it (5 lines in 10 seconds, a taunt in 15)."],
       ["Formation preview", "Hold the button while you order a move in formation: marks on the ground show where each unit will stand."],
       ["Search in the options", "Type a word at the top of the game's Options and only the settings it fits are listed."],

@@ -3,6 +3,10 @@
 // run, "Reforged Survival result: rounds=N round=N seconds=N score=N mode=ranked|easy|hard seed=N", and the game writes every game as
 // replays/<profile>/LastGame.SCFAReplay.
 //
+// The wave tables (2026-12-30, game build ui-110): 1 = the waves as they were to ui-109, 2 = the running clock. The server says which one a week
+// is played on; this launcher tells it that it knows both (`tables=2`), sends the table of a run with its result (`table=N`, the word at the end
+// of the result line; none: 1), and gives the game's own lobby the week's table with its seed.
+//
 // What this file does:
 //   survival_get       the server's seed, boards and the player's own results (GET /api/v1/survival/...); an old server (0.7.x) has
 //                      no such route: its "the server answered 404" is turned into { ok: false, unavailable: true }, so the page says
@@ -25,6 +29,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The records kept (the newest)
 const KEEP: usize = 30;
+/// The first game build that knows the wave tables
+const TABLES_SINCE: u32 = 110;
 /// A game just started is not yet in the list of programs running: it counts as running for this long
 const STARTING_MS: u64 = 20_000;
 /// The tail of a game's log read for the result (the line comes at the end of a run)
@@ -63,11 +69,12 @@ fn save(root: &Path, runs: &[Value]) {
     }
 }
 
-/// The last result line of a game's log: { rounds, round, seconds, score, mode, seed, ended? } (seed "" when the game had none; ended "dead" or "quit")
+/// The last result line of a game's log: { rounds, round, seconds, score, mode, seed, table, ended? } (seed "" when the game had none; ended "dead" or "quit";
+/// table 1 when the line names none: a game before ui-110)
 pub(crate) fn parse_result(log: &str) -> Option<Value> {
     let line = log.lines().rev().find(|l| l.contains("Reforged Survival result: rounds="))?;
     let rest = &line[line.find("Reforged Survival result: ")? + "Reforged Survival result: ".len()..];
-    let mut out = json!({ "mode": "ranked", "seed": "" });
+    let mut out = json!({ "mode": "ranked", "seed": "", "table": 1 });
     let mut have = 0;
     for part in rest.split_whitespace() {
         let Some((k, v)) = part.split_once('=') else { continue };
@@ -78,6 +85,7 @@ pub(crate) fn parse_result(log: &str) -> Option<Value> {
             }
             "mode" => out["mode"] = json!(v),
             "seed" => out["seed"] = json!(v),
+            "table" => out["table"] = json!(v.parse::<i64>().ok()?),
             "ended" => out["ended"] = json!(v), // ("dead", or "quit": the game ended with the commander alive; the rounds cleared so far)
             _ => {}
         }
@@ -105,7 +113,7 @@ pub(crate) fn newest_replay(dir: &Path, started_ms: u64) -> Option<PathBuf> {
         let ok_ext = p.extension().map(|e| e.eq_ignore_ascii_case("SCFAReplay")).unwrap_or(false);
         let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         // (not one fetched from the server)
-        if !ok_ext || name.starts_with("vault-") || name.starts_with("live-") || name.starts_with("rsurv-") || name.starts_with("rejoin-") {
+        if !ok_ext || name.starts_with("vault-") || name.starts_with("live-") || name.starts_with("rsurv-") || name.starts_with("camp-") || name.starts_with("rejoin-") {
             return;
         }
         let Some(t) = fs::metadata(p).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64) else { return };
@@ -130,7 +138,7 @@ pub(crate) fn newest_replay(dir: &Path, started_ms: u64) -> Option<PathBuf> {
     best.map(|b| b.1)
 }
 
-fn replays_dir(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn replays_dir(root: &Path) -> Result<PathBuf, String> {
     let m = online_engine(root, "fa-remaster-fork")?;
     let dir = fill(str_of(m.get("replays").ok_or("That engine keeps no replays.")?, "dir"), &Base::light(root).vars())?;
     Ok(PathBuf::from(dir))
@@ -190,25 +198,33 @@ fn get(root: &Path, path: &str) -> Value {
     }
 }
 
-/// what: "seed", "me" or "board" (scope "week" or "all"; week: a week's number or -1 for this week)
+/// The server's address of a question; `tables=2`: this launcher knows both wave tables (without it a week on the new ones is refused with
+/// "update the launcher")
+fn path_of(what: &str, scope: Option<&str>, week: Option<i64>, table: Option<i64>) -> Option<String> {
+    Some(match what {
+        "seed" => "/api/v1/survival/seed?tables=2".to_string(),
+        "me" => "/api/v1/survival/me?tables=2".to_string(),
+        "board" if scope == Some("all") => match table {
+            Some(t) => format!("/api/v1/survival/board?scope=all&limit=100&tables=2&table={}", t),
+            None => "/api/v1/survival/board?scope=all&limit=100&tables=2".to_string(),
+        },
+        "board" => match week.filter(|w| *w >= 0) {
+            Some(w) => format!("/api/v1/survival/board?scope=week&week={}&limit=100&tables=2", w),
+            None => "/api/v1/survival/board?scope=week&limit=100&tables=2".to_string(),
+        },
+        _ => return None,
+    })
+}
+
+/// what: "seed", "me" or "board" (scope "week" or "all"; week: a week's number or -1 for this week; table: which waves' all-time board,
+/// none: this week's)
 #[tauri::command(async)]
-pub fn survival_get(app: tauri::State<'_, App>, what: String, scope: Option<String>, week: Option<i64>) -> Value {
+pub fn survival_get(app: tauri::State<'_, App>, what: String, scope: Option<String>, week: Option<i64>, table: Option<i64>) -> Value {
     let root = match root_of(&app) {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
-    let path = match what.as_str() {
-        "seed" => "/api/v1/survival/seed".to_string(),
-        "me" => "/api/v1/survival/me".to_string(),
-        "board" => {
-            let scope = if scope.as_deref() == Some("all") { "all" } else { "week" };
-            match week.filter(|w| *w >= 0) {
-                Some(w) if scope == "week" => format!("/api/v1/survival/board?scope=week&week={}&limit=100", w),
-                _ => format!("/api/v1/survival/board?scope={}&limit=100", scope),
-            }
-        }
-        _ => return fail("Not something this tab asks for."),
-    };
+    let Some(path) = path_of(&what, scope.as_deref(), week, table) else { return fail("Not something this tab asks for.") };
     let answer = get(&root, &path);
     if what == "seed" {
         keep_week_seed(&root, &answer);
@@ -218,7 +234,8 @@ pub fn survival_get(app: tauri::State<'_, App>, what: String, scope: Option<Stri
 
 // (fix-surv2, 2026-12-21) The seed the server gave for this week is kept, so that the game's own lobby ("This Week's Seed") offers exactly the
 // seed Ranked plays on, not one worked out from the PC's clock: every game the launcher starts is given it as `/reforgedweekseed <week>:<seed>`
-// (main.rs game_args) for as long as that week lasts. Kept when the seed is read (the tab opened, signed in).
+// (main.rs game_args) for as long as that week lasts. Kept when the seed is read (the tab opened, signed in). A game from ui-110 on is given
+// `<week>:<seed>:<table>`; an older one reads the two-part form only and knows only the old waves, so in a week on the new ones it is told nothing.
 fn week_seed_file(root: &Path) -> PathBuf {
     root.join("launcher").join("state").join("weekseed.json")
 }
@@ -232,19 +249,32 @@ fn keep_week_seed(root: &Path, answer: &Value) {
     if let Some(d) = f.parent() {
         let _ = fs::create_dir_all(d);
     }
-    let _ = fs::write(&f, serde_json::to_string(&json!({ "week": week, "seed": seed, "ends": ends })).unwrap_or_default());
+    let _ = fs::write(&f, serde_json::to_string(&json!({ "week": week, "seed": seed, "ends": ends, "table": answer["table"].as_i64().unwrap_or(1) })).unwrap_or_default());
 }
 
-/// "<week>:<seed>" of the week the server's seed counts for at `now` (seconds, Unix time), or None (nothing kept, or its week is over)
-fn week_seed_at(root: &Path, now: i64) -> Option<String> {
+/// The number of a game build's name ("ui-110" -> 110; 0: none in it)
+fn build_no(build: &str) -> u32 {
+    build.strip_prefix("ui-").map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>()).and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// "<week>:<seed>[:<table>]" of the week the server's seed counts for at `now` (seconds, Unix time), or None (nothing kept, its week is over,
+/// or the week is on waves that game build `game` has not got)
+fn week_seed_at(root: &Path, now: i64, game: u32) -> Option<String> {
     let v: Value = serde_json::from_str(&fs::read_to_string(week_seed_file(root)).ok()?).ok()?;
     let (week, seed, ends) = (v["week"].as_i64()?, v["seed"].as_i64()?, v["ends"].as_i64()?);
-    (week >= 0 && (1..=999_999_999).contains(&seed) && now < ends).then(|| format!("{}:{}", week, seed))
+    if week < 0 || !(1..=999_999_999).contains(&seed) || now >= ends {
+        return None;
+    }
+    match v["table"].as_i64().unwrap_or(1) {
+        t if game >= TABLES_SINCE => Some(format!("{}:{}:{}", week, seed, t)),
+        1 => Some(format!("{}:{}", week, seed)),
+        _ => None,
+    }
 }
 
 /// What the game is told of this week's seed (None: nothing kept for this week)
 pub(crate) fn week_seed_arg(root: &Path) -> Option<String> {
-    week_seed_at(root, (now_ms() / 1000) as i64)
+    week_seed_at(root, (now_ms() / 1000) as i64, build_no(&game_version_pub(root)))
 }
 
 /// A game was started from the tab (`log`: the game's log file, from the launch's answer)
@@ -315,8 +345,9 @@ pub fn survival_send(app: tauri::State<'_, App>, id: String) -> Value {
         Err(e) => return fail(format!("The run's replay file couldn't be read: {}", e)),
     };
     let path = format!(
-        "/api/v1/survival/results?mode=ranked&seed={}&rounds={}&seconds={}&score={}&build={}",
-        q(str_of(&rec, "seed")), res["rounds"].as_i64().unwrap_or(0), res["seconds"].as_i64().unwrap_or(0), res["score"].as_i64().unwrap_or(0), q(str_of(&rec, "build"))
+        "/api/v1/survival/results?mode=ranked&seed={}&rounds={}&seconds={}&score={}&build={}&table={}",
+        q(str_of(&rec, "seed")), res["rounds"].as_i64().unwrap_or(0), res["seconds"].as_i64().unwrap_or(0), res["score"].as_i64().unwrap_or(0), q(str_of(&rec, "build")),
+        res["table"].as_i64().unwrap_or(1)
     );
     let sent = (|| -> Result<Value, String> { api(&root)?.post_bytes(&path, &token(&root)?, &bytes) })();
     match sent {
@@ -383,6 +414,12 @@ mod tests {
         assert!(parse_result("Reforged Survival result: rounds=x round=2 seconds=1 score=1 mode=easy seed=").is_none());
         assert!(parse_result("Reforged Survival result: rounds=1 round=2 seconds=1 mode=easy seed=").is_none());
         assert!(parse_result("nothing here").is_none());
+        // (the wave table: the last word from ui-110 on; none is the old one; a damaged one is no result)
+        assert_eq!(r["table"].as_i64(), Some(1));
+        let new = "Reforged Survival result: rounds=3 round=4 seconds=812 score=1500 mode=ranked seed=7 ended=dead table=2";
+        let r = parse_result(new).unwrap();
+        assert_eq!((r["table"].as_i64(), str_of(&r, "ended")), (Some(2), "dead"));
+        assert!(parse_result(&new.replace("table=2", "table=x")).is_none());
         // (a player who left, or a game that ended some other way: the mode's own line, ended=quit; the last line counts, a checkpoint's too)
         let left = "Reforged Survival result: rounds=2 round=3 seconds=408 score=1061 mode=ranked seed=7 ended=quit\nReforged Survival result: rounds=3 round=4 seconds=1344 score=1756 mode=ranked seed=7 ended=quit\n";
         let r = parse_result(left).unwrap();
@@ -454,20 +491,34 @@ mod tests {
     fn the_servers_seed_is_kept_for_its_week_and_handed_to_the_game() {
         let root = scratch("weekseed");
         // nothing kept: nothing handed over
-        assert_eq!(week_seed_at(&root, 1_000), None);
+        assert_eq!(week_seed_at(&root, 1_000, 109), None);
         // a refused answer, or one without a seed, keeps nothing
         keep_week_seed(&root, &json!({ "ok": false, "error": "no" }));
         keep_week_seed(&root, &json!({ "ok": true, "week": 2960 }));
-        assert_eq!(week_seed_at(&root, 1_000), None);
+        assert_eq!(week_seed_at(&root, 1_000, 109), None);
         // the server's answer as it comes ({ ok, week, seed, starts, ends, now, previous_open })
         keep_week_seed(&root, &json!({ "ok": true, "week": 2960, "seed": 8123456, "starts": 1_000, "ends": 1_000 + 604_800, "now": 1_100, "previous_open": false }));
-        assert_eq!(week_seed_at(&root, 1_100).as_deref(), Some("2960:8123456"));
+        assert_eq!(week_seed_at(&root, 1_100, 109).as_deref(), Some("2960:8123456"));
         // the last second of the week it is still that seed; at the week's end it is not (the next one is read when the tab opens)
-        assert_eq!(week_seed_at(&root, 1_000 + 604_800 - 1).as_deref(), Some("2960:8123456"));
-        assert_eq!(week_seed_at(&root, 1_000 + 604_800), None);
+        assert_eq!(week_seed_at(&root, 1_000 + 604_800 - 1, 109).as_deref(), Some("2960:8123456"));
+        assert_eq!(week_seed_at(&root, 1_000 + 604_800, 109), None);
         // a damaged file hands over nothing
+        // (a game that knows the wave tables is told the week's; a week kept without one is on the old waves)
+        assert_eq!(week_seed_at(&root, 1_100, 110).as_deref(), Some("2960:8123456:1"));
+        fs::write(week_seed_file(&root), r#"{ "week": 2960, "seed": 8123456, "ends": 9000 }"#).unwrap();
+        assert_eq!(week_seed_at(&root, 1_100, 110).as_deref(), Some("2960:8123456:1"));
+        // (a week on the new waves: an older game is told nothing, it would play the seed on the old ones)
+        keep_week_seed(&root, &json!({ "ok": true, "week": 2961, "seed": 7123456, "ends": 9_000, "table": 2, "min_build": 110 }));
+        assert_eq!(week_seed_at(&root, 1_100, 110).as_deref(), Some("2961:7123456:2"));
+        assert_eq!(week_seed_at(&root, 1_100, 109), None);
+        assert_eq!((build_no("ui-110"), build_no("ui-109b"), build_no("?"), build_no("")), (110, 109, 0, 0));
+        // (the questions: this launcher always says that it knows both tables)
+        assert_eq!(path_of("board", Some("all"), None, Some(1)).as_deref(), Some("/api/v1/survival/board?scope=all&limit=100&tables=2&table=1"));
+        assert_eq!(path_of("board", Some("week"), Some(-1), None).as_deref(), Some("/api/v1/survival/board?scope=week&limit=100&tables=2"));
+        assert!(["seed", "me", "board"].iter().all(|w| path_of(w, None, None, None).unwrap().contains("tables=2")));
+        assert_eq!(path_of("x", None, None, None), None);
         fs::write(week_seed_file(&root), "{ not json").unwrap();
-        assert_eq!(week_seed_at(&root, 1_100), None);
+        assert_eq!(week_seed_at(&root, 1_100, 109), None);
         let _ = fs::remove_dir_all(&root);
     }
 }

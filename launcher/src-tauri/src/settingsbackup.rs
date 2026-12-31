@@ -125,6 +125,32 @@ pub fn clean_page(v: &Value) -> Map<String, Value> {
     if let Some(s) = o.get("size").and_then(Value::as_str).filter(|s| is_size(s)) {
         out.insert("size".into(), json!(s));
     }
+    // (how the launcher looks and sounds, look.js and sounds.js: which themes and sizes there are is the page's to know)
+    if let Some(s) = o.get("theme").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 20 && s.bytes().all(|c| c.is_ascii_lowercase())) {
+        out.insert("theme".into(), json!(s));
+    }
+    if let Some(z) = o.get("zoom").filter(|z| z.as_str() == Some("auto") || z.as_f64().map_or(false, |z| (0.5..=3.0).contains(&z))) {
+        out.insert("zoom".into(), z.clone());
+    }
+    if let Some(Value::Object(s)) = o.get("sounds") {
+        let mut m = Map::new();
+        for name in ["on", "inGame"] {
+            if let Some(b) = s.get(name).and_then(Value::as_bool) {
+                m.insert(name.into(), json!(b));
+            }
+        }
+        if let Some(v) = s.get("volume").and_then(Value::as_f64).filter(|v| (0.0..=100.0).contains(v)) {
+            m.insert("volume".into(), json!(v.round() as i64));
+        }
+        if let Some(Value::Object(k)) = s.get("kinds") {
+            let kinds: Map<String, Value> =
+                k.iter().filter(|(k, v)| v.is_boolean() && !k.is_empty() && k.len() <= 20 && k.bytes().all(|c| c.is_ascii_lowercase())).take(20).map(|(k, v)| (k.clone(), v.clone())).collect();
+            m.insert("kinds".into(), Value::Object(kinds));
+        }
+        if !m.is_empty() {
+            out.insert("sounds".into(), Value::Object(m));
+        }
+    }
     if let Some(Value::Object(mp)) = o.get("mp") {
         let mut m = Map::new();
         if let Some(s) = mp.get("sort").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 20 && s.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')) {
@@ -946,6 +972,7 @@ version = {
     fn page() -> Value {
         json!({ "showRes": false, "hideModded": true, "lobbyGames": false, "fullscreen": true, "size": "2560x1440",
                 "mp": { "sort": "players", "layout": "list", "hideFull": true, "tab": "ranked", "evil": 1 },
+                "theme": "aeon", "zoom": 1.25, "sounds": { "on": true, "volume": 40, "inGame": false, "kinds": { "full": true, "name": false, "Bad!": true, "start": 1 }, "evil": "x" },
                 "playerName": "SomeoneElse", "joinAddr": "10.0.0.1",
                 "presets": [ { "name": "Two vs two", "map": "SCMP_009", "options": { "FogOfWar": "explored" }, "slots": [ { "kind": "ai" } ], "spectate": false, "mods": ["abc-123"] },
                              { "name": "bad", "map": "x", "slots": "no" } ] })
@@ -1003,6 +1030,8 @@ version = {
         assert_eq!(v["settings"]["page"]["size"], "2560x1440");
         assert_eq!(v["settings"]["page"]["mp"], json!({ "sort": "players", "layout": "list", "hideFull": true }));
         assert_eq!(v["settings"]["page"]["presets"].as_array().unwrap().len(), 1);
+        assert_eq!((&v["settings"]["page"]["theme"], &v["settings"]["page"]["zoom"]), (&json!("aeon"), &json!(1.25)));
+        assert_eq!(v["settings"]["page"]["sounds"], json!({ "on": true, "volume": 40, "inGame": false, "kinds": { "full": true, "name": false } }));
         assert!(!text.contains("SomeoneElse") && !text.contains("10.0.0.1") && !text.contains("evil"));
         // never a secret, from any of the files
         for s in ["SECRET-TOKEN-1", "SECRET-TOKEN-2", "SECRET-TOKEN-3", "hunter2", "hunter3", "token", "password", "update_key"] {
@@ -1127,7 +1156,7 @@ version = {
                 "keyMapName": "bad;name",
                 "options": { "master_volume": 500, "fx_volume": 40, "painting": "maybe", "tooltips": "yes", "primary_adapter": "x", "tooltip_delay": 1.5, "music_volume": 0 }
             },
-            "settings": { "lang": "de", "discord": "yes", "muted": ["a", 5, "b\u{0}c", "x".repeat(41)], "mods": ["ok-1", "no way", 7], "page": { "size": "huge", "showRes": 1, "hideModded": true, "unknown": 1 } }
+            "settings": { "lang": "de", "discord": "yes", "muted": ["a", 5, "b\u{0}c", "x".repeat(41)], "mods": ["ok-1", "no way", 7], "page": { "size": "huge", "showRes": 1, "hideModded": true, "unknown": 1, "theme": "<b>", "zoom": 9, "sounds": { "volume": 900 } } }
         });
         let p = read(&doc.to_string(), &names()).unwrap();
         let g = p.game.unwrap();
