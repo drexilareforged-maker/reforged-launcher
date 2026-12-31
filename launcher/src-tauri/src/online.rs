@@ -1541,6 +1541,31 @@ pub(crate) fn download_checked(root: &Path, online: &Online, routes: &[crate::di
     Ok(to)
 }
 
+/// [tidy316] (TODO 316, 2026-12-31) The updates the launcher fetched into launcher/downloads and needs no more: every game update stayed
+/// there for good after its install, 47 MB each. Removed at the launcher's start: this version's own installer, and what is older than
+/// KEEP_FETCHED (a younger one may still be under way, or tried again). Only files with the names our updates have, straight in that
+/// folder; a file that is open stays till the next start. How many went, and their bytes.
+pub(crate) fn tidy_downloads(root: &Path, now: std::time::SystemTime) -> (usize, u64) {
+    const KEEP_FETCHED: Duration = Duration::from_secs(86_400);
+    let dir = root.join("launcher").join("downloads");
+    let own = format!("Reforged-{}-setup.exe", env!("CARGO_PKG_VERSION"));
+    let (mut n, mut bytes) = (0, 0);
+    if dev_checkout(root) || !fs::symlink_metadata(&dir).map_or(false, |m| m.is_dir()) {
+        return (0, 0);
+    }
+    for f in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        let ours = (name.starts_with("sc64-game-") || name.starts_with("Reforged-")) && [".zip", ".exe", ".part"].iter().any(|e| name.ends_with(e));
+        let Ok(m) = fs::symlink_metadata(f.path()) else { continue };
+        let old = m.modified().ok().and_then(|t| now.duration_since(t).ok()).map_or(false, |d| d > KEEP_FETCHED);
+        if ours && m.is_file() && (old || name == own) && fs::remove_file(f.path()).is_ok() {
+            n += 1;
+            bytes += m.len();
+        }
+    }
+    (n, bytes)
+}
+
 // The game build put in place of releases/play (the one before kept in releases/play-previous): unpacked beside it
 // first, checked, then swapped. (launcher 0.18.3, game ui-56) A game build brings its own shader compiler,
 // build-ui/dxcompiler.dll, our build of Microsoft's open-source DirectX Shader Compiler: it is kept. Only a build
@@ -1629,7 +1654,9 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
                 }
             });
             online.inner.lock().unwrap().phase.clear();
-            return Ok(json!({ "said": said?, "version": e.version }));
+            let said = said?;
+            let _ = fs::remove_file(&file); // [tidy316] (it is in place now)
+            return Ok(json!({ "said": said, "version": e.version }));
         }
         // the launcher: its own installer, passive (a progress bar, no questions), and it opens the new launcher
         // (fix-install: a virus scanner may have the installer just written open)
@@ -1652,6 +1679,35 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // [tidy316] what was fetched long ago and this version's own installer go; a fresh one, another's file and a folder stay
+    #[test]
+    fn fetched_updates_are_tidied() {
+        let root = std::env::temp_dir().join(format!("sc64-tidy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("launcher").join("downloads");
+        fs::create_dir_all(dir.join("sc64-game-folder.zip")).unwrap();
+        let own = format!("Reforged-{}-setup.exe", env!("CARGO_PKG_VERSION"));
+        for name in ["sc64-game-ui-1.zip", "sc64-game-ui-2.part", "Reforged-0.1.0-setup.exe", own.as_str(), "my notes.zip", "sc64-game-notes.txt"] {
+            fs::write(dir.join(name), b"12345").unwrap();
+        }
+        let left = || {
+            let mut v: Vec<String> = fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        let now = std::time::SystemTime::now();
+        assert_eq!(tidy_downloads(&root, now), (1, 5), "fetched just now: only this version's own installer goes");
+        assert!(!left().contains(&own) && left().len() == 6, "{:?}", left());
+        assert_eq!(tidy_downloads(&root, now + Duration::from_secs(2 * 86_400)), (3, 15));
+        assert_eq!(left(), ["my notes.zip", "sc64-game-folder.zip", "sc64-game-notes.txt"]);
+        // the development copy's are left alone
+        fs::create_dir_all(root.join("tools")).unwrap();
+        fs::write(root.join("tools").join("release.ps1"), b"").unwrap();
+        fs::write(dir.join(&own), b"1").unwrap();
+        assert_eq!(tidy_downloads(&root, now), (0, 0));
+        let _ = fs::remove_dir_all(&root);
+    }
 
     // The lobby's own thread, with lobby views as the server sends them ("in_game" from the start on): a start that is called off,
     // the relay silent since: measured again at once and told; the battle running: over

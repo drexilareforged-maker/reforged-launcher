@@ -82,6 +82,8 @@
   // The one engine games start on (requested: the engine fixed, with no choice offered): our own build.
   // There is no picker; other manifests (a developer's PC has some) are never offered.
   const ENGINE = "fa-remaster-fork";
+  // (the game's window: Settings, Display, and the first-start card)
+  const GAME_SIZES = ["1600x900", "1920x1080", "2304x1253", "2560x1440", "3440x1440", "3840x2160"];
 
   const S = {
     view: "home",
@@ -841,7 +843,8 @@
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">For lobbies you join, replays and live games: what you don't have comes from the vault, where an admin approves every map and mod. Mods run code on your computer. Off: you are asked before a mod is downloaded.</p></div></div>` : ""}
         <div class="panel"><div class="panel-head"><span class="panel-title">Language</span></div><div class="panel-body">
           <div class="seg" id="langSeg" data-no-i18n>${[["en", "English"], ["ru", "Русский"]].map(([k, n]) => `<button type="button" data-setlang="${k}" lang="${k}" class="${(window.I18N ? window.I18N.lang : "en") === k ? "on" : ""}">${n}</button>`).join("")}</div>
-          <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p></div></div>
+          <p class="faint" style="font-size:12.5px; margin:10px 0 0">The launcher's words. The game keeps its own language.</p>
+          <p style="font-size:12.5px; margin:8px 0 0"><button type="button" class="link" id="welcomeAgain">Show the first-start card again</button></p></div></div>
         ${Look.panel()}
         ${Sounds.panel()}
         ${serverRouteHtml()}
@@ -853,7 +856,7 @@
           <p class="faint" style="font-size:12.5px; margin:4px 0 0">The game's profile is its own name for you: it shows in the game's menus, and your replays and saved games are filed under it (the Game profile column). Games started here are played under the names above.</p>` : ""}</div></div>
         <div class="panel"><div class="panel-head"><span class="panel-title">Display</span></div><div class="panel-body">
           <div class="row"><div class="seg" id="modeSeg"><button data-mode="window" class="${S.fullscreen ? "" : "on"}">Window</button><button data-mode="full" class="${S.fullscreen ? "on" : ""}">Full screen</button></div>
-          <select id="sizeSel" ${S.fullscreen ? "disabled" : ""}>${["1600x900", "1920x1080", "2304x1253", "2560x1440", "3440x1440", "3840x2160"].map((s) => `<option ${s === S.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+          <select id="sizeSel" ${S.fullscreen ? "disabled" : ""}>${GAME_SIZES.map((s) => `<option ${s === S.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
           <p class="faint" style="font-size:12.5px; margin:10px 0 0">Graphics options (upscaling, frame rate, the remastered looks) are in the game's own Options menu. The units' icons: Options, Interface tab, Strategic Icon Size.</p>
           <p class="faint" style="font-size:12.5px; margin:6px 0 0">Text and panels too small in the game? Options, Interface tab, Interface Scale (100% to 250%). The search box at the top of Options finds it.</p></div></div>
         <div class="panel wide"><div class="panel-head"><span class="panel-title">Your game</span><span class="tag ${i.ok ? "accent" : "soon"}">${i.ok ? "Found" : "Not found"}</span></div><div class="panel-body">
@@ -1347,6 +1350,7 @@
     body.innerHTML = `<div class="um-sec">Presets</div>${presets}
       <div class="um-sec um-sec2"><span>Units</span><input id="umFind" type="search" placeholder="Find a unit" value="${esc(um.find)}" autocomplete="off" spellcheck="false"></div>
       <div id="umGrid">${umGridHtml()}</div>`;
+    inWords();
     body.scrollTop = top;
     $("#umStats").textContent = umStatsText();
     $("#umActions").innerHTML = um.edit
@@ -1706,6 +1710,7 @@
       if (e) { e.scrollTop = k.top; e.scrollLeft = k.left; }
     }
   }
+  const inWords = () => { if (window.I18N && I18N.now) I18N.now(); };  // (what was just drawn, in the launcher's language: i18n.js now)
   // (TODO 287) The lobby's chat drawn anew: a reader at its newest line follows it, one who scrolled up to read stays there
   const chatEnd = (log) => log.scrollHeight - log.scrollTop - log.clientHeight < 12;
   function lobbyChatAt() {
@@ -1716,7 +1721,10 @@
     const log = document.getElementById("chatLog");
     if (!log) return;
     log.scrollTop = was && was.lobby === log.dataset.lobby && was.top != null ? was.top : log.scrollHeight;
-    // (its height goes with the window's: made lower, the newest line stays in sight too)
+    chatFollow(log);
+  }
+  // (its height goes with the window's: made lower, the newest line stays in sight too)
+  function chatFollow(log) {
     let end = chatEnd(log), high = log.clientHeight;
     log.addEventListener("scroll", () => { if (log.clientHeight === high) end = chatEnd(log); }, { passive: true });
     new ResizeObserver(() => { high = log.clientHeight; if (end) log.scrollTop = log.scrollHeight; }).observe(log);
@@ -1769,6 +1777,7 @@
     for (const [id, value] of Object.entries(typedIn)) { const i = document.getElementById(id); if (i && !i.value) i.value = value; }
     for (const [id, value] of Object.entries(searchIn)) { const i = document.getElementById(id); if (i) i.value = value; }
     if (typing) { const n = document.getElementById(typing[0]); if (n) { n.focus(); try { n.setSelectionRange(typing[1], typing[2]); } catch { /* not a text field */ } } }
+    inWords();
     view.scrollTop = same ? top : 0;
     if (same) restoreScrolls(view, inner);
     lobbyFit();
@@ -1787,6 +1796,7 @@
     S.rp = (at && at.rp) || null;
     // (vault5, 0.22.3) the menu's Maps and Mods open straight on the vault's list (not on to the Installed tab or the Map Maker
     // the player was last in), when the player is coming from another page
+    if (S.view === "settings" && view !== "settings") Welcome.leave();
     if (S.view !== view && view === "maps") S.mapTab = "vault";
     if (S.view !== view && view === "mods") { S.modTab = "vault"; S.modAnyway = ""; }
     S.view = view;
@@ -2137,7 +2147,8 @@
     if (t.id === "kiDefault") return keyImportLook(null);
     if (t.id === "kiChoose") { const f = $("#kiFile"); if (f) f.click(); return; }
     if (t.id === "kiApply") return keyImportApply();
-    if (t.id === "kiCancel") { S.keyImport = KeyImport.newState(); return render(); }
+    if (t.id === "kiCancel") { S.keyImport = KeyImport.newState(); render(); return Welcome.back(); }
+    if (t.id === "welcomeAgain") return Welcome.again();
     // (launcher 0.21.2, PR-151)
     if (t.id === "sbBackup") return settingsBackupMake();
     if (t.id === "sbChoose") { const f = $("#sbFile"); if (f) f.click(); return; }
@@ -5091,6 +5102,15 @@
     Object.assign(st, { phase: "preview", report: r, keys: (r.keys || 0) + (r.debugKeys || 0) > 0, settings: (r.settings || []).length > 0, error: null });
     render();
   }
+  // (TODO 313) The first-start card: its import is this panel, looked at at once when the other client's file is there
+  Welcome.init({ S, Api, sizes: GAME_SIZES,
+    setDisplay: (d) => { Object.assign(S, d); save(); render(); },
+    toImport: (found) => {
+      go("settings");
+      const show = () => { const p = $("#kiPanel"); if (p) p.scrollIntoView({ block: "center" }); };
+      S.keyImport = KeyImport.newState();
+      if (found) keyImportLook(null).then(show); else { render(); show(); }
+    } });
   async function keyImportChosen(input) {
     const file = input.files && input.files[0];
     input.value = "";
@@ -5474,8 +5494,12 @@
       if (!e) return;
       const a = document.activeElement;
       const keep = a && a.id && e.contains(a) ? [a.id, a.selectionStart, a.selectionEnd] : null;
+      const top = e.scrollTop, inner = scrollsIn(e);  // (TODO 319: the lists stay where they were scrolled to)
       e.innerHTML = html;
-      if (keep) { const n = document.getElementById(keep[0]); if (n) { n.focus(); try { n.setSelectionRange(keep[1], keep[2]); } catch { /* not a text field */ } } }
+      inWords();
+      restoreScrolls(e, inner);
+      e.scrollTop = top;
+      if (keep) { const n = document.getElementById(keep[0]); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(keep[1], keep[2]); } catch { /* not a text field */ } } }
     };
     set("chatRooms", chatRoomsHtml());
     set("chatHead", chatHeadHtml());
@@ -5483,8 +5507,10 @@
     const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
     const top = log.scrollTop;
     log.innerHTML = chatLogHtml();
+    inWords();
     log.scrollTop = atEnd || S.chat.stick ? log.scrollHeight : top;
     S.chat.stick = false;
+    if (log !== S.chat.log) { S.chat.log = log; chatFollow(log); }
   }
   // (up: come back to it, scrolled up as it was left)
   async function chatEnter(up = false) {
@@ -8006,6 +8032,7 @@
     Problems.onLang(() => render());
     Problems.onFacts(() => { if (!S.updating) drawDock(); });
     gameProblems();
+    Welcome.atStart();
     // (an update on our server: asked at the start, then every half hour)
     checkUpdate();
     setInterval(checkUpdate, 30 * 60 * 1000);

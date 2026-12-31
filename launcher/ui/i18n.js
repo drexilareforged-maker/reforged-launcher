@@ -287,7 +287,7 @@
       else if (c.nodeType === 1) restore(c);
     }
   }
-  const observer = new MutationObserver((records) => {
+  const changed = (records) => {
     if (lang !== "ru" || !dict) return;
     const roots = new Set();
     for (const r of records) {
@@ -303,7 +303,11 @@
       if (!inside) pass(n);
     }
     observer.takeRecords();  // (our own changes)
-  });
+  };
+  const observer = new MutationObserver(changed);
+  // What the page has just written, translated at once: before a place scrolled to is given back (TODO 322). The Russian text can take more
+  // lines, and a place near the end was cut to the shorter English page's end.
+  function now() { const r = observer.takeRecords(); if (r.length) changed(r); }
 
   function fetchDict() {
     try {
@@ -344,7 +348,7 @@
     if (b) setLang(b.dataset.setlang);
   });
 
-  const I18N = { lang, t, setLang, reload(json) { load(json); cache = new Map(); if (lang === "ru") pass(document.documentElement); observer.takeRecords(); } };
+  const I18N = { lang, t, setLang, now, reload(json) { load(json); cache = new Map(); if (lang === "ru") pass(document.documentElement); observer.takeRecords(); } };
   window.I18N = I18N;
   observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
   // (the language this PC had last, at once, so the first picture is in it; then the launcher's own setting, or Windows')

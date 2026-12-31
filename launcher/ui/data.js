@@ -430,13 +430,25 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-110", build: "2a0167b5", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-111", build: "b11fdc08", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-31", title: "Game ui-111 · launcher 0.23.23", items: [
+      "In Reforged games, aircraft that fly just outside the map's edge can be seen, ordered on and shot down.",
+      "Replays: switch to a player's view while the replay is paused, and after it has ended. Restart Replay in the game menu works again.",
+      "In Reforged games, with Draggable Build Queue on, a factory's upgrade can be dragged to another place too, and nothing is lost.",
+      "In Reforged games, the first press of Dive takes every boat of a mixed group below, the next one brings all of them up.",
+      "Score table: a new choice in Options > Interface, One, always full, for those who do not want it to grow under the mouse.",
+      "With Ray Tracing on, the glowing strip of the machinery at the map's edge no longer flickers or shows star shapes.",
+      "Reforged AI, Advanced and Extreme: puts its mass where it pays back soonest, gathers rocks and wrecks earlier, and guards its outer extractors on small maps. It answers tier 3 bombers with tier 3 fighters, and its first experimental comes earlier.",
+      "The first start: one card for your language, the screen the game runs on, and your settings and keys from another client. Settings opens it again.",
+      "Downloaded updates are deleted once they are installed.",
+      "Chat: the lists stay where you scrolled to. In Russian, lists and logs stay at their end.",
+    ] },
     { date: "2026-12-31", title: "Game ui-110 · launcher 0.23.22", items: [
       "When a game stood still for ten seconds, our own freeze report could hold it much longer, on a slow PC for good. It no longer does.",
       "Campaign with friends: two to four players lead one army together through the Forged Alliance missions. Open Campaign, then Co-op.",
@@ -685,7 +697,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.22",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.23",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

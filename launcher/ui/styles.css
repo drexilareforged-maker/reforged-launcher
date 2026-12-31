@@ -1260,6 +1260,23 @@ dialog.problem { width: min(720px, 92vw); max-height: 90vh; }
 .pb-file .faint { font-size: 12.5px; margin: 0 0 8px; }
 .pb-file-state { font-size: 12.5px; color: var(--text-2); }
 .pb-file-state.warn { color: var(--warn); }
+/* (welcome.js, TODO 313) the card at the first start: its buttons always in sight, the parts between scroll in a low window */
+#welcomeDialog { width: min(760px, 94vw); max-height: 94vh; overflow: hidden; }
+#welcomeDialog[open] { display: flex; }
+.wc { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.wc h2 { flex: none; outline: none; }
+.wc-body { overflow-y: auto; min-height: 0; padding-right: 6px; }
+.wc-part { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px 18px; padding: 13px 0; border-top: 1px solid var(--line); }
+.wc-part .lbl { margin: 3px 0 0; line-height: 1.45; }
+.wc-in { min-width: 0; font-size: 13.5px; line-height: 1.45; }
+.wc-in p { margin: 0; }
+.wc-in > * + * { margin-top: 8px !important; }
+.wc-in .btn { white-space: normal; text-align: left; }
+.wc-note { font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.wc-found { color: var(--ok); }
+.wc-foot { flex: none; flex-wrap: wrap; align-items: center; padding-top: 14px; border-top: 1px solid var(--line); }
+.wc-foot .wc-note { flex: 1 1 140px; }
+@media (max-width: 620px) { .wc-part { grid-template-columns: minmax(0, 1fr); } }
 /* the Report window: the whole text, as it will be sent */
 dialog.report { width: min(900px, 94vw); max-height: 92vh; }
 .report-dlg { overflow: auto; }
