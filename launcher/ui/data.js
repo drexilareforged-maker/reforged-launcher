@@ -430,13 +430,22 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-111", build: "b11fdc08", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-112", build: "a95fb28f", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2026-12-31", title: "Game ui-112 · launcher 0.23.24", items: [
+      "Reforged AI, Advanced and Extreme: the main army goes forward from point to point like a moving fortress. Engineers behind it build each point up with guns, anti-air, artillery and a factory, and scouts go ahead in small waves.",
+      "Reforged AI, Advanced and Extreme: takes mass points before it gathers wrecks, does not run from a single aircraft, and puts fewer engineers on power when it has enough.",
+      "In Reforged games, the tier 3 mobile anti-air units do the damage they should: the UEF's was too strong, the Cybran and Seraphim ones far too weak.",
+      "In Reforged games, hotkeys go on working while Scenario, Notify Management, the network window or the team kill question is open, and a window's own key closes it again. You can type in the text boxes of Notify Management.",
+      "The key presets Hotbuild and Alternative have a key for the tier 3 mobile anti-air, and the air factory key no longer offers the UEF's Novax Center.",
+      "With FSR 3, range and build rings no longer leave dots behind when their unit moves.",
+      "Launcher: on a PC with a slow Documents drive an update could end with the words that nothing was changed. It no longer does.",
+    ] },
     { date: "2026-12-31", title: "Game ui-111 · launcher 0.23.23", items: [
       "In Reforged games, aircraft that fly just outside the map's edge can be seen, ordered on and shot down.",
       "Replays: switch to a player's view while the replay is paused, and after it has ended. Restart Replay in the game menu works again.",
@@ -697,7 +706,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.23",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.24",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

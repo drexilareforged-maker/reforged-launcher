@@ -267,7 +267,6 @@ e5f9733eb434bc0017da542a20da775fd53570291eddba172124f54ef8a3ff00        1629  la
 0c8e6055d1f6e478a1df8dfca5073607199a6b0725f35d256c39bcd43f43d1e2        1641  launcher/ui/media/flags/gs.svg
 51f3a1dc7c826ca225d8a23fd68affc618f792bf32292623fd7168ca20c31628        1663  launcher/src-tauri/icons/128x128.png
 2f6ac5ed73c72e68b593c7c0b87ab4bfd8252e7117f8b79739daff16dc91acb9        1763  launcher/ui/lobby-invite.js
-1a30687594d89efc35144de9afb1907e24120c826ba2fed7a21cf3f47da3c760        1963  launcher/src-tauri/windows/hooks.nsh
 b7b08c83dcee3eee50e39432e661ffcb714eea54efd006499afc5482e507e940        2035  launcher/ui/media/flags/vi.svg
 cb14932566e42133e47fc5c10c2969dbdb489a2f0cd5b3a4218cfe0da6865f79        2056  launcher/ui/media/flags/ai.svg
 723199ea03e712c1640240156cab15f2fcabc863724d18a1068000fba80cc8e5        2069  launcher/ui/media/flags/cy.svg
@@ -278,7 +277,7 @@ cae929b6149bed71b5c7e7b205703265a1720e9196be9989ee97b6044006087b        2132  la
 108284145ae9195764ec5ba70c8b4846081f5cb14bdbf6e0e6bb8ef5f331bf2d        2206  launcher/ui/media/flags/fk.svg
 cfd19193b24a8ed4a2b2d985909e3b66f5a92f798b14ee2bf4557871682bab61        2275  launcher/ui/flags.js
 5ad946d6bee71aedfc348fe8d86740eeefedd21832e63abd7c1139db42ba59ad        2333  README.md
-2fc80d48b911e71d7d32d57b73ca8514989113e9f0d5bbc6c44abe9d15fefd73        2421  launcher/src-tauri/tauri.conf.json
+df09baf031f5b0c16ccd153673c1e96b02a6b9d5e22830ed4b4948469b8277df        2421  launcher/src-tauri/tauri.conf.json
 883c0088196d6b1ef5ec7c3a28620fbb46107f2f2d5de7b776afbbbbfcb0bc47        2597  launcher/ui/media/flags/me.svg
 5b8292b07c9cd89f6a2d2c4e59762f3d4b6ade18badc0641772823bf59a32484        2642  shared/sc64-replay/Cargo.lock
 869f28a042b0b79f0b7f9fec25300ee776513c4b169dbd34d1c236dd276b4c36        2794  launcher/ui/media/flags/ac.svg
@@ -287,9 +286,10 @@ cfd19193b24a8ed4a2b2d985909e3b66f5a92f798b14ee2bf4557871682bab61        2275  la
 ff63dea648307d15d976ebe7b20dfc6ed3951e18104284d1ccb40ef5677af465        3113  play/init_play.lua
 04f737fc7445675848227e6ef8ba86481f3b93d24a0e4d756371eebfcf23c53b        3333  launcher/ui/media/flags/sa.svg
 bb495ac8691459c8f72e032eedfe4f174820d52f18d342d5d58d0aa52e03b46a        3357  launcher/src-tauri/icons/128x128@2x.png
+2a1350ed92328c386d56ec8a6bc20a203954883d701980df9964dacf83d7ded2        3410  launcher/src-tauri/windows/hooks.nsh
 a0484f913ddfd9fcfd3a89945a9acca478006ed6577b6470203fdf7282b8a20a        3655  launcher/licenses/NOTICE.txt
-fb2414b426dcc6532d6b58723d2f0171367d047e893e630c9e72c50ad6f816bc        3948  launcher/engines/fa-remaster-fork.json
-86c42d06724819277902ae59781ec81881554f334e8d1a776f34350726b0d0fa        4513  launcher/engines/fa-remaster-fork-test.json
+e2d55e5a8dffef5640fb242ad42e53aabbef04e6b3fd099861a8e69ecae674ff        3948  launcher/engines/fa-remaster-fork.json
+ffe510843db1128b5fadbf48c7611b8b2d31223858e3cbf8bcc18dc4214afa71        4513  launcher/engines/fa-remaster-fork-test.json
 fed44a015704cf24be285ba07911b498e406d0b6e48110238c7b9bf4b70fe323        4624  launcher/ui/unit-manager.js
 e4732cc0c070dc24efab78cc20ff149c351741c963095c2f80dfda681dd01f8a        5012  launcher/engines/fa-remaster-fork-loud.json
 c0a9f1c5fd73ac4f403444d010f6192c15e4629daa79ab3ce828adb301fca73b        5137  launcher/online/src/update.rs
@@ -314,7 +314,7 @@ b9cbc687a2bf5b136fb3bfe2bf6eb0f8d7b21dda469b7412bc36334807a9e189        8839  la
 c31ca113728ede7700367a7dea72c087883a61fd49e47f2548aea8814f69283b        9090  launcher/online/src/closed.rs
 fe3b91e64f691a54d8d8600950ffbbfa0a7ac911672b5993984edff537206dd7        9233  launcher/ui/keyimport.js
 98146d61f0a81ea563820dc75c926a224dfc3a4e049aaafc14b744deeaebd415        9764  launcher/src-tauri/src/unitdb.rs
-6dc6fd5d14adcbee77e1a9713972b0dc0944c91de96712b35ca7d8687e9c6f43       10378  launcher/src-tauri/Cargo.toml
+e904702bfb3db410128d9765ea7c4dfc4acde04c38b53e7f55fc5aabebcc21eb       10437  launcher/src-tauri/Cargo.toml
 6d74a9ba832acfd9c0f6d98de21ab5f1b9c0c62e9ea7db65952548264b1ae8d9       10727  launcher/ui/legal/vault-terms-1.md
 3beb2d80b8b70dc1cad0474d3682d1263bfa20156b80234c8c925d14c0a21253       11032  launcher/ui/unitdb.js
 97c876a8be0816db9019baa73053d962a2d3d0c369fee73184dfde07acbdab2b       11360  launcher/src-tauri/src/discord.rs
@@ -383,14 +383,14 @@ c6b5b3cc2485ce8695a97fb6e806720a78ca0f5a3171971390a461ead2444138       58003  la
 81cb2697dff5d67159644c8fc3120ec18e832e1c9720eeda07ecab9296f8ca13       69508  launcher/online/src/session.rs
 0ba0f78c3839f8e47a5d28d0d1740c3dc776eb1a3b20aa07554151b06a1f6fdc       86038  launcher/src-tauri/src/keyimport.rs
 1b77ac9fd1a4eca969aa2d6837bd4e6bd0d731919c0abf39f20d54407ce15bbd       93602  launcher/src-tauri/src/diag.rs
-0c83471da76abe9e930b437a6e6476334d89a303aa74da8002964ba65e0a7f2e      103321  launcher/ui/data.js
+96d15649c0aa7cb42b4b18cff231738461a31ccdc45f985fdac75c3722ffd496      104599  launcher/ui/data.js
 8b3eab5f964aa4088806ada5fdc4b4781ab1a4b8627dc9228113df666923e0d8      105917  launcher/ui/playground-data.js
 f9bf031db478086a450f5b463ad1d811f62c8e64dddea3b54b77803026d8d5d9      109411  launcher/src-tauri/src/online.rs
-247fba81eee9080aa89bb96795bcc9de587ee5d3252f20b40c085b4ebedf4b22      127612  launcher/src-tauri/Cargo.lock
+d5ef903397b203394597b340568559bbf7ac6428191c636c2b47254715f29f76      127612  launcher/src-tauri/Cargo.lock
 b1635caf84bf8d9e991b787fc88f2746f9f8b99135e039adb7dd3b6b1f9dc207      160104  launcher/ui/media/vault/total-mayhem-reforged.jpg
 7ca5daa05bec3a47079a8bc14c8b94147b38928d6e7458e2e1d19660892a19a2      161873  launcher/ui/styles.css
-3279a5c990d307afb6b3fb024a4a4f88510a2d686c3acccadb153d237928ff65      234711  launcher/src-tauri/src/main.rs
-82891be93b51792f24a227fded4ebcd62ad826c786dbeab18bdd820e689081b1      534557  launcher/ui/lang/ru.json
+db8c6ecc610980a9526fe295e8d7ac7634134e23ef35e8387a70c5fd6f71af0d      234825  launcher/src-tauri/src/main.rs
+1f682fe6a771c50818ee465c4bb7feab2a8b52cd9d54cadb17a805f215165194      537785  launcher/ui/lang/ru.json
 95a9f265321508664a0b64bb51506a7bd86d4eeac4beb2c084ff713bad4de84a      630575  launcher/licenses/THIRD-PARTY-NOTICES.txt
 6219cad8ed6a0c4ec2ecf2d2abdd9df05a494a640b3183269b6ff457bce17f8b      658334  launcher/ui/app.js
 69f6a93b67190ba033757650ce3db593aeb35809866b0eae5a7b5d6b5b0f3805     1544925  launcher/ui/media/fatboy-holo.webm

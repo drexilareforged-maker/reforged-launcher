@@ -30,3 +30,45 @@
     RMDir /r "$INSTDIR\launcher\downloads"
   ${EndIf}
 !macroend
+
+; Before the installer puts the new program in place. Its next step asks Windows which programs have the launcher's
+; program open and gives up at once ("Insufficient permissions to close ...") when one of them may not be closed.
+; Windows itself is such a one for about a tenth of a second: its inventory of the installed programs opens a program
+; shortly after it was installed or closed. That moment is waited out here: a look every quarter of a second, ten
+; seconds or so at most. A launcher that is still open is not waited for (the next step closes it), and a program that holds
+; the file for good gets the installer's own message after the ten seconds.
+!macro NSIS_HOOK_PREINSTALL
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $4 0
+  reforged_file_look:
+    StrCpy $3 0
+    !insertmacro RestartManager_StartSession $5
+    ${If} $5 != ""
+      !insertmacro RestartManager_RegisterFile $5 "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${If} $0 = 0
+        System::Call 'RSTRTMGR::RmGetList(p r5, *i .r1, *i .r2, p 0, *i .r3) i .r0'
+        ${If} $0 <> ${ERROR_MORE_DATA}
+          StrCpy $3 0
+        ${EndIf}
+      ${EndIf}
+      !insertmacro RestartManager_EndSession $5
+    ${EndIf}
+    IntOp $3 $3 & ${RmRebootReasonPermissionDenied}
+    ${If} $3 <> 0
+    ${AndIf} $4 < 32
+      IntOp $4 $4 + 1
+      Sleep 250
+      Goto reforged_file_look
+    ${EndIf}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend

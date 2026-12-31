@@ -3244,11 +3244,12 @@ fn main() {
         // (TODO 268: on a thread of its own: a Documents folder on a drive that doesn't answer never holds the window)
         let r = r.clone();
         let _ = std::thread::Builder::new().name("sc64-own-folders".into()).spawn(move || {
-            folders::make_own(&r);
-            let (n, bytes) = online::tidy_downloads(&r, std::time::SystemTime::now()); // [tidy316]
+            // [tidy316], first (TODO 329): after a Documents drive that is slow to answer it could meet an update just begun
+            let (n, bytes) = online::tidy_downloads(&r, std::time::SystemTime::now());
             if n > 0 {
                 diag::log(&r, &format!("{} downloaded updates that are installed or old removed ({:.0} MB)", n, bytes as f64 / 1048576.0));
             }
+            folders::make_own(&r);
         });
     }
     #[cfg(windows)]
