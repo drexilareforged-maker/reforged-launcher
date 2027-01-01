@@ -288,8 +288,8 @@ ff63dea648307d15d976ebe7b20dfc6ed3951e18104284d1ccb40ef5677af465        3113  pl
 bb495ac8691459c8f72e032eedfe4f174820d52f18d342d5d58d0aa52e03b46a        3357  launcher/src-tauri/icons/128x128@2x.png
 2a1350ed92328c386d56ec8a6bc20a203954883d701980df9964dacf83d7ded2        3410  launcher/src-tauri/windows/hooks.nsh
 a0484f913ddfd9fcfd3a89945a9acca478006ed6577b6470203fdf7282b8a20a        3655  launcher/licenses/NOTICE.txt
-e2d55e5a8dffef5640fb242ad42e53aabbef04e6b3fd099861a8e69ecae674ff        3948  launcher/engines/fa-remaster-fork.json
-ffe510843db1128b5fadbf48c7611b8b2d31223858e3cbf8bcc18dc4214afa71        4513  launcher/engines/fa-remaster-fork-test.json
+ded47dff5a5e4badb5027341722f857204106fed47340e10b62098da979fb9d8        3948  launcher/engines/fa-remaster-fork.json
+76838da50a26159622116ca8db43042888cacec9fa54fa06c6c17936cc1d87d9        4513  launcher/engines/fa-remaster-fork-test.json
 fed44a015704cf24be285ba07911b498e406d0b6e48110238c7b9bf4b70fe323        4624  launcher/ui/unit-manager.js
 e4732cc0c070dc24efab78cc20ff149c351741c963095c2f80dfda681dd01f8a        5012  launcher/engines/fa-remaster-fork-loud.json
 c0a9f1c5fd73ac4f403444d010f6192c15e4629daa79ab3ce828adb301fca73b        5137  launcher/online/src/update.rs
@@ -383,7 +383,7 @@ c6b5b3cc2485ce8695a97fb6e806720a78ca0f5a3171971390a461ead2444138       58003  la
 81cb2697dff5d67159644c8fc3120ec18e832e1c9720eeda07ecab9296f8ca13       69508  launcher/online/src/session.rs
 0ba0f78c3839f8e47a5d28d0d1740c3dc776eb1a3b20aa07554151b06a1f6fdc       86038  launcher/src-tauri/src/keyimport.rs
 1b77ac9fd1a4eca969aa2d6837bd4e6bd0d731919c0abf39f20d54407ce15bbd       93602  launcher/src-tauri/src/diag.rs
-96d15649c0aa7cb42b4b18cff231738461a31ccdc45f985fdac75c3722ffd496      104599  launcher/ui/data.js
+281b3e0a8d42bfc5b0fe7eed14a70c0ba7b7c79fe712a38f3b49d334b10c9ec7      104599  launcher/ui/data.js
 8b3eab5f964aa4088806ada5fdc4b4781ab1a4b8627dc9228113df666923e0d8      105917  launcher/ui/playground-data.js
 f9bf031db478086a450f5b463ad1d811f62c8e64dddea3b54b77803026d8d5d9      109411  launcher/src-tauri/src/online.rs
 d5ef903397b203394597b340568559bbf7ac6428191c636c2b47254715f29f76      127612  launcher/src-tauri/Cargo.lock
