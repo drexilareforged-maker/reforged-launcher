@@ -431,7 +431,7 @@ const AGAIN_MOST: u32 = 60;
 const AGAIN_WAITS: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
 /// `one`: a try of the download into `part`, Ok or the coded error
-fn going_on(part: &Path, waits: &[Duration], say: &mut dyn FnMut(&str), one: &mut dyn FnMut() -> Result<[u8; 32], String>) -> Result<[u8; 32], String> {
+pub(crate) fn going_on(part: &Path, waits: &[Duration], say: &mut dyn FnMut(&str), one: &mut dyn FnMut() -> Result<[u8; 32], String>) -> Result<[u8; 32], String> {
     let have = || fs::metadata(part).map(|m| m.len()).unwrap_or(0);
     let (mut again, mut missed) = (0, 0);
     loop {

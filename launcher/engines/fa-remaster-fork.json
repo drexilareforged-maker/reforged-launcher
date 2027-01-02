@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "fa-remaster-fork",
   "name": "Reforged",
-  "version": "ui-115",
+  "version": "ui-116",
   "bits": 64,
   "license": "MIT",
   "default": true,
@@ -66,6 +66,15 @@
         "--log", "{log}",
         {"if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"]},
         "--", "/campaign", "{campaign}"
+      ]
+    },
+    "briefing": {
+      "log": "{localappdata}/FA Remastered/logs/supcom-fork_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/play/init_play.lua",
+        "--log", "{log}",
+        {"if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"]},
+        "--briefing", "{mission}", "--briefing-faction", "{faction}"
       ]
     },
     "continue": {

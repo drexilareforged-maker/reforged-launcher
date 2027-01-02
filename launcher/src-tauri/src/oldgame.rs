@@ -35,7 +35,7 @@ pub(crate) fn folder(root: &Path, build: &str) -> PathBuf {
     watch_dir(root).join(build)
 }
 
-fn build_in(dir: &Path) -> String {
+pub(crate) fn build_in(dir: &Path) -> String {
     fs::read_to_string(dir.join("VERSION.json")).ok().and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
         .and_then(|v| v["build"].as_str().map(str::to_string)).unwrap_or_default()
 }

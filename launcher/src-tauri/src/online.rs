@@ -510,6 +510,9 @@ fn with_mods(game: &Value, lobby: &Value) -> Value {
     if g.is_object() && lobby["setup"]["map"].is_string() {
         g["lobby_map"] = json!(crate::mapcopies::of_setup(&lobby["setup"]));  // (TODO 253)
     }
+    if g.is_object() {
+        g["lobby_mode"] = lobby["setup"]["options"]["ReforgedMode"].clone();  // (0.24.0: unitpacks.rs)
+    }
     if g.is_object() && lobby["setup"]["mods"].is_array() {
         g["lobby_mods"] = lobby["setup"]["mods"].clone();
     }

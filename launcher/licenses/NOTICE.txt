@@ -27,6 +27,8 @@ In this install
   Licence; it compiles in SPIRV-Tools (Apache 2.0), SPIRV-Headers (MIT-style) and DirectX-Headers (MIT), and carries
   the HLSL standard headers (the LLVM Project; Apache 2.0 with LLVM Exceptions). Their texts are in the game build's
   licenses folder (DirectXShaderCompiler-*.txt, SPIRV-*-LICENSE.txt, DirectX-Headers-LICENSE.txt).
+- The launcher's unpacker for the graphics pack (src-tauri/src/unitpacks.rs) follows FA Remastered's own (ui/tools/fapack.py,
+  invictus-1 and contributors, MIT: licenses/FA-Remaster-LICENSE.txt).
 - The engine and content manifests (launcher/engines, launcher/content) and play/init_play.lua: ours.
 
 Not in this install
@@ -37,6 +39,8 @@ Not in this install
   SHA-256 before unpacking it; it is never shipped. That build carries its own Java runtime (OpenJDK, GPLv2 with the
   Classpath Exception; its notices in the download's runtime/legal folder). The maps it makes are written in
   maps-generated.
+- The graphics pack (engines/unit-models): FA Remastered by invictus-1, free for any use. Optional: the launcher downloads
+  it only when the player asks for it, checks every file, and never ships it. It holds none of the game's own data.
 - Supreme Commander: Forged Alliance itself, its data and its scripts: the player's own copy, read in place, never
   copied or changed.
 - Microsoft Edge WebView2: installed by Windows or the installer from Microsoft, under Microsoft's terms.

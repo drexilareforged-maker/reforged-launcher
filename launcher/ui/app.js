@@ -657,6 +657,7 @@
           <div class="holo-label"><span class="faint">UEF experimental</span><b>Fatboy</b>Model by mochegonni</div>
         </div>
       </section>
+      ${window.UnitModels && Api.unitPacks ? UnitModels.home() : ""}
       <div class="home-tiles">
         ${tile("Game", gameState)}${tile("Online", serverState)}${tile("Maps", [String(S.maps.length), "In your game and maps folder", ""])}${tile("Last game", lastState)}
       </div>
@@ -913,6 +914,7 @@
             <button class="btn" id="useGameDir">Use</button>${Api.gameBrowse ? `<button class="btn" id="browseGameDir">Browse…</button>` : ""}${i.setDir ? `<button class="btn ghost" id="autoGameDir">Find it again</button>` : ""}</div></dd>` : ""}</dl>
           ${gameWhyErr(i) ? `<p class="faint" id="gameWhy" data-no-i18n style="font-size:12.5px; margin:10px 0 0">${esc(gameWhy(gameWhyErr(i)))}</p>` : ""}
           <p class="faint" style="font-size:12.5px; margin-top:12px">You need your own copy of Supreme Commander: Forged Alliance. The launcher only reads its folder: it never changes or copies the game's files.</p></div></div>
+        ${window.UnitModels && Api.unitPacks ? UnitModels.panel() : ""}
         ${Api.hotkeysRead && window.Hotkeys ? Hotkeys.panel() : ""}
         ${Api.keyImportPreview ? KeyImport.panel(S.keyImport) : ""}
         ${Api.settingsBackup ? SettingsBackup.panel(S.sbk) : ""}
@@ -1735,17 +1737,23 @@
     return out;
   }
   function scrollsIn(root) {
-    const kept = [], count = {};
+    const kept = [], count = {}, owed = owedPlaces.get(root.id) || [];
     scrollBoxes(root).forEach((e) => {
-      if (e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth) return;
       const key = e.tagName + "." + (e.id || e.className || "");
-      const n = (count[key] = (count[key] || 0) + 1);
+      const n = (count[key] = (count[key] || 0) + 1);  // (every box counted, as restoreScrolls does: TODO 379)
+      if (owed.some((k) => k.key === key && k.n === n && k.got === e.scrollTop)) return;
+      if (e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth) return;
       if (e.scrollTop || e.scrollLeft) kept.push({ key, n, top: e.scrollTop, left: e.scrollLeft });
     });
+    // (a list that was empty or short for a moment, or away, and has not been scrolled since: the place it had before)
+    for (const k of owed) if (Date.now() < k.until && !kept.some((m) => m.key === k.key && m.n === k.n)) kept.push({ key: k.key, n: k.n, top: k.top, left: k.left, until: k.until });
     return kept;
   }
+  const owedPlaces = new Map();  // (TODO 379) places a drawing could not give back yet, by the id of the part of the page, for two minutes (the chat asks for its lists every 45 s)
   function restoreScrolls(root, kept) {
+    owedPlaces.delete(root.id);
     if (!kept.length) return;
+    const owed = [];
     const count = {}, at = {};
     scrollBoxes(root).forEach((e) => {
       const key = e.tagName + "." + (e.id || e.className || "");
@@ -1755,7 +1763,9 @@
     for (const k of kept) {
       const e = at[k.key + "#" + k.n];
       if (e) { e.scrollTop = k.top; e.scrollLeft = k.left; }
+      if (!e || e.scrollTop < k.top - 2) owed.push({ key: k.key, n: k.n, top: k.top, left: k.left, got: e ? e.scrollTop : 0, until: k.until || Date.now() + 120000 });
     }
+    if (owed.length) owedPlaces.set(root.id, owed);
   }
   const inWords = () => { if (window.I18N && I18N.now) I18N.now(); };  // (what was just drawn, in the launcher's language: i18n.js now)
   // (TODO 287) The lobby's chat drawn anew: a reader at its newest line follows it, one who scrolled up to read stays there
@@ -1826,7 +1836,7 @@
     if (typing) { const n = document.getElementById(typing[0]); if (n) { n.focus(); try { n.setSelectionRange(typing[1], typing[2]); } catch { /* not a text field */ } } }
     inWords();
     view.scrollTop = same ? top : 0;
-    if (same) restoreScrolls(view, inner);
+    if (same) restoreScrolls(view, inner); else owedPlaces.clear();
     lobbyFit();
     lobbyChatTo(chatWas);
     renderedView = S.view;
@@ -7149,6 +7159,8 @@
   }
   // ---- ([keypage] launcher 0.23.13) Settings > Hotkeys: hotkeys.js ----
   if (window.Hotkeys) Hotkeys.init({ S, Api, toast, render, pageHead });
+  // ---- (launcher 0.24.0) the graphics pack: a card on Home, a panel in Settings: unitmodels.js ----
+  if (window.UnitModels) UnitModels.init({ S, Api, toast, buildNo, putHtml, plainError });
   // ---- ([unitdb] launcher 0.23.13) Library > Units: unitdb.js ----
   if (window.UnitDb) UnitDb.init({ S, Api, render, pageHead, engine: () => S.engine, build: () => gameBuild() || "" });
   // ---- (launcher 0.23.2, loud2) the LOUD mode tab: loud.js draws it and starts its games; these are its hooks ----

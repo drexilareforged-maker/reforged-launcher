@@ -245,6 +245,13 @@ window.Api = (() => {
     survivalSend: (id) => invoke("survival_send", { id }),
     survivalReplayGet: (id, engine) => invoke("survival_replay_get", { id, engine }),
     campaignMaps: () => invoke("campaign_maps"),  // (TODO 265: the missions' pictures, of the player's own install)
+    // (0.24.0, src-tauri/src/unitpacks.rs) the graphics pack: how each faction's download stands, asked for, paused, removed, used or not
+    unitPacks: () => invoke("unit_packs"),
+    unitPacksGet: (ids) => invoke("unit_packs_get", { ids }),
+    unitPacksPause: (on) => invoke("unit_packs_pause", { on }),
+    unitPacksRemove: (id) => invoke("unit_packs_remove", { id }),
+    unitPacksUse: (id, on) => invoke("unit_packs_use", { id, on }),
+    unitPacksHide: () => invoke("unit_packs_hide"),
     // (src-tauri/src/campaign.rs) the campaign's missions: their times, sent with the replay, and the boards
     campaignGet: (what, mission, difficulty, scope) => invoke("campaign_get", { what, mission: mission || null, difficulty: difficulty || null, scope: scope || null }),
     campaignLaunched: (log, build) => invoke("campaign_launched", { log, build: build || null }),

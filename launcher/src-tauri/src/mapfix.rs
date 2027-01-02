@@ -68,15 +68,15 @@ fn entry_ok(name: &str) -> bool {
 }
 
 // One entry of a zip's central directory
-struct Cen {
-    name: String,
-    size: u64,
-    csize: u64,
-    method: u16,
-    flags: u16,
+pub(crate) struct Cen {
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) csize: u64,
+    pub(crate) method: u16,
+    pub(crate) flags: u16,
     crc: u32,
     at: u64,
-    link: bool,
+    pub(crate) link: bool,
 }
 
 // (fix-launcher2) A zip entry's name: UTF-8 when the zip says so (flag bit 11) or when the bytes are valid UTF-8, else the
@@ -122,9 +122,13 @@ fn oem_decode(raw: &[u8], cp: u32) -> String {
 
 // The entries of a zip from its central directory. Err for what isn't a plain zip (no directory, ZIP64, damaged).
 fn zip_central(path: &Path, cp: u32) -> Result<Vec<Cen>, String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
-    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    zip_central_in(&mut fs::File::open(path).map_err(|e| e.to_string())?, cp)
+}
+
+// (0.24.0: also of a zip that lies in several files, unitpacks.rs)
+pub(crate) fn zip_central_in(f: &mut (impl std::io::Read + std::io::Seek), cp: u32) -> Result<Vec<Cen>, String> {
+    use std::io::SeekFrom;
+    let len = f.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     if len < 22 {
         return Err("it isn't a zip file".into());
     }
@@ -184,7 +188,7 @@ fn zip_entries(path: &Path) -> Result<Vec<(String, u64, bool)>, String> {
     zip_central(path, oem_codepage()).map(|v| v.into_iter().map(|c| (c.name, c.size, c.link)).collect())
 }
 
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
     let t = TABLE.get_or_init(|| {
         let mut t = [0u32; 256];
@@ -213,8 +217,8 @@ pub fn unzip_exact(zip: &Path, into: &Path) -> Result<(), Unzip> {
 }
 
 // One entry's bytes, its size and CRC checked
-fn entry_data(f: &mut fs::File, e: &Cen) -> Result<Vec<u8>, String> {
-    use std::io::{Read, Seek, SeekFrom};
+pub(crate) fn entry_data(f: &mut (impl std::io::Read + std::io::Seek), e: &Cen) -> Result<Vec<u8>, String> {
+    use std::io::SeekFrom;
     let mut head = [0u8; 30];
     f.seek(SeekFrom::Start(e.at)).and_then(|_| f.read_exact(&mut head)).map_err(|x| x.to_string())?;
     if &head[..4] != b"PK\x03\x04" {

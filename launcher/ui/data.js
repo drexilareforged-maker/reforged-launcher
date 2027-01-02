@@ -430,13 +430,20 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-115", build: "a4815b4d", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-116", build: "ff91a822", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2027-01-02", title: "Game ui-116 · launcher 0.24.0", items: [
+      "Graphics: start a game to find out.",
+      "The mods Reforged Icons, Portraits and Interface: the launcher's moving light and flicker are now in the game and its menus too.",
+      "With the mod Reforged Interface on, the game no longer crashes after long use.",
+      "Drawing on the map: a line always belongs to the player who drew it, also in games with cheats allowed.",
+      "Launcher: the chat no longer jumps to the top by itself.",
+    ] },
     { date: "2027-01-02", title: "Game ui-115 · launcher 0.23.26", items: [
       "Four new mods come with the game, all off until you turn them on in Mods: Reforged Icons (map symbols), Reforged Portraits (unit portraits as holograms), Reforged Interface (panels, menus and windows) and Reforged Battlefield (planned buildings, marks and mouse pointers). They change only what you see.",
       "In Reforged games, units in the water near a shore can be picked up by transports.",
@@ -739,7 +746,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.26",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.24.0",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -871,6 +878,7 @@ window.LAUNCHER_DATA = {
     ] },
     { title: "The engine", lines: [
       ["FA Remastered", "invictus-1 and contributors, MIT licence. Reforged's engine is our fork of it."],
+      ["Unit models", "FA Remastered by invictus-1 (free for any use)"],
     ] },
     // (2026-12-08: the Fatboy model's maker agreed to its publication with credit to mochegonni)
     { title: "Art", lines: [

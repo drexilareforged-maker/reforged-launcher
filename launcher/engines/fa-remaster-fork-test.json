@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "fa-remaster-fork-test",
   "name": "Supreme Commander Reforged (test build)",
-  "version": "ui-115",
+  "version": "ui-116",
   "bits": 64,
   "license": "MIT",
   "default": false,
@@ -71,6 +71,16 @@
         "--log", "{log}",
         {"if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"]},
         "--", "/campaign", "{campaign}"
+      ]
+    },
+    "briefing": {
+      "log": "{project}/releases/test-profile/logs/supcom-fork-test_{stamp}.log",
+      "args": [
+        "--init", "{project}/releases/test/init_play.lua",
+        "--prefs", "{project}/releases/test-profile/Game.prefs",
+        "--log", "{log}",
+        {"if": "fullscreen", "then": ["--fullscreen"], "else": ["--window", "--size", "{width}x{height}"]},
+        "--briefing", "{mission}", "--briefing-faction", "{faction}"
       ]
     },
     "continue": {

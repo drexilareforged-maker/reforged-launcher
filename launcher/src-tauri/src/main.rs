@@ -14,6 +14,7 @@
 //   replays       the replays of every engine whose manifest names a folder for them
 //   launch        builds the engine's command from its manifest and starts it
 //   launch_preview  the same command, built and not started (the checks and the tests)
+//   unit_packs*   (0.24.0) the new unit models, an optional download (unitpacks.rs)
 // Safety: the game folder is only read; one game at a time; a session must be a plain GameConfig table (no code); a
 // manifest writes only inside the project folder; no shell; the UI is inside the exe and only it can call.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -51,6 +52,7 @@ mod placegame;
 #[cfg(test)]
 mod texts;
 mod unitdb;
+mod unitpacks;
 mod units;
 mod upnp;
 mod vaultmods;
@@ -1476,6 +1478,7 @@ fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan,
     }
     let mut args = Vec::new();
     expand(kind.get("args").unwrap_or(&json!([])), &v, &mut args)?;
+    unitpacks::add_args(&base.root, m, kind_name, config, &v.s["exe"], &mut args);
     let mut env = Vec::new();
     for table in [m.get("env"), kind.get("env")].into_iter().flatten() {
         for (k, x) in table.as_object().ok_or("\"env\" must be a table of names and values")? {
@@ -1700,23 +1703,37 @@ fn engines(app: tauri::State<'_, App>) -> Value {
     Value::Array(out)
 }
 
+/// (0.24.0) The launcher's own pictures of the game's maps: ui/media/maps/<map folder in lower case>.jpg, in the program with the page.
+/// Square, the whole map, as the small ones inside the map files, whose place they take on every page; a map without one keeps its own.
+fn own_pictures(app: &tauri::AppHandle) -> &'static HashSet<String> {
+    static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| app.asset_resolver().iter().filter_map(|(path, _)| path.trim_start_matches('/').strip_prefix("media/maps/")?.strip_suffix(".jpg").map(str::to_string)).collect())
+}
+
+// A map's picture as the page loads it: the launcher's own for one of the game's maps, else the one in the cache
+fn picture_address(m: &mut Value, games: bool, own: &HashSet<String>) {
+    let name = str_of(m, "folder").to_ascii_lowercase();
+    if games && own.contains(&name) {
+        m["preview"] = json!(format!("media/maps/{}.jpg", name));
+    } else if let Some(p) = m.get("preview").and_then(Value::as_str).map(str::to_string) {
+        m["preview"] = json!(cache_url(&p));
+    }
+}
+
 /// (TODO 265) The campaign's missions with their pictures (catalog.rs missions); none when the game isn't found
 #[tauri::command(async)]
-fn campaign_maps(app: tauri::State<'_, App>) -> Value {
+fn campaign_maps(app: tauri::State<'_, App>, handle: tauri::AppHandle) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     let Some((game, _)) = find_game(Some(root)) else { return json!([]) };
     let mut list = catalog::missions(&game.join("maps"), &root.join("launcher").join("cache"));
-    // (a picture's address for the page, as maps() gives it)
     for m in list.iter_mut() {
-        if let Some(p) = m.get("preview").and_then(Value::as_str).map(str::to_string) {
-            m["preview"] = json!(cache_url(&p));
-        }
+        picture_address(m, true, own_pictures(&handle));
     }
     Value::Array(list)
 }
 
 #[tauri::command(async)]
-fn maps(app: tauri::State<'_, App>) -> Value {
+fn maps(app: tauri::State<'_, App>, handle: tauri::AppHandle) -> Value {
     let Some(root) = app.root.as_deref() else { return json!([]) };
     let file = root.join("launcher").join("cache").join("maps-data.js");
     if !file.is_file() {
@@ -1737,9 +1754,8 @@ fn maps(app: tauri::State<'_, App>) -> Value {
         }
     }
     for m in list.iter_mut() {
-        if let Some(p) = m.get("preview").and_then(Value::as_str).map(str::to_string) {
-            m["preview"] = json!(cache_url(&p));
-        }
+        let games = str_of(m, "source") == "game";
+        picture_address(m, games, own_pictures(&handle));
     }
     Value::Array(list)
 }
@@ -3282,6 +3298,7 @@ fn main() {
                 diag::log(&r, &format!("{} downloaded updates that are installed or old removed ({:.0} MB)", n, bytes as f64 / 1048576.0));
             }
             folders::make_own(&r);
+            unitpacks::begin(&r);
         });
     }
     #[cfg(windows)]
@@ -3325,6 +3342,7 @@ fn main() {
                                                  vaultmods::vault_mod_remove, modcopies::mod_contents, modcopies::mod_copy, modcopies::mods_own_folder, folders::shared_folders, folders::shared_about, folders::shared_removable, folders::shared_use, folders::shared_copy, folders::shared_has, mapcopies::map_contents, mapcopies::map_copy, mapcopies::maps_own_folder,
                                                  survival::survival_get, survival::survival_launched, survival::survival_state, survival::survival_forget,
                                                  survival::survival_send, survival::survival_replay_get,
+                                                 unitpacks::unit_packs, unitpacks::unit_packs_get, unitpacks::unit_packs_pause, unitpacks::unit_packs_remove, unitpacks::unit_packs_use, unitpacks::unit_packs_hide,
                                                  campaign_maps, campaign::campaign_get, campaign::campaign_launched, campaign::campaign_state, campaign::campaign_forget,
                                                  campaign::campaign_send, campaign::campaign_remove, campaign::campaign_replay_get,
                                                  diag::launch_watch, diag::pc_facts, diag::diag_note, diag::report_collect, diag::report_send,
@@ -3346,6 +3364,23 @@ mod tests {
     use super::*;
 
     const GOOD: &str = "-- Written by the SupCom 64 launcher.\nGameConfig = {\n  GameOptions = { ScenarioFile = '/maps/SCMP_009/SCMP_009_scenario.lua', Victory = 'demoralization', M28DodgeMicro = 1 },\n  PlayerOptions = { [1] = { PlayerName = 'Commander (os) .. io', Human = true } },\n}\n";
+
+    // (0.24.0) the launcher's own picture is taken for one of the game's maps alone; no other map changes, nor anything else of it
+    #[test]
+    fn picture_of_a_map() {
+        let own: HashSet<String> = ["scmp_009", "x1ca_001"].iter().map(|s| s.to_string()).collect();
+        let pic = |folder: &str, preview: Value, games: bool| {
+            let mut m = json!({ "folder": folder, "preview": preview, "area": [1, 2, 3, 4], "spots": [{ "x": 5 }] });
+            picture_address(&mut m, games, &own);
+            assert_eq!((&m["area"], &m["spots"]), (&json!([1, 2, 3, 4]), &json!([{ "x": 5 }])));
+            m["preview"].clone()
+        };
+        assert_eq!(pic("SCMP_009", json!("maps/SCMP_009.png"), true), json!("media/maps/scmp_009.jpg"));
+        assert_eq!(pic("X1CA_001", Value::Null, true), json!("media/maps/x1ca_001.jpg"));
+        assert_eq!(pic("SCMP_010", json!("maps/SCMP_010.png"), true), json!(cache_url("maps/SCMP_010.png")));
+        assert_eq!(pic("SCMP_009", json!("maps/SCMP_009.png"), false), json!(cache_url("maps/SCMP_009.png"))); // (a player's map of that name)
+        assert_eq!(pic("SCMP_010", Value::Null, true), Value::Null);
+    }
 
     // [launch3] (0.20.3, PR-59/PR-72) is_first_game reads gamedata\lua.scd's names; game_from_choice takes the game's
     // folder, its bin folder, the exe, quotes around it, a bundle's folder; refuses the first game and says so.
