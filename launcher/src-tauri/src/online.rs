@@ -273,6 +273,16 @@ fn route(root: &Path, c: &Config) -> (String, Option<Arc<AtomicBool>>) {
     }
 }
 
+/// (TODO 389) The main address was out of reach and a mirror is in use, or the player chose "Through Moscow"
+pub(crate) fn on_mirror(root: &Path) -> bool {
+    let c = config(root);
+    let mode = route_mode(root);
+    if c.env_server || c.mirrors.is_empty() {
+        return false;
+    }
+    mode == "mirror" || CHOSEN.lock().unwrap().as_ref().and_then(|ch| ch.base.clone()).map_or(false, |b| b != c.server)
+}
+
 /// (relay3) Settings, Server connection: the choice, the mirrors, the route in use (when one was chosen) and its checks
 #[tauri::command]
 pub fn server_route(app: tauri::State<'_, App>) -> Value {

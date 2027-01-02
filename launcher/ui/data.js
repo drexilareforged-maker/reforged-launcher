@@ -430,13 +430,18 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-116", build: "ff91a822", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-116", build: "", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2027-01-02", title: "Launcher 0.24.1", items: [
+      "The graphics pack now also downloads from a server in Russia, for players who can't reach it on GitHub.",
+      "A graphics pack download that hardly moves goes on from another address by itself.",
+      "Online lobby: Balance teams goes by the map's starts. The open ones get their team too, and the list shows it.",
+    ] },
     { date: "2027-01-02", title: "Game ui-116 · launcher 0.24.0", items: [
       "Graphics: start a game to find out.",
       "The mods Reforged Icons, Portraits and Interface: the launcher's moving light and flicker are now in the game and its menus too.",
@@ -746,7 +751,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.24.0",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.24.1",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],

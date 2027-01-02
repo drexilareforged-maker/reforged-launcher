@@ -37,6 +37,14 @@ const SPARE: u64 = 300 << 20;
 const MAX_FILE: u64 = 400 << 20;
 const ENDINGS: [&str; 8] = ["scm", "sca", "dds", "bp", "json", "txt", "md", "bin"];
 const READY: &str = "ready.json";
+/// (TODO 389) The copy in Russia, beside the Russian site. Providers there slow GitHub down or block it; it is first for a player who
+/// seems to need it (`near_russia`), the last way out for everybody else. Its machine also carries the online games: at most RU_MOST
+/// bytes a second are taken from it
+const RU: &str = "https://ru.reforgedalliance.com/";
+const RU_MOST: u64 = 5 << 20;
+/// An address that brings less than CRAWL bytes a second over CRAWL_TIME is left for the next one (the part goes on where it is)
+const CRAWL: u64 = 60 << 10;
+const CRAWL_TIME: Duration = Duration::from_secs(40);
 
 // ---- the list (launcher/content/unit-packs.json) ----
 
@@ -88,6 +96,28 @@ fn listed(root: &Path) -> (Vec<Pack>, u32) {
 }
 
 // ---- the folders ----
+
+fn in_russia(url: &str) -> bool {
+    url.starts_with(RU) || (local(url) && url.contains("/ru/"))
+}
+
+/// The launcher or Windows speaks Russian, or the server is reached through Moscow
+fn near_russia(root: &Path) -> bool {
+    let lang = crate::read_settings(root).get("lang").and_then(Value::as_str).unwrap_or_default().to_string();
+    lang == "ru" || (lang.is_empty() && crate::windows_ui_language().to_ascii_lowercase().starts_with("ru")) || crate::online::on_mirror(root)
+}
+
+/// Up to its last "/": what the parts of one source have in common
+fn source(url: &str) -> &str {
+    &url[..url.rfind('/').map_or(0, |i| i + 1)]
+}
+
+/// The addresses in the order to try them: the one that brought the last part, then Russia's for a player there, then as listed
+fn in_order<'a>(urls: &'a [String], last: Option<&str>, russia: bool) -> Vec<&'a String> {
+    let mut v: Vec<&String> = urls.iter().collect();
+    v.sort_by_key(|u| if last == Some(source(u)) { 0 } else if russia && in_russia(u) { 1 } else { 2 });
+    v
+}
 
 fn home(root: &Path) -> PathBuf {
     root.join("engines").join("unit-models")
@@ -428,6 +458,7 @@ struct Inner {
     now: Now,
     error: Option<Value>,
     whole: HashMap<String, (Instant, bool)>, // (looked at, for the page, which asks every second)
+    source: Option<String>, // (TODO 389: the address that brought the last part)
 }
 
 /// Why a pack's work stopped before its end
@@ -445,6 +476,7 @@ pub(crate) struct Packs {
     inner: Mutex<Inner>,
     game: fn(&Path) -> bool,
     wait: Duration,
+    crawl: Duration,
 }
 
 fn state_file(root: &Path) -> PathBuf {
@@ -465,7 +497,7 @@ impl Packs {
         let c = choices(root);
         let known = |k: &str| names(&c[k]).into_iter().filter(|id| packs.iter().any(|p| &p.id == id)).collect::<BTreeSet<_>>();
         let inner = Inner { want: known("want"), run: known("run"), off: known("off"), paused: c["paused"] == true, hidden: c["hidden"] == true, ..Inner::default() };
-        Arc::new(Packs { root: root.to_path_buf(), packs, from_build, inner: Mutex::new(inner), game, wait })
+        Arc::new(Packs { root: root.to_path_buf(), packs, from_build, inner: Mutex::new(inner), game, wait, crawl: CRAWL_TIME.min(wait * 2) })
     }
 
     fn keep(&self, s: &Inner) -> Result<(), String> {
@@ -789,10 +821,14 @@ impl Packs {
         let _ = fs::remove_file(&to);
         self.phase("download", before + have(&self.root, x), p.bytes());
         let (mut net, mut damaged) = (Vec::new(), false);
-        for url in &x.urls {
+        let last = self.inner.lock().unwrap().source.clone();
+        let urls = in_order(&x.urls, last.as_deref(), near_russia(&self.root));
+        for (i, &url) in urls.iter().enumerate() {
+            let (calm, more) = (in_russia(url), i + 1 < urls.len());
             // (a stop ends the download where it reads: the closure below leaves it by unwinding, and its connection is closed with it)
             let halt: RefCell<Option<Halt>> = RefCell::new(None);
             let looked = RefCell::new(None::<Instant>);
+            let crawls = std::cell::Cell::new(false);
             let stopped = || {
                 if !self.go(&p.id) {
                     return Some(Halt::Stopped);
@@ -810,9 +846,23 @@ impl Packs {
                     return Err("stopped".to_string());
                 }
                 let api = Api::public(url, proxy.as_deref(), Duration::from_secs(20), Duration::from_secs(30))?;
+                let (t0, mut first, mut mark) = (Instant::now(), None, (Instant::now(), None));
                 let mut progress = |done: u64, _| {
                     if done > x.bytes {
                         resume_unwind(Box::new(()));
+                    }
+                    let begin = *first.get_or_insert(done);
+                    if calm {
+                        let due = Duration::from_secs_f64((done - begin) as f64 / RU_MOST as f64);
+                        std::thread::sleep(due.saturating_sub(t0.elapsed()).min(Duration::from_millis(500)));
+                    }
+                    let (since, was) = (mark.0, *mark.1.get_or_insert(done));
+                    if since.elapsed() >= self.crawl {
+                        if more && done - was < (CRAWL as f64 * since.elapsed().as_secs_f64()) as u64 {
+                            crawls.set(true);
+                            resume_unwind(Box::new(()));
+                        }
+                        mark = (Instant::now(), Some(done));
                     }
                     self.inner.lock().unwrap().now.at(before + done);
                     if let Some(h) = stopped() {
@@ -821,6 +871,9 @@ impl Packs {
                     }
                 };
                 catch_unwind(AssertUnwindSafe(|| api.download_from("", None, &to, true, &mut progress))).unwrap_or_else(|_| {
+                    if crawls.get() {
+                        return Err("too slow, the next address is tried".into());
+                    }
                     if halt.borrow().is_none() {
                         let _ = fs::remove_file(to.with_extension("part"));
                         return Err("RF-302|more came than the file has".into());
@@ -833,7 +886,10 @@ impl Packs {
                 return Err(h);
             }
             match got {
-                Ok(sha) if hex(&sha) == x.sha256 && fs::metadata(&to).map_or(false, |m| m.len() == x.bytes) => return Ok(()),
+                Ok(sha) if hex(&sha) == x.sha256 && fs::metadata(&to).map_or(false, |m| m.len() == x.bytes) => {
+                    self.inner.lock().unwrap().source = Some(source(url).to_string());
+                    return Ok(());
+                }
                 Ok(_) => {
                     let _ = fs::remove_file(&to);
                     damaged = true;
@@ -1090,6 +1146,7 @@ mod tests {
         Wrong,      // (another file of the same size)
         Gone,       // (404)
         Slow,       // (a little at a time)
+        Crawl,      // (hardly anything)
     }
 
     struct Site {
@@ -1128,6 +1185,7 @@ mod tests {
         let _ = c.write_all(format!("HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", head, body.len()).as_bytes());
         match act {
             Some(Act::Cut(n)) => { let _ = c.write_all(&body[..n.min(body.len())]); }
+            Some(Act::Crawl) => for b in body.chunks(2_000) { if c.write_all(b).is_err() { return } std::thread::sleep(Duration::from_millis(60)) },
             Some(Act::Slow) => for b in body.chunks(20_000) { if c.write_all(b).is_err() { return } std::thread::sleep(Duration::from_millis(25)) },
             _ => { let _ = c.write_all(body); }
         }
@@ -1176,6 +1234,49 @@ mod tests {
         assert!(!home(root).join("parts").exists() && !home(root).join(format!("unpacking-{}", id)).exists(), "nothing left beside it");
     }
 
+    // (TODO 389) Russia's copy: first for a player there, last for the others, and the address that worked stays first
+    #[test]
+    fn russia_has_its_own_copy() {
+        let u: Vec<String> = ["https://github.com/a/p1", "https://github.com/b/p1", "https://ru.reforgedalliance.com/packs/units-1.2/p1"].map(String::from).to_vec();
+        let n = |last, ru| in_order(&u, last, ru).iter().map(|x| u.iter().position(|y| y == *x).unwrap()).collect::<Vec<_>>();
+        assert_eq!((n(None, false), n(None, true)), (vec![0, 1, 2], vec![2, 0, 1]));
+        assert_eq!((n(Some("https://github.com/b/"), true), n(Some(source(&u[2])), false)), (vec![1, 2, 0], vec![2, 0, 1]));
+        assert!(u.iter().all(|x| sc64_online::vault::allowed(x)) && !in_russia(&u[0]) && in_russia(&u[2]) && !in_russia("https://ru.reforgedalliance.com.example/packs/x"));
+
+        let a = made("UAL0001", 3, None);
+        let packs = [("aeon", &a)];
+        for (lang, first) in [("ru", "ru/"), ("en", "one/")] {
+            let s = site(served(&packs), &[]);
+            let root = install(&format!("russia-{}", lang), &packs, s.port);
+            let f = root.join("launcher/content/unit-packs.json");
+            fs::write(&f, fs::read_to_string(&f).unwrap().replace("https://example.com/not-taken\"", "not-taken\"").replace("/two/", "/ru/")).unwrap();
+            fs::write(root.join("launcher/settings.json"), json!({ "lang": lang }).to_string()).unwrap();
+            let p = Packs::open(&root, no_game, Duration::from_millis(50));
+            p.get(&["aeon".into()]).unwrap();
+            until(&p, "ready", |s| state(s, "aeon") == "ready");
+            assert!(s.asked.lock().unwrap().iter().all(|x| x.starts_with(first)), "{}: {:?}", lang, s.asked.lock().unwrap());
+            same(&root, "aeon", &a);
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    // (TODO 389) An address that only crawls is left for the next one, which goes on where it stood
+    #[test]
+    fn a_crawling_address_is_left() {
+        let a = made("UAL0001", 3, None);
+        let packs = [("aeon", &a)];
+        let s = site(served(&packs), &[("one/units-aeon.fapack.001", 1, Act::Crawl), ("one/units-aeon.fapack.002", 1, Act::Crawl)]);
+        let root = install("crawl", &packs, s.port);
+        let p = Packs::open(&root, no_game, Duration::from_millis(300));
+        p.get(&["aeon".into()]).unwrap();
+        until(&p, "ready", |s| state(s, "aeon") == "ready");
+        let asked = s.asked.lock().unwrap().clone();
+        assert!(asked[0] == "one/units-aeon.fapack.001 0" && asked[1].starts_with("two/units-aeon.fapack.001 ") && !asked[1].ends_with(" 0"), "{:?}", asked);
+        assert!(asked[2..].iter().all(|x| x.starts_with("two/")), "the one that worked stays first: {:?}", asked);
+        same(&root, "aeon", &a);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn two_packs_over_a_bad_line() {
         let (a, b) = (made("UAL0001", 3, None), made("URL0001", 4, None));
@@ -1191,7 +1292,7 @@ mod tests {
         same(&root, "aeon", &a);
         same(&root, "cybran", &b);
         let asked = s.asked.lock().unwrap().clone();
-        assert_eq!(asked, ["one/units-aeon.fapack.001 0", "one/units-aeon.fapack.001 1100000", "one/units-aeon.fapack.002 0", "two/units-aeon.fapack.002 0", "one/units-cybran.fapack.001 0", "two/units-cybran.fapack.001 0", "one/units-cybran.fapack.002 0"]);
+        assert_eq!(asked, ["one/units-aeon.fapack.001 0", "one/units-aeon.fapack.001 1100000", "one/units-aeon.fapack.002 0", "two/units-aeon.fapack.002 0", "two/units-cybran.fapack.001 0", "two/units-cybran.fapack.002 0"]);
         // one taken away again; a file lost from the other is seen
         p.remove("aeon").unwrap();
         assert!(!folder(&root, "aeon").exists() && state(&p.status(), "aeon") == "none");
@@ -1384,7 +1485,7 @@ mod tests {
     fn the_list_is_right() {
         let (packs, from) = listed(&Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."));
         assert_eq!(packs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["aeon", "cybran", "seraphim", "uef"]);
-        assert!(from == 116 && packs.iter().all(|p| p.parts.len() == 2 && p.parts.iter().all(|x| x.urls.len() == 2 && x.urls[0].contains("drexilareforged-maker") && x.urls.iter().all(|u| u.ends_with(&x.name)))));
+        assert!(from == 116 && packs.iter().all(|p| p.parts.len() == 2 && p.parts.iter().all(|x| x.urls.len() == 3 && x.urls[0].contains("drexilareforged-maker") && in_russia(&x.urls[2]) && x.urls.iter().all(|u| u.ends_with(&x.name)))));
         assert_eq!(packs.iter().map(Pack::bytes).sum::<u64>(), 6_060_918_242);
     }
 }

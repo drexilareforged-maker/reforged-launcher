@@ -2915,7 +2915,9 @@
     const cols = keys.map((k) => { const list = all.filter(([x]) => inTeam(x) && (x.team || 0) === k); return `<div class="lt-col" data-team="${k}"><div class="pt-head"${host && !starting && !l.auto ? ` data-ldropteam="${k}"` : ""}>${k ? "Team " + k : keys.length === 1 ? "Free for all" : "No team"}${k ? average(list) : ""}</div>${rows(list)}</div>`; }).join("");
     const open = all.filter(([x]) => !inTeam(x));
     const nextTeam = host && !starting && !l.auto ? [1, 2, 3, 4].find((k) => !keys.includes(k)) || 0 : 0;  // (a team nobody is on yet: shown while a row is dragged)
-    const openHtml = open.length ? `<div class="lt-open"><div class="pt-head">Open starts</div>${rows(open)}</div>` : "";
+    // (TODO 392: an open start with a team stands under it: whoever sits down there is on that team)
+    const openTeam = ([x]) => (x.kind === "open" ? x.team || 0 : 0);
+    const openHtml = [...new Set(open.map(openTeam))].sort((a, b) => (a || 9) - (b || 9)).map((k) => `<div class="lt-open" data-openteam="${k}"><div class="pt-head">${k ? "Open starts · Team " + k : "Open starts"}</div>${rows(open.filter((e) => openTeam(e) === k))}</div>`).join("");
     const watchRow = (x) => `<div class="lr watch"><div class="lr-main"><span class="ls-name"><span class="ls-who">${flagOf(x)}${cnWrap(chatName(x.name), memberColor(x.id))}</span></span>${memberNeeds(x).slice(0, 1).map((n) => `<span class="need-chip ${n.kind}" title="${esc(n.tip)}"><i aria-hidden="true"></i>${esc(n.text)}</span>`).join("")}${lobbyHost() && x.id !== l.host_id && !starting ? `<button class="btn ghost tiny" data-lkick="${x.id}" title="Send ${esc(x.name)} away">Remove</button>` : ""}<i class="lr-lamp ${x.id === l.host_id ? "host" : x.ready ? "on" : "off"}" role="img" aria-label="${x.id === l.host_id ? "Host" : x.ready ? "Ready" : "Not ready"}" title="${x.id === l.host_id ? "Host" : x.ready ? "Ready" : "Not ready"}"></i></div></div>`;
     const watching = watchers.map(lobbyMember).filter(Boolean);
     const armiesPanel = `<section class="panel lobby-armies" aria-label="Armies"><div class="panel-head"><span class="panel-title">Players</span><span class="row" style="gap:12px">${nextTeam ? `<span class="lt-new" data-ldropteam="${nextTeam}">Drop here: Team ${nextTeam}</span>` : ""}<span class="faint" style="font-size:12px">${armies.length} of ${st.slots.length} starts</span></span></div>
@@ -3177,7 +3179,7 @@
       const x = hidden && !you && x0.kind !== "closed" ? { kind: "open", spot: x0.spot } : x0;
       const army = x.kind === "player" || x.kind === "ai";
       const who = x.kind === "player" ? ((lobbyMember(x.user) || {}).name || "Player") : x.kind === "ai" ? aiName(nowAI(x.ai)) : x.kind === "closed" ? "Closed" : "Open";
-      const team = army && x.team > 0 ? String(x.team) : "";
+      const team = x.kind !== "closed" && x.team > 0 ? String(x.team) : "";
       const style = `left:${left.toFixed(2)}%; top:${top.toFixed(2)}%;${army ? ` background:${D.colors[(x.color || 1) - 1]}` : ""}`;
       const cls = ["spot-mark", army ? "" : "open", you ? "you sel" : S.swapFrom === k ? "sel" : ""].join(" ");
       // (U1: with a team painted, a click on an army's marker sets its team; an open start isn't taken then)
@@ -3189,7 +3191,7 @@
       // another start (a swap), pointer events in lobby-drag below)
       const nameTag = army ? `<span class="spot-name${left > 62 ? " left" : ""}" style="--pc:${D.colors[(x.color || 1) - 1]}"${x.kind === "player" ? " data-no-i18n" : ""}>${esc(who)}</span>` : "";
       const drag = lobbyHost() && !st.resume && !starting && army ? ` data-ldrag="${k}"` : "";
-      return `<button class="${cls}" ${take}${drag} data-lspot="${k}" style="${style}" title="${esc(`Start ${k + 1}: ${who}${army ? (team ? " · Team " + team : " · free for all") : ""}`)}" aria-label="${esc(`Start ${k + 1}: ${who}`)}">${team}${nameTag}</button>`;
+      return `<button class="${cls}" ${take}${drag} data-lspot="${k}" style="${style}" title="${esc(`Start ${k + 1}: ${who}${team ? " · Team " + team : army ? " · free for all" : ""}`)}" aria-label="${esc(`Start ${k + 1}: ${who}`)}">${team}${nameTag}</button>`;
     }).join("");
   }
   // (U2) The preview large: a window over the lobby with the same markers (they work as the small ones do); closed by its button, a
@@ -6266,16 +6268,20 @@
   async function balanceTeams(how) {
     const l = S.online.lobby, st = l.setup, m = mapOf(st.map);
     const armies = st.slots.map((x, i) => ({ x, i })).filter((a) => a.x.kind === "player" || a.x.kind === "ai");
-    if (armies.length < 2) return toast("Two armies first.", 3000);
-    const plain = armies.map((a) => Object.assign({ spot: a.x.spot, team: a.x.team || 0 }, skillOf(a.x)));
+    if (how === "rating" && armies.length < 2) return toast("Two armies first.", 3000);
+    let plain = armies.map((a) => Object.assign({ spot: a.x.spot, team: a.x.team || 0 }, skillOf(a.x)));
     let arrange;
     if (how === "rating") {
       const r = LobbyTeams.byRating(plain);
       if (!r) return toast("Two armies first.", 3000);
       arrange = r.arrange;
     } else {
-      const t = teamsByPlace(how, armies.map((a) => Object.assign(startAt(m, a.i), { spot: a.x.spot })));
+      // (TODO 392: by where the map's starts are, the free ones too: whoever sits down there later is on the right side. By the
+      // armies alone two players on the same side of the map were set against each other, and a free start kept its old team)
+      const seats = st.slots.map((x, i) => ({ x, i })).filter((a) => a.x.kind !== "closed");
+      const t = teamsByPlace(how, seats.map((a) => Object.assign(startAt(m, a.i), { spot: a.x.spot })));
       if (!t) return;
+      plain = seats.map((a) => ({ spot: a.x.spot, team: a.x.team || 0 }));
       arrange = LobbyTeams.teamsOf(plain, (p) => t.get(p.spot));
     }
     if (!LobbyTeams.changes(plain, arrange)) return toast("The teams are balanced already.", 2500);

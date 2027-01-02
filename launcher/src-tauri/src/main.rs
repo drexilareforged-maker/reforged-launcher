@@ -3097,7 +3097,7 @@ extern "system" {
     fn LCIDToLocaleName(lcid: u32, name: *mut u16, len: i32, flags: u32) -> i32;
 }
 
-fn windows_ui_language() -> String {
+pub(crate) fn windows_ui_language() -> String {
     if let Some(v) = std::env::var_os("SC64_UI_LANG") {
         return v.to_string_lossy().into_owned();
     }

@@ -20,7 +20,8 @@
           "sha256": "a63c6e4cee95bf900e1f96b0d6b125cad27e101dffbb15689b2dc6acbfd09d67",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-aeon.fapack.001",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-aeon.fapack.001"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-aeon.fapack.001",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-aeon.fapack.001"
           ]
         },
         {
@@ -29,7 +30,8 @@
           "sha256": "e587d8c8364c896b5c0619a6089ccf2d781c265be2d43025e9e38b04119f5eed",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-aeon.fapack.002",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-aeon.fapack.002"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-aeon.fapack.002",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-aeon.fapack.002"
           ]
         }
       ]
@@ -46,7 +48,8 @@
           "sha256": "ec455001ffbd1f2fd6b9ade8847ca5c5528dd58887424d4ad26c7a00132a5e59",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-cybran.fapack.001",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-cybran.fapack.001"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-cybran.fapack.001",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-cybran.fapack.001"
           ]
         },
         {
@@ -55,7 +58,8 @@
           "sha256": "24159e6bfdd9dfc5390222a7b02ba6ce824a940d3fb2b9bbba6c353bbab3c420",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-cybran.fapack.002",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-cybran.fapack.002"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-cybran.fapack.002",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-cybran.fapack.002"
           ]
         }
       ]
@@ -72,7 +76,8 @@
           "sha256": "2296511ced08ae967a71fa2cd035b1ac6e7b32eb45f43d081b5be9bc1846ac2b",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-seraphim.fapack.001",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.0/units-seraphim.fapack.001"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.0/units-seraphim.fapack.001",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-seraphim.fapack.001"
           ]
         },
         {
@@ -81,7 +86,8 @@
           "sha256": "0635d03267408bf513b013ab038fa8eeb53b2232b00620c31210f02d4c3f7d03",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-seraphim.fapack.002",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.0/units-seraphim.fapack.002"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.0/units-seraphim.fapack.002",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-seraphim.fapack.002"
           ]
         }
       ]
@@ -98,7 +104,8 @@
           "sha256": "032ea07f0aa7201bb58fe1ef39a19aa40340ea9f7c008c1c506e704e3ea6cf82",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-uef.fapack.001",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-uef.fapack.001"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-uef.fapack.001",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-uef.fapack.001"
           ]
         },
         {
@@ -107,7 +114,8 @@
           "sha256": "445f529e70e51a18c445f5e8fcd038e1c1845f6bb199819f8d6d00671291624c",
           "urls": [
             "https://github.com/drexilareforged-maker/Reforged-Alliance/releases/download/units-1.2/units-uef.fapack.002",
-            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-uef.fapack.002"
+            "https://github.com/invictus-1/FA-Remaster/releases/download/v1.1/units-uef.fapack.002",
+            "https://ru.reforgedalliance.com/packs/units-1.2/units-uef.fapack.002"
           ]
         }
       ]

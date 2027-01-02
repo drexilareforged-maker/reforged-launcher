@@ -27,7 +27,7 @@ use std::time::Duration;
 
 /// Where a vault mod may be fetched from: GitHub's release downloads (github.com redirects to its asset hosts) and our
 /// own site. HTTPS only, every redirect checked against the same list.
-pub const ALLOWED_HOSTS: &[&str] = &["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "reforgedalliance.com"];
+pub const ALLOWED_HOSTS: &[&str] = &["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "reforgedalliance.com", "ru.reforgedalliance.com"];
 /// A zip at most (Zip64 is not read, so under 4 GiB in any case)
 pub const MAX_ZIP: u64 = 2 << 30;
 /// Unpacked, at most
