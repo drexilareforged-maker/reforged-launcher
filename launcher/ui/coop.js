@@ -162,7 +162,7 @@ window.Coop = (() => {
     const film = going ? "" : watchButton("ghost");
     return `<div class="coop-head"><div class="ph-title"><h2>${esc(nameOf(m))}</h2>${l.locked ? `<span class="tag" title="Only players with its code can join">Locked</span>` : `<span class="tag accent">Open</span>`}${s.resume ? `<span class="tag">Saved mission</span>` : ""}<span class="tag">Not rated</span></div>
         <div class="row">${H.codeBox(l.code, true)}<button type="button" class="btn" id="onLeave">Leave lobby</button></div></div>
-      ${o.notice ? `<div class="mp-banner warn" role="alert"><b>The last start was called off.</b><span>${esc(H.plainError(o.notice, "Try again."))}</span></div>` : ""}
+      ${o.notice ? H.calledOff(o.notice) : ""}
       ${going ? `<div class="panel lobby-starting"><div class="panel-head"><span class="panel-title">The game</span><span class="tag accent">Starting</span></div><div class="panel-body"><ul class="online-lines">${(o.lines || []).slice(-6).map((t) => `<li>${esc(t)}</li>`).join("") || `<li class="faint">Starting…</li>`}</ul></div></div>` : ""}
       <div class="lobby-bar" id="lobbyBar"><div class="lobby-bar-state ${ok ? "ok" : "wait"}" id="lobbyState" role="status"><i class="led ${ok ? "ok" : "update"}" aria-hidden="true"></i><span>${esc(words)}</span>${H.gameServerHtml(l)}</div></div>
       <div class="rs-grid" data-coop-lobby="${esc(l.id)}"><div class="rs-col"><section class="panel" aria-label="Mission"><div class="panel-head"><span class="panel-title">Mission</span>${change ? "" : `<span class="faint rs-small">Set by the host</span>`}</div>

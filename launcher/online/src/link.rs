@@ -76,6 +76,8 @@ struct Inner {
     copies: AtomicU64,
     /// each player's packets that did not open since their last one that did (keys.rs: many mean that the keys held are old)
     unopened: Mutex<HashMap<i64, u32>>,
+    /// (TODO 356) per player: packets sent to them, had from them, and when the last one came (milliseconds after `started`)
+    each: Mutex<HashMap<i64, (u64, u64, u64)>>,
 }
 
 #[derive(Clone)]
@@ -125,6 +127,7 @@ impl Link {
             both: AtomicBool::new(false),
             copies: AtomicU64::new(0),
             unopened: Mutex::new(HashMap::new()),
+            each: Mutex::new(HashMap::new()),
         });
         let link = Link { inner };
         {
@@ -285,6 +288,11 @@ impl Link {
                     if let Ok(sock) = self.peer_socket(peer) {
                         if sock.send_to(payload, self.inner.game).is_ok() {
                             self.inner.from_relay.fetch_add(1, Ordering::Relaxed);
+                            let now = self.inner.started.elapsed().as_millis() as u64;
+                            let mut each = self.inner.each.lock().unwrap();
+                            let e = each.entry(peer).or_default();
+                            e.1 += 1;
+                            e.2 = now;
                         }
                     }
                 }
@@ -330,6 +338,7 @@ impl Link {
                 },
                 None => &buf[..n],
             };
+            self.inner.each.lock().unwrap().entry(peer).or_default().0 += 1;
             // (relay3, held: through both relays while the link says so; the same sealed packet, so the receiver takes it once)
             let current = self.inner.current.load(Ordering::Relaxed).min(self.inner.routes.len() - 1);
             let both = self.inner.hold && self.inner.both.load(Ordering::Relaxed);
@@ -363,6 +372,20 @@ impl Link {
     /// Packets (to the relay, from the relay).
     pub fn counts(&self) -> (u64, u64) {
         (self.inner.to_relay.load(Ordering::Relaxed), self.inner.from_relay.load(Ordering::Relaxed))
+    }
+
+    /// (TODO 356) Per player, by their number: packets sent to them, had from them, and how long ago the last one came. A start
+    /// that hangs because one player's packets stay away shows here whose.
+    pub fn per_player(&self) -> String {
+        let now = self.inner.started.elapsed().as_millis() as u64;
+        let each = self.inner.each.lock().unwrap();
+        let mut ids: Vec<_> = each.iter().collect();
+        ids.sort();
+        let parts: Vec<String> = ids.iter().map(|(id, (out, got, last))| {
+            let ago = if *got == 0 { "never heard".to_string() } else { format!("heard {:.1} s ago", now.saturating_sub(*last) as f64 / 1000.0) };
+            format!("{}: {} out, {} in, {}", id, out, got, ago)
+        }).collect();
+        parts.join("; ")
     }
 
     /// Packets from the relay that did not open (sealed games: forged, changed, replayed)

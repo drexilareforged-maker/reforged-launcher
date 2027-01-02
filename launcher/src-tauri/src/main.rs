@@ -2789,6 +2789,9 @@ fn mod_info_fields(text: &str) -> HashMap<String, Value> {
     out
 }
 
+// (TODO 363) Mods in the game's own mods folder (releases/play/mods) that a player turns on or off; the others there are used by themselves
+const SHIPPED_MODS: [&str; 4] = ["Reforged-Icons", "Reforged-Portraits", "Reforged-Interface", "Reforged-Battlefield"];
+
 // The player's mods: each folder with a mod_info.lua in the "mods" content (launcher/content, kind "mods"), with
 // whether the player turned it on (launcher/settings.json "mods": its uid)
 fn player_mods(base: &Base) -> Vec<Value> {
@@ -2809,7 +2812,9 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
     let chosen = read_settings(&base.root).get("modCopies").cloned().unwrap_or(Value::Null);
     let mut out: Vec<Value> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new(); // (uid: its place in the list)
-    for c in load_dir(&base.root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()) {
+    // (TODO 363) after the player's own: the mods that come with the game and are turned on like any other (SHIPPED_MODS)
+    let shipped = json!({ "kind": "shipped", "name": "Reforged", "location": "/mods" });
+    for c in load_dir(&base.root.join("launcher").join("content")).into_iter().filter_map(|(_, r)| r.ok()).chain(std::iter::once(shipped)) {
         // each mod: (its folder's name, where it is, its mod_info.lua's text)
         let mut found: Vec<(String, String, String)> = Vec::new();
         match str_of(&c, "kind") {
@@ -2845,6 +2850,14 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                 zips.sort();
                 for z in zips {
                     skipped.push(json!({ "folder": z, "why": "a .zip file: unpack it into its own folder, or Install it in the Mod Vault" }));
+                }
+            }
+            "shipped" => {
+                for folder in SHIPPED_MODS {
+                    let p = base.root.join("releases").join("play").join("mods").join(folder);
+                    if let Ok(text) = fs::read_to_string(p.join("mod_info.lua")) {
+                        found.push((folder.to_string(), p.display().to_string(), text));
+                    }
                 }
             }
             // (mods inside a game archive, read in place: Windows' tar.exe lists it and prints a file of it; nothing
@@ -2930,7 +2943,7 @@ fn player_mods_scan(base: &Base) -> (Vec<Value>, Vec<Value>) {
                 "author": s("author"), "note": s("description"), "kind": if ui_only { "UI" } else { "Sim" },
                 "ui_only": ui_only, "selectable": selectable, "enabled": selectable && on.contains(&uid),
                 "folder": place, "source": str_of(&c, "name"), "info": info, "requires": uids_of("requires"), "conflicts": uids_of("conflicts"),
-                "removable": in_folder, "ours": ours, "reforged_only": b("reforged_only", false),
+                "removable": in_folder, "ours": ours, "shipped": str_of(&c, "kind") == "shipped", "reforged_only": b("reforged_only", false),
             });
             // (launcher 0.18.4: a vault mod as this copy unpacked it: its content hash, for the lobbies' check)
             if in_folder {
@@ -3924,6 +3937,34 @@ mod tests {
         assert!(!f.contains_key("a comment"));
     }
 
+    // (TODO 363, 364, 366, 367) the game's own "Reforged Icons", "Reforged Portraits", "Reforged Interface" and "Reforged Battlefield": in the list once the game has them, off until turned on, each by itself, then
+    // given to the game; not ones to remove
+    #[test]
+    fn shipped_mod_listed() {
+        let root = std::env::temp_dir().join(format!("sc64-shipped-mod-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("launcher")).unwrap();
+        let b = Base::light(&root);
+        assert!(player_mods(&b).is_empty(), "a game without it");
+        let d = root.join("releases").join("play").join("mods");
+        for (folder, uid) in [("Reforged-Icons", "icons-uid"), ("Reforged-Portraits", "portraits-uid"), ("Reforged-Interface", "interface-uid"), ("Reforged-Battlefield", "battlefield-uid"), ("ultra-shields-fix", "other-uid")] {
+            fs::create_dir_all(d.join(folder)).unwrap();
+            fs::write(d.join(folder).join("mod_info.lua"), format!("name = \"{}\"\nuid = \"{}\"\nversion = 1\nui_only = true\n", folder, uid)).unwrap();
+        }
+        let l = player_mods(&b);
+        assert_eq!(l.len(), 4, "{:?}", l);
+        assert_eq!((str_of(&l[1], "uid"), str_of(&l[2], "uid"), str_of(&l[3], "uid")), ("portraits-uid", "interface-uid", "battlefield-uid"));
+        assert_eq!((str_of(&l[0], "uid"), &l[0]["enabled"], &l[0]["removable"], &l[0]["info"]["location"]), ("icons-uid", &json!(false), &json!(false), &json!("/mods/Reforged-Icons")));
+        assert_eq!(l[0]["shipped"], json!(true));
+        assert!(game_args(&b).is_empty(), "off at first");
+        fs::write(settings_file(&root), r#"{"mods":["icons-uid"]}"#).unwrap();
+        assert_eq!(game_args(&b), ["--", "/reforgeduimods", "icons-uid"]);
+        fs::write(settings_file(&root), r#"{"mods":["portraits-uid"]}"#).unwrap();
+        assert_eq!(game_args(&b), ["--", "/reforgeduimods", "portraits-uid"]);
+        fs::write(settings_file(&root), r#"{"mods":["icons-uid","portraits-uid","interface-uid","battlefield-uid"]}"#).unwrap();
+        assert_eq!(game_args(&b), ["--", "/reforgeduimods", "icons-uid,portraits-uid,interface-uid,battlefield-uid"]);
+        let _ = fs::remove_dir_all(&root);
+    }
     #[test]
     fn player_mods_listed() {
         let (root, docs) = temp_project("mods", r#"{ "mods": ["test-sim-uid", "test-ui-uid", "gone-uid"] }"#);

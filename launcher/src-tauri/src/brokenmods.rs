@@ -482,6 +482,7 @@ struct Named {
 struct Said {
     named: Vec<Named>,
     on: HashMap<String, HashSet<String>>, // each mod whose hooks were read, by its folder: the game's scripts it changed
+    units: HashSet<String>,               // each mod whose units and other blueprints were read, by its folder
     began: bool,                          // a battle's interface came up, and no game of the log failed to start
     troubled: HashSet<String>,            // the files (without their folders) an error or its trace names
     mode: Option<bool>,                   // its games were Reforged ones (or not); None: not told, or both
@@ -492,6 +493,14 @@ impl Said {
     fn fine(&self, folder: &str, script: &str, own: &HashSet<String>) -> bool {
         let Some(on) = self.on.get(folder) else { return false };
         self.began && (script.is_empty() || on.contains(script)) && !self.troubled.iter().any(|f| f.ends_with(".bp") || own.contains(f) || on.iter().any(|s| last_part(s) == f))
+    }
+}
+
+impl Said {
+    // The mod was on in a battle that began, and no error is from a file it has or changed, nor from any blueprint. (A mod of units
+    // alone changes no script: its blueprints were read.)
+    fn ran(&self, folder: &str, own: &HashSet<String>) -> bool {
+        self.fine(folder, "", own) || (self.began && self.units.contains(folder) && !self.on.contains_key(folder) && !self.troubled.iter().any(|f| f.ends_with(".bp") || own.contains(f)))
     }
 }
 
@@ -656,6 +665,10 @@ fn read_log(text: &str) -> Said {
             }
             if let Some(c) = hooked.captures(l) {
                 s.on.entry(c[2].to_ascii_lowercase()).or_default().insert(c[1].to_ascii_lowercase());
+            } else if let Some((folder, _)) = l.strip_prefix("info: applying blueprint mod /mods/").and_then(|x| x.split_once('/')) {
+                if !s.units.contains(folder) {
+                    s.units.insert(folder.to_ascii_lowercase());
+                }
             } else if l == "info: moho64ui: the in-game interface is up" {
                 s.began = true;
             } else if l.starts_with("info: moho64ui: session /maps/") {
@@ -774,7 +787,8 @@ fn folder_of(dir: &Path) -> String {
     dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// Each of the player's own mods that does not work with this game gets `broken`: { why, seen } (seen: the game itself said it)
+/// Each of the player's own mods that does not work with this game gets `broken`: { why, seen } (seen: the game itself said it);
+/// one that was on in a battle of this game here that went well, as both are now, gets `worked`: true
 pub(crate) fn mark(base: &Base, list: &mut [Value]) {
     static KEPT: OnceLock<Mutex<HashMap<String, Option<(String, String)>>>> = OnceLock::new();
     let folders: HashMap<String, PathBuf> = list.iter().filter(|m| m["removable"] == json!(true)).map(|m| (str_of(m, "uid").to_string(), PathBuf::from(str_of(m, "folder")))).collect();
@@ -810,6 +824,8 @@ pub(crate) fn mark(base: &Base, list: &mut [Value]) {
             m["broken"] = json!({ "why": why, "seen": true });
             continue;
         }
+        let folder = folder_of(&dir);
+        let worked = now.iter().any(|(l, _)| l.ran(&folder, &own));
         let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
         let had = kept.lock().unwrap_or_else(|e| e.into_inner()).get(&stamp).cloned();
         let why = match had {
@@ -826,6 +842,9 @@ pub(crate) fn mark(base: &Base, list: &mut [Value]) {
             if verdict(&now, &name, &dir, &script, &own) != Ok(true) {
                 m["broken"] = json!({ "why": w, "seen": false });
             }
+        }
+        if worked && m["broken"].is_null() {
+            m["worked"] = json!(true);
         }
     }
 }
@@ -934,6 +953,12 @@ mod tests {
         assert_eq!(ask(&[&UP.replace("My Mod", "Other")], ""), Ok(false));
         assert_eq!(ask(&[&format!("{}warning: ...x\\modules\\part.lua(3): attempt to call a nil value\n", UP)], ""), Ok(false));
         assert_eq!(ask(&[&format!("{}error: moho64ui: the game did not load: x; back to the front end\n", UP)], ""), Ok(false));
+        // (the launcher's "Worked here") the mod was on, by its hooks or by its units, the battle began, and no error is from it
+        let ran = |l: &str, folder: &str| read_log(l).ran(folder, &own);
+        assert!(ran(UP, "my mod") && !ran(UP, "other") && !ran(bad, "my mod"));
+        let units = UP.replace("/mods/My Mod/hook/", "/mods/Else/hook/").replace("info: moho64ui: the in-game", "info: applying blueprint mod /mods/my mod/units/x/x_unit.bp\ninfo: moho64ui: the in-game");
+        assert!(ran(&units, "my mod"), "a mod of units alone");
+        assert!(!ran(&format!("{}warning: ...x\\units\\x\\x_unit.bp(3): x\n", units), "my mod"));
         // an old copy with the same name in another folder is not the one the log means
         assert!(verdict(&logs(&[bad]), "My Mod", Path::new("My Mod 2"), "", &own).is_ok());
     }

@@ -397,6 +397,12 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 
 /* ---- skirmish ---- */
 .play { display: grid; grid-template-columns: minmax(300px, 0.8fr) minmax(460px, 1.35fr); gap: 16px; align-items: start; }
+/* (TODO 371: the battle's own column no wider than its rows need, the rest is the list of maps'; its cards grow a little with the window) */
+@container page (min-width: 900.1px) { .play.skirmish { grid-template-columns: minmax(300px, 1fr) clamp(var(--own, 574px), 45.5cqw, 640px); } }
+.play.skirmish .filters, .l9 .filters { gap: 6px 8px; }
+.play.skirmish .filters input[type=search] { flex-basis: 120px; }
+.play.skirmish .filters select, .l9 .filters select { padding: 7px 8px; font-size: 13px; }
+.play.skirmish .map-grid { grid-template-columns: repeat(auto-fill, minmax(clamp(94px, 8cqw, 164px), 1fr)); }
 .play > .panel:first-child { position: sticky; top: 0; z-index: 1; }  /* (the maps stay in view while the options scroll) */
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .filters input { flex: 1 1 160px; }
@@ -420,6 +426,7 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
   transition: border-color 0.12s, transform 0.12s;
 }
+.map-grid .map-card { display: flex; flex-direction: column; justify-content: flex-start; }  /* (beside a card with two lines of words the picture stays at the top) */
 .map-card:hover { border-color: var(--cyan-2); transform: translateY(-2px); }
 .map-card.sel { border-color: var(--cyan); box-shadow: inset 0 0 0 1px var(--cyan); }
 .map-card.sel::after { content: "Selected"; position: absolute; top: 6px; left: 6px; padding: 1px 6px; font-family: var(--font-head); font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); background: var(--cyan); }
@@ -520,6 +527,19 @@ select:focus, input:focus { outline: none; border-color: var(--cyan); box-shadow
 .slots td { padding: 6px 6px; border-top: 1px solid var(--line); vertical-align: middle; font-size: 13.5px; }
 .slots td.spot { width: 34px; color: var(--text-3); font-family: var(--mono); }
 .slots select { width: 100%; }
+.play.skirmish .presets { gap: 6px; }
+.play.skirmish .presets .btn { padding: 7px 9px; font-size: 12px; letter-spacing: 0.05em; }
+.slots.armies th, .slots.armies td { padding-left: 4px; padding-right: 4px; }
+.slots.armies td:not(:nth-child(2)) { width: 1px; white-space: nowrap; }  /* (each as wide as what is in it; the player's name has the rest) */
+.slots.armies td.spot { padding-left: 10px; padding-right: 6px; }
+.slots.armies th:first-child { padding-left: 10px; }
+.slots.armies th { letter-spacing: 0.1em; }
+.slots.armies td select { padding-left: 9px; padding-right: 6px; font-size: 13.5px; }
+.slots.armies .factions { gap: 2px; }
+.slots.armies td.team select { width: 100%; min-width: 84px; }
+html[lang="ru"] .play.skirmish { --own: 588px; }  /* (longer names of the AIs, shorter ones of the teams) */
+html[lang="ru"] .slots.armies td.team select { min-width: 62px; }
+.slots.armies td.colour { position: relative; }
 /* The faction buttons (launcher 0.16.3, 2026-12-08): each faction's logo as a small hologram, the featured map's look
    (blue light, scanlines, a scan running through it, a projector's glow under it), lit in the faction's colour (--fc,
    D.factions) when picked. Without the logos, the letters. */
@@ -695,6 +715,7 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .share-grid .lbl { margin: 0; }
 .mod-install { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .mod-warn { margin-top: 3px; font-size: 12px; color: var(--warn); }
+.mods-cant > summary { cursor: pointer; margin-top: 6px; font-size: 12.5px; color: var(--cyan); }
 /* (0.18.0) the Mods window's Vault part, and a download's bar (there, and in the lobby's state bar) */
 .vault-row > div:first-child { min-width: 0; }
 .vault-row .row { flex: none; }
@@ -938,6 +959,12 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12
 .mp-banner.warn { border-color: rgba(255, 157, 60, 0.5); background: rgba(255, 157, 60, 0.07); box-shadow: inset 3px 0 0 var(--warn); }
 .mp-banner.warn b { color: var(--warn); }
 .mp-banner .faint { font-size: 11.5px; flex-basis: 100%; }
+.mp-banner .fd-who, .mp-banner .fd-do, .mp-banner .fd-note { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }  /* (a start refused for the game's files: whose, and what to do on which PC) */
+.mp-banner .fd-who { color: var(--text); font-weight: 600; }
+.mp-banner .fd-do { display: flex; align-items: baseline; gap: 10px; }
+.mp-banner .fd-pc { flex: none; max-width: 40%; display: flex; flex-wrap: wrap; gap: 4px; }
+.mp-banner .fd-pc .tag { text-transform: none; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.mp-banner .fd-note { font-size: 12.5px; }
 .mp-banner .extra-scd { color: var(--warn); font-weight: 600; overflow-wrap: anywhere; }
 #mpBanner .rejoin-card, #coopHub > .rejoin-card { margin-bottom: 12px; }
 .mp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
@@ -1359,13 +1386,13 @@ button.ls-spot.on { color: var(--bg-1); background: var(--cyan); border-color: v
 .um-kt { font-size: 11px; color: var(--text-3); margin: 8px 0 4px; text-transform: uppercase; letter-spacing: 0.08em; }
 .um-units { display: flex; flex-wrap: wrap; gap: 4px; }
 .um-u { position: relative; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line-2); background: var(--bg-1); cursor: pointer; display: grid; place-items: center; overflow: hidden; }
-.um-u img { width: 42px; height: 42px; display: block; }
+.um-u .holo { width: 42px; height: 42px; }
 .um-u .um-id { font-size: 9px; color: var(--text-2); word-break: break-all; padding: 2px; }
 .um-u .um-t { position: absolute; left: 0; bottom: 0; font-size: 9px; line-height: 1; padding: 2px 3px; background: rgba(var(--bg-0-rgb), 0.85); color: var(--text); font-weight: 600; }
 .um-u .um-m { position: absolute; right: 0; top: 0; font-size: 9px; font-style: normal; line-height: 1; padding: 2px 3px; background: #8a4dff; color: #fff; }
 .um-u.on { border-color: var(--mag); }
 .um-u.on::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 1px), var(--mag) 50%, transparent calc(50% + 1px)), rgba(var(--mag-rgb), 0.18); }
-.um-u.on img { filter: grayscale(0.85) brightness(0.55); }
+.um-u.on .holo { filter: grayscale(0.85) brightness(0.55); }
 .um-u:hover:not(:disabled) { border-color: var(--cyan-2); }
 .um-u:disabled { cursor: default; }
 .um-wait { display: grid; gap: 8px; justify-items: start; color: var(--text-2); padding: 6px 0 12px; }
@@ -1736,7 +1763,8 @@ tr.rs-gap td { text-align: center; color: var(--text-3); letter-spacing: 0.3em; 
 .ud-table tbody tr:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px; }
 .ud-u, .ud-name { display: flex; align-items: center; gap: 10px; min-width: 0; line-height: 1.3; }
 .ud-u { min-width: 210px; }
-.ud-u img, .ud-u i, .ud-name img, .ud-name i { width: 34px; height: 34px; flex: none; }
+.ud-u .holo, .ud-u i, .ud-name .holo, .ud-name i { width: 36px; height: 36px; flex: none; }
+.ud-name .holo { width: 56px; height: 56px; }
 .ud-card { position: sticky; top: 0; max-height: calc(100vh - 150px); overflow-y: auto; font-size: 13px; }
 .ud-card h4 { margin: 16px 0 4px; font-size: 13px; color: var(--cyan); }
 .ud-cmp { width: 100%; border-collapse: collapse; }
@@ -1755,7 +1783,7 @@ tr.rs-gap td { text-align: center; color: var(--text-3); letter-spacing: 0.3em; 
    right column counts as no height (it is often the longer one, and would stretch the chat): the page scrolls to its end. */
 .view:has(> .lobby.l9) { display: flex; flex-direction: column; }
 .view:has(> .lobby.l9) > * { flex: none; }
-.view > .lobby.l9 { display: grid; flex: 1 0 auto; grid-template-columns: minmax(0, 1fr) clamp(250px, calc(100cqw - 974px), 38cqw); gap: 14px; align-items: stretch; }
+.view > .lobby.l9 { display: grid; flex: 1 0 auto; grid-template-columns: minmax(0, 1fr) clamp(250px, calc(100cqw - 892px), 50cqw); gap: 14px; align-items: stretch; }
 .l9 > *, .l9-main > *, .l9-side > * { min-width: 0; }
 .l9-main { display: flex; flex-direction: column; gap: 14px; }
 .l9-side { display: grid; grid-auto-rows: max-content; gap: 14px; align-content: start; height: 0; }
@@ -2047,3 +2075,54 @@ html[data-theme] .avatar.off { color: var(--text); }
 .coop-head h2 { margin: 0; }
 [data-coop-lobby] .lobby-chat .chat-log { height: 180px; }
 .coop-rules .panel-body { padding-top: 16px; }
+
+/* The map symbols (symbols.js, TODO 363): dark glass, an edge lit in the faction's colour, a bright sign; the flicker of the faction buttons
+   on the row under the pointer and the one picked */
+.sym { --sc: var(--cyan); width: 30px; height: 30px; flex: none; overflow: visible; filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--sc) 75%, transparent)); }
+.s-uef { --sc: #3f8cff; } .s-cybran { --sc: #e83026; } .s-aeon { --sc: #46c85a; } .s-seraphim { --sc: #ffc533; }
+.sym .g { fill: color-mix(in srgb, var(--sc) 15%, #070c16); stroke: color-mix(in srgb, var(--sc) 68%, #fff); stroke-width: 1.5; stroke-linejoin: miter; }
+.sym .au { stroke: #ffcf55; }
+.sym .k { fill: none; stroke: color-mix(in srgb, var(--sc) 68%, #fff); stroke-width: 1.3; stroke-linecap: round; }
+.sym .w { fill: color-mix(in srgb, var(--sc) 20%, #fff); stroke: none; }
+.sym .w polyline { fill: none; stroke: color-mix(in srgb, var(--sc) 20%, #fff); stroke-linecap: round; stroke-linejoin: round; }
+.sym .h { fill: color-mix(in srgb, var(--sc) 15%, #070c16); }
+.ud-table tr:hover .sym, .ud-table tr.sel .sym, .chip:hover .sym, .chip.on .sym, .ud-table tr:hover .holo, .ud-table tr.sel .holo, .um-u:hover:not(:disabled) .holo { animation: fac-flicker 5s steps(1) infinite; }
+.ud-table tr.sel .sym, .chip.on .sym { filter: drop-shadow(0 0 4px var(--sc)); }
+.ud-name .sym { width: 38px; height: 38px; }
+.um-group .chip .sym { width: 20px; height: 20px; margin: -4px 5px -5px -4px; }
+@media (prefers-reduced-motion: reduce) { .sym, .holo { animation: none !important; } }
+/* The unit portraits (portraits.js, TODO 364): a hologram in the faction's colour on dark glass, two corners cut, fine lines across it */
+.holo { --sc: var(--cyan); --cut: 12.5%; display: block; position: relative; flex: none; filter: drop-shadow(0 0 2px color-mix(in srgb, var(--sc) 55%, transparent)); }
+.holo.s-uef { --sc: #3f8cff; } .holo.s-cybran { --sc: #e83026; } .holo.s-aeon { --sc: #46c85a; } .holo.s-seraphim { --sc: #ffc533; }
+.holo > span, .holo > span::before { clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
+.holo > span { position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--sc) 50%, #fff), color-mix(in srgb, var(--sc) 90%, #fff)); }
+.holo > span::before { content: ""; position: absolute; inset: 1.25px; background: radial-gradient(circle at 50% 55%, color-mix(in srgb, var(--sc) 30%, #0b1424), color-mix(in srgb, var(--sc) 13%, #070c16) 62%); }
+.holo > span::after { content: ""; position: absolute; inset: 1.25px; background: repeating-linear-gradient(transparent 0 1px, rgba(4, 8, 16, 0.09) 1px 2px); }
+.holo img { position: absolute; inset: 1.25px; width: calc(100% - 2.5px); height: calc(100% - 2.5px); display: block; clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
+
+/* ---- a generated map without its picture (TODO 360): a die with three small maps, see-through round it, so each theme's own colours are behind it ---- */
+.gc-noimg.gen-die, .map-card .noimg.gen-die, .pane-map.noimg.gen-die, .map-spots.gen-noimg.gen-die { background: url(media/gen-die.webp) center / contain no-repeat, radial-gradient(circle at 50% 50%, rgba(var(--cyan-rgb), 0.16), transparent 72%), var(--bg-2); }
+.pane-map.noimg.gen-die { height: 220px; align-items: end; }
+.pane-map.noimg.gen-die > span, .map-spots.gen-noimg.gen-die > span { padding: 3px 10px; color: var(--text); background: rgba(var(--bg-0-rgb), 0.78); }
+.pane-map.noimg.gen-die:has(> span) { background-position: center top, center, center; background-size: auto calc(100% - 40px), auto, auto; }
+.map-spots.gen-noimg.gen-die { align-items: end; padding-bottom: 6px; }
+
+/* ---- a lobby whose host chooses a map (TODO 371): the list over the players; with room for both, beside them ---- */
+.l9 > .lobby-maps { grid-column: 1 / -1; margin-bottom: 0; }
+.l9 .lobby-map-grid { max-height: max(300px, calc(100vh - 505px)); grid-template-columns: repeat(auto-fill, minmax(clamp(106px, 7cqw, 150px), 1fr)); }
+@container page (min-width: 980.1px) {
+  .view > .lobby.l9.choosing { grid-template-rows: max-content max-content 1fr; }
+  .l9.choosing > .l9-main { grid-row: 2 / span 2; }
+  .l9.choosing > .l9-side { grid-row: 2 / span 2; }
+  .l9.choosing.chat-side .lobby-armies { grid-row: 2 / span 2; }
+  .l9.choosing.chat-side .lobby-chat { grid-row: 2; }
+  .l9.choosing.chat-side > .l9-side { grid-row: 3; }
+}
+@container page (min-width: 1500px) {  /* (the players keep the width at which their pings, handles and menus show: 800 px inside, above) */
+  .view > .lobby.l9.choosing { grid-template-columns: 866px minmax(0, 1fr); grid-template-rows: max-content 1fr; }
+  .l9.choosing > .lobby-maps { grid-column: 2; grid-row: 1; }
+  .l9.choosing > .l9-main, .l9.choosing.chat-side > .l9-main { display: flex; grid-column: 1; grid-row: 1 / span 2; }
+  .l9.choosing.chat-side .lobby-armies { align-self: stretch; }
+  .l9.choosing > .l9-side, .l9.choosing.chat-side > .l9-side { grid-column: 2; grid-row: 2; }
+}
+.lr.open .swatch.none { display: none; }  /* (an open start has no colour: its number stands beside what it is) */

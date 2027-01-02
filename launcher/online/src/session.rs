@@ -200,8 +200,9 @@ fn traffic(link: &Link, seal: Option<&Seal>, label: &str) -> String {
         Some(c) if link.refused() > 0 => format!("{} refused ({} without a key for them, {} that did not open, {} twice or late)", link.refused(), c.no_key, c.refused, c.replayed.saturating_sub(link.copies())),
         _ => format!("{} refused", link.refused()),
     };
-    format!("relay: {}{}{}; packets: {} sent, {} received, {}", label, if link.fell_back() { ", switched to the main server" } else { "" },
-        if link.bound() { "" } else { ", which never answered" }, o, i, refused)
+    let each = link.per_player();
+    format!("relay: {}{}{}; packets: {} sent, {} received, {}{}", label, if link.fell_back() { ", switched to the main server" } else { "" },
+        if link.bound() { "" } else { ", which never answered" }, o, i, refused, if each.is_empty() { String::new() } else { format!(" (by player number {})", each) })
 }
 
 /// Runs the game to its end. `say` gets a line for each step (for the launcher's page and its log); `stop` set

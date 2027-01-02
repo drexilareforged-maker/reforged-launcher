@@ -59,7 +59,8 @@ window.UnitDb = (() => {
   }
 
   const seg = (id, choices, now) => `<div class="seg" role="group">${choices.map(([k, n]) => `<button type="button" data-ud="${id}" data-v="${k}" class="${now === k ? "on" : ""}" aria-pressed="${now === k}">${esc(n)}</button>`).join("")}</div>`;
-  const icon = (u) => (u.icon ? `<img src="${esc(u.icon)}" alt="" loading="lazy">` : `<i></i>`);
+  // (the unit's portrait, and beside it its symbol on the map in its faction's colour: symbols.js; a mod's unit has none)
+  const icon = (u) => (u.icon ? Portraits.html(u.icon, u.faction) : `<i></i>`) + (Symbols.unit(u.id, u.faction) || `<i class="sym"></i>`);
 
   function card() {
     const r = byId("reforged", st.open), v = byId("vanilla", st.open);

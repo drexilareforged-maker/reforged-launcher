@@ -430,13 +430,27 @@ window.LAUNCHER_DATA = {
   // The engine (a browser's preview only; the app reads launcher/engines/*.json). One engine,
   // fixed, by request.
   engines: [
-    { id: "fa-remaster-fork", name: "Reforged", version: "ui-114", build: "226a0261", bits: 64, default: true,
+    { id: "fa-remaster-fork", name: "Reforged", version: "ui-115", build: "a4815b4d", bits: 64, default: true,
       launches: ["skirmish", "replay", "menu", "online", "continue", "lan", "join"] },
   ],
 
   // The home page's news: the latest updates, newest first (plain facts; the patch notes below have the whole list)
   updates: [
     // (0.23.8, TODO 36: the news was stuck at 2026-12-10. Add an entry here, and its Russian lines in lang/ru.json, at every release)
+    { date: "2027-01-02", title: "Game ui-115 · launcher 0.23.26", items: [
+      "Four new mods come with the game, all off until you turn them on in Mods: Reforged Icons (map symbols), Reforged Portraits (unit portraits as holograms), Reforged Interface (panels, menus and windows) and Reforged Battlefield (planned buildings, marks and mouse pointers). They change only what you see.",
+      "In Reforged games, units in the water near a shore can be picked up by transports.",
+      "In Reforged games, a building placed under units that a transport is dropping no longer kills them. The builder waits until they have landed.",
+      "In Reforged games, extractors can upgrade by themselves: right-click Upgrade T1 or Upgrade T2 under the economy bar. Off in every new game.",
+      "Replays of Reforged games: Enter opens the chat to read what the players wrote, for games played on this PC from now on.",
+      "In Reforged games with No Rush, the clock shows the time played, and the rest of No Rush has a line of its own.",
+      "The interface can stand at the bottom, left or right again: Alt+Up and Alt+Down.",
+      "With FSR 3, selection brackets, building previews and aimed targets no longer leave dots behind when they move.",
+      "Online: a player with another edition of the game or an extra language pack is no longer refused at the start.",
+      "Launcher: units have new map symbols and portraits on the pages that show them. This belongs to the launcher, no mod needed.",
+      "Launcher: a start refused for different game files says whose files differ, which ones, and what to do on which PC.",
+      "Launcher: Skirmish and the lobby show more maps at once.",
+    ] },
     { date: "2027-01-01", title: "Game ui-114 · launcher 0.23.25", items: [
       "Campaign co-op: choose whether you all command one army together, or each player has their own commander, army and faction (UEF, Aeon or Cybran).",
       "Campaign co-op: the host sets the unit limit of a mission, from 500 to 1,500.",
@@ -725,7 +739,7 @@ window.LAUNCHER_DATA = {
   // The patch notes page: what is different from the original Supreme Commander: Forged Alliance, by area (requested:
   // the changes from the original game and the engine listed by area: engine, quality of life,
   // AI, multiplayer). Only what this build has. `who`: whose work it is (the Credits page says more).
-  version: "Launcher 0.23.25",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
+  version: "Launcher 0.23.26",  // (0.23.8: the news and this page brought up to date; 2026-12-10: 0.18.2, players' reports: Cheats in Skirmish, a teammate takes over, the LAN help; 0.18.0 the mod vault)
   changes: [
     { area: "Engine", who: "FA Remastered, and our fork of it", items: [
       ["64-bit engine", "The game runs on FA Remastered's engine instead of the 2007 one. It has no 4 GB memory limit, so long games no longer run out of memory."],
@@ -819,7 +833,7 @@ window.LAUNCHER_DATA = {
       ["Mod manager", "Install a mod by dropping its .zip or folder on the window, or from the vault in a click; remove one, and see what each needs or can't be on with. Lobbies say which games have mods, and you can hide them; a player missing a vault mod gets it from the lobby."],
       ["Connection test", "Twenty trips to the game's server before you host: how long they take, how many were lost, and what to do about a poor connection."],
       ["Discord status", "Show your Discord friends what you're doing: in a lobby, in a battle, on which map. Off unless you turn it on."],
-      ["Community links", "Ko-fi, Patreon, Discord and YouTube a click away, at the bottom of every page and on the About page."],
+      ["Community links", "Ko-fi, Patreon, Boosty, Discord and YouTube a click away, at the bottom of every page and on the About page."],
       ["Notifications and more", "A desktop notification when your lobby fills or the game starts; saved setups; password change and reset; send a crash to the developers in one click; UI mods turned on from the Mods window."],
       ["Replay details", "Each replay shows the players by side, their ratings in online games, the mods and the game version it was played on."],
       ["Old replays", "Watch gets the game version a replay was played on and uses it for that replay only (replays from ui-95 on)."],
@@ -962,6 +976,7 @@ window.LAUNCHER_DATA = {
   links: [
     { key: "kofi", name: "Ko-fi", label: "Leave a tip on Ko-fi", url: "https://ko-fi.com/reforgedprojects" },
     { key: "patreon", name: "Patreon", label: "Support on Patreon", url: "https://www.patreon.com/cw/ReforgedProjects" },
+    { key: "boosty", name: "Boosty", label: "Support on Boosty", url: "https://boosty.to/reforgedprojects" },
     { key: "discord", name: "Discord", label: "Join the Discord", url: "https://discord.gg/Jf9KnfsHf" },
     { key: "youtube", name: "YouTube", label: "Watch on YouTube", url: "https://www.youtube.com/channel/UC1tOkNCsOZBtmi5TR_DjiDg" },
   ],
