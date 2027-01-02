@@ -125,6 +125,18 @@ pub struct Online {
 }
 
 impl Online {
+    /// A game of a lobby's runs here, or starts
+    pub(crate) fn game_on(&self) -> bool {
+        self.inner.lock().unwrap().running
+    }
+
+    /// (TODO 340) The campaign mission's lobby this launcher is in
+    pub(crate) fn mission_lobby_id(&self) -> Option<u64> {
+        let s = self.inner.lock().unwrap();
+        s.lobby.as_ref().filter(|l| l["campaign"] == true)?;
+        s.member.as_ref().map(|m| m.id)
+    }
+
     pub(crate) fn clear_progress(&self) {
         self.inner.lock().unwrap().progress.clear();
     }
@@ -396,12 +408,14 @@ pub(crate) fn ok(v: Result<Value, String>) -> Value {
 pub fn online_info(app: tauri::State<'_, App>, online: tauri::State<'_, Online>) -> Value {
     let Ok(root) = root_of(&app) else { return fail("no project folder") };
     let c = config(&root);
+    let briefing = crate::briefing::pid().is_some();
     let s = online.inner.lock().unwrap();
     json!({
         "ok": true, "configured": !c.server.is_empty(), "server": c.server, "user": account(&root).map(|a| a.0),
         "lobby": s.lobby, "lines": s.lines, "running": s.running, "progress": s.progress, "phase": s.phase,
         "dev": dev_checkout(&root), "game": game_version(&root), "launcher": env!("CARGO_PKG_VERSION"),
         "member": s.member.is_some(), "me": s.member.as_ref().map(|m| m.me["id"].clone()), "chat": s.chat, "notice": s.notice, "fetched": s.fetched, "no_relay": s.no_relay,
+        "briefing": briefing,
     })
 }
 
@@ -664,6 +678,7 @@ fn start_now(root: &Path, online: &Online, lobby: Value) {
         s.running = true;
         s.stop = Some(stop.clone());
     }
+    crate::briefing::close();  // (TODO 340: after the game is said to run, so that none opens beside it)
     keep_map(root, online, &lobby, plan.replays.clone());
     let inner = online.inner.clone();
     let _ = std::thread::Builder::new().name("sc64-online-game".into()).spawn(move || {
@@ -850,6 +865,9 @@ fn enter(root: &Path, online: &Online, answer: &Value, game: Value) -> Result<Va
     }
     watch_lobby(root.to_path_buf(), online.clone(), id, answer["lobby"]["seq"].as_u64().unwrap_or(0), me["id"].as_i64().unwrap_or(-1), watch.clone());
     send_stats(root.to_path_buf(), online.clone(), id, watch);
+    if crate::briefing::pid().is_some() {
+        crate::briefing::tell(root.to_path_buf(), online.clone());
+    }
     Ok(json!({ "lobby": answer["lobby"] }))
 }
 
@@ -1430,6 +1448,7 @@ pub async fn online_rejoin(app: tauri::State<'_, App>, online: tauri::State<'_, 
             s.stop = Some(stop.clone());
             chat_line(&mut s, "info", "", "Back into the battle: your game catches up, then you play on");
         }
+        crate::briefing::close();
         keep_map(&root, &online, &lobby, plan.replays.clone());
         let inner = online.inner.clone();
         let _ = std::thread::Builder::new().name("sc64-online-rejoin".into()).spawn(move || {
@@ -1633,6 +1652,9 @@ pub async fn update_install(app: tauri::State<'_, App>, online: tauri::State<'_,
         // a program of its engines running from that very file (main.rs own_game_running)
         if online.inner.lock().unwrap().running {
             return Err("RF-403|An online game is already running here. Close it first.".into());
+        }
+        if crate::briefing::pid().is_some() {
+            return Err("RF-403|The mission's briefing is still open. Close it first.".into());
         }
         if let Some(name) = crate::own_game_running(&root) {
             return Err(format!("RF-403|{} is already running. Close it first.", name));

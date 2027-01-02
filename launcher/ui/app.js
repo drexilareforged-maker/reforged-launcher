@@ -2628,7 +2628,7 @@
   const inMission = () => inLobby() && S.online.lobby.campaign === true && !!window.Coop;
   const onlinePage = () => S.view === "multiplayer" || (S.view === "campaign" && !!window.Coop && Campaign.tab() === "coop");
   // (the server's list: the missions' lobbies apart from the battles', and whether it has such lobbies at all)
-  const takeLobbies = (r) => { S.missionServer = r.campaign === true; S.missions = (r.lobbies || []).filter((g) => g.campaign === true); return (r.lobbies || []).filter((g) => g.campaign !== true); };
+  const takeLobbies = (r) => { S.missionServer = r.campaign === true; S.missionEach = r.campaign_each === true; S.missions = (r.lobbies || []).filter((g) => g.campaign === true); return (r.lobbies || []).filter((g) => g.campaign !== true); };
   // (a saved online game's seats in a line: "Alice, Bob and 1 AI")
   const seatLinks = (o) => {
     const ais = (o.seats || []).filter((x) => x.kind === "ai").length;
@@ -2727,8 +2727,9 @@
     if (st.slots.filter((x) => x.kind === "player" || x.kind === "ai").length < 2) out.push(l.campaign ? "A mission together needs two players at least." : "A battle needs two armies: add an AI or wait for a player.");
     // (TODO 265: a mission's lobby: whose launcher or game is too old, and who of a saved one is missing; the server refuses the start as well)
     if (l.campaign) {
-      l.members.filter((m) => m.campaign_old).forEach((m) => out.push(`${m.name}'s launcher is too old for a mission together: it needs an update.`));
-      l.members.filter((m) => m.build_old).forEach((m) => out.push(`${m.name}'s game is too old for a mission together: it needs version ui-${Coop.FIRST_BUILD} or newer.`));
+      const need = Coop.needs(l);  // (TODO 340: an army each, or a higher unit limit, needs newer ones)
+      l.members.filter((m) => m.campaign_old).forEach((m) => out.push(`${m.name}'s launcher is too old for ${need.what}: it needs an update.`));
+      l.members.filter((m) => m.build_old).forEach((m) => out.push(`${m.name}'s game is too old for ${need.what}: it needs version ui-${need.build} or newer.`));
       if (st.resume) st.slots.filter((x) => x.kind === "player" && !x.user).forEach((x) => out.push(`${x.seat_name || "?"} isn't here: a saved mission goes on with the players who began it.`));
     }
     // (lobby8: who lacks the map or a mod, by name, before the general "waiting")
@@ -3834,7 +3835,7 @@
     const o = await Api.onlineInfo();
     syncPlayerName(o);
     let lobbies = S.onlineLobbies;
-    const missionsWas = JSON.stringify([S.missions, S.missionServer]);
+    const missionsWas = JSON.stringify([S.missions, S.missionServer, S.missionEach]);
     const errorWas = S.lobbiesError;
     // (the lobby list from the server every 3 s at most; this copy's own lobby is followed by the launcher itself; 0.17:
     // also while the player browses the list from their lobby. A list that can't be had keeps the last one, and says why.)
@@ -3873,7 +3874,7 @@
       });
     }
     const wasLobby = inLobby() && !S.mpBrowse;
-    const changed = JSON.stringify([o, lobbies]) !== JSON.stringify([S.online, S.onlineLobbies]) || errorWas !== S.lobbiesError || missionsWas !== JSON.stringify([S.missions, S.missionServer]);
+    const changed = JSON.stringify([o, lobbies]) !== JSON.stringify([S.online, S.onlineLobbies]) || errorWas !== S.lobbiesError || missionsWas !== JSON.stringify([S.missions, S.missionServer, S.missionEach]);
     // (lobby6, PR-109: nothing changed but the games list: only the lobby page's panel is drawn again, not the whole lobby)
     const listOnly = changed && JSON.stringify(o) === JSON.stringify(S.online) && errorWas === S.lobbiesError;
     // (a game that ended: its replay is in the lists now)
@@ -3953,7 +3954,7 @@
     } else if (what && what.mission) {
       // (coop.js: a campaign mission for two to four players; server/src/mission.rs)
       const h = what.mission;
-      r = await Api.onlineHost(Object.assign({ campaign: true, name: `${S.online.user}'s mission`, map: h.mission, locked: h.locked, spots: h.seats, setup: { options: { Difficulty: h.level } }, faction: h.faction }, game));
+      r = await Api.onlineHost(Object.assign({ campaign: true, name: `${S.online.user}'s mission`, map: h.mission, locked: h.locked, spots: h.seats, setup: { options: Object.assign({ Difficulty: h.level }, h.options) }, faction: h.faction }, game));
     } else if (what === "host" || what === "hostAnyway") {
       // (launcher 0.12.0: the connection tested first, unless it was in the last ten minutes; a poor one is said, with
       // Host anyway)
@@ -7080,7 +7081,8 @@
   }
   // ---- (coop.js, TODO 265) Campaign > Co-op: a mission for several players ----
   if (window.Coop) {
-    Coop.init({ S, Api, render, plainError, preview, putHtml, nameIn, chatName, codeBox, flagOf, memberNeeds, gameServerHtml, lobbyProblems, lobbyMissing, lobbyHost, lobbyChange, onlineDo, inLobby, inMission, buildNo,
+    Coop.init({ S, Api, render, plainError, preview, putHtml, nameIn, chatName, codeBox, flagOf, memberNeeds, gameServerHtml, lobbyProblems, lobbyMissing, lobbyHost, lobbyChange, onlineDo, inLobby, inMission, buildNo, toast, refreshOnline,
+      engineFor: canDo,
       onPage: onlinePage, gameReady: () => ready(onlineEngine()), chatPanel: (l) => lobbyChatPanel(S.online, l, []), rejoinHtml, saves: () => ours(S.saves).filter((r) => r.online), seats: seatLinks });
   }
   // ---- (launcher 0.23.3, pg-launcher) the survival playground under the Reforged Survival tab: playground.js draws the cards and starts the games ----

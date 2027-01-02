@@ -492,7 +492,7 @@ pub fn save_sidecar(lobby: &Value, saved_by: &Value, label: &str, build: &str, g
     let setup = &lobby["setup"];
     let names: HashMap<i64, String> = lobby["members"].as_array().cloned().unwrap_or_default().iter()
         .filter_map(|m| Some((m["id"].as_i64()?, m["name"].as_str()?.to_string()))).collect();
-    let mission = setup["options"]["ReforgedCoop"] == "shared";
+    let mission = matches!(setup["options"]["ReforgedCoop"].as_str(), Some("shared" | "on"));
     let mut seats = Vec::new();
     for s in setup["slots"].as_array().cloned().unwrap_or_default() {
         let kind = s["kind"].as_str().unwrap_or("open");
@@ -502,7 +502,7 @@ pub fn save_sidecar(lobby: &Value, saved_by: &Value, label: &str, build: &str, g
         // (the army's owner in the game: the save's own seat when this game was itself resumed, else who sat there)
         let owner = s["seat_of"].as_i64().or(s["user"].as_i64());
         // (whoever played it left during the battle, or nobody sat in it when this game resumed: the AI's now)
-        // (TODO 265: but a mission's players share its one army: no AI takes anybody's place, and the save goes on with all of them)
+        // (TODO 265: but in a mission no AI takes anybody's place, in an army together or of their own, and the save goes on with all of them)
         let left = !mission && s["user"].as_i64().map_or(true, |u| gone.contains(&u));
         let mut seat = serde_json::json!({ "spot": s["spot"], "faction": s["faction"], "team": s["team"], "color": s["color"] });
         if kind == "player" && !left {
@@ -1114,7 +1114,7 @@ fn kill(pid: u32) {
 mod tests {
     use super::*;
 
-    // (TODO 265) A mission's players share its army: one who left keeps their seat in the save, where a battle's goes to an AI
+    // (TODO 265) In a mission one who left keeps their seat in the save, where a battle's goes to an AI; with an army each too (TODO 340)
     #[test]
     fn a_missions_save_keeps_all_its_players() {
         use serde_json::json;
@@ -1122,7 +1122,9 @@ mod tests {
             { "spot": 1, "kind": "player", "user": 1 }, { "spot": 2, "kind": "player", "user": 2, "seat_name": "Bob" }, { "spot": 3, "kind": "open" }] } });
         let gone = HashSet::from([2]);
         let seats = |o: Value| save_sidecar(&lobby(o), &json!({ "name": "Alice" }), "s", "ui-110", &gone)["seats"].as_array().unwrap().iter().map(|s| (s["kind"].clone(), s["user"].clone(), s["name"].clone())).collect::<Vec<_>>();
-        assert_eq!(seats(json!({ "ReforgedCoop": "shared" }))[1], (json!("player"), json!(2), json!("Bob")));
+        for way in ["shared", "on"] {
+            assert_eq!(seats(json!({ "ReforgedCoop": way }))[1], (json!("player"), json!(2), json!("Bob")));
+        }
         assert_eq!(seats(json!({}))[1].0, json!("ai"));
         assert_eq!(seats(json!({ "ReforgedCoop": "shared" })).len(), 2);
     }

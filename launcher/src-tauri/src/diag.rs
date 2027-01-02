@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SITE: &str = "https://reforgedalliance.com";
@@ -422,6 +422,40 @@ fn space_verdict(free: Option<u64>, at: &Path, need: u64) -> Result<(), String> 
     }
 }
 
+// (0.23.25, TODO 338) A download that breaks off goes on by itself on the same route, from where it stopped, as long as each try
+// brings AGAIN_BYTES more; until now each route had one try and the player had to press again. A line that is gone for a moment
+// after such a break is waited for (AGAIN_WAITS). Server 0.9.10, the website and GitHub send the rest; an older server the whole
+// file again, which then brings no more than before and ends this.
+const AGAIN_BYTES: u64 = 1 << 20;
+const AGAIN_MOST: u32 = 60;
+const AGAIN_WAITS: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
+
+/// `one`: a try of the download into `part`, Ok or the coded error
+fn going_on(part: &Path, waits: &[Duration], say: &mut dyn FnMut(&str), one: &mut dyn FnMut() -> Result<[u8; 32], String>) -> Result<[u8; 32], String> {
+    let have = || fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let (mut again, mut missed) = (0, 0);
+    loop {
+        let before = have();
+        let err = match one() {
+            Ok(sha) => return Ok(sha),
+            Err(e) => e,
+        };
+        let code = code_of(&err).unwrap_or("").to_string();
+        if code == "RF-301" && again < AGAIN_MOST && have() >= before + AGAIN_BYTES {
+            again += 1;
+            missed = 0;
+            say(&format!("broke off at {} bytes, going on ({})", have(), again));
+            std::thread::sleep(waits.first().copied().unwrap_or_default());
+        } else if again > 0 && missed < waits.len() && (code == "RF-301" || code == "RF-202") {
+            say(&format!("the line is gone ({}), waiting for it", code));
+            std::thread::sleep(waits[missed]);
+            missed += 1;
+        } else {
+            return Err(err);
+        }
+    }
+}
+
 /// A file the signed manifest names, downloaded over the routes (the one that gave the manifest first, then the others
 /// in order), each copy checked by its SHA-256 and size; a part that broke off is carried on by the next try
 pub fn download_entry(root: &Path, routes: &[Route], first: usize, e: &update::Entry, to: &Path, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<(), String> {
@@ -435,7 +469,8 @@ pub fn download_entry(root: &Path, routes: &[Route], first: usize, e: &update::E
     for i in order {
         let Some(r) = routes.get(i) else { continue };
         let t0 = Instant::now();
-        let got = r.api.download_from(&r.file_path(&e.file), None, to, true, progress);
+        let got = going_on(&to.with_extension("part"), &AGAIN_WAITS, &mut |what| log(root, &format!("{} from route {}: {}", e.file, r.name, what)),
+                           &mut || r.api.download_from(&r.file_path(&e.file), None, to, true, &mut *progress));
         let ms = t0.elapsed().as_millis() as u64;
         let err = match got {
             Ok(sha) => {
@@ -681,15 +716,23 @@ pub fn own_fetch(url: &str, to: &Path) -> Result<(), String> {
 // --- a launch, watched ---
 
 struct Launched {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     at: Instant,
     log: Option<PathBuf>,
 }
 
 static LAUNCHED: Mutex<Option<Launched>> = Mutex::new(None);
 
-pub fn keep_launch(child: Child, log: Option<PathBuf>) {
+pub fn keep_launch(child: Arc<Mutex<Child>>, log: Option<PathBuf>) {
     *LAUNCHED.lock().unwrap() = Some(Launched { child, at: Instant::now(), log });
+}
+
+/// This launcher closes it itself (briefing.rs): its end is no fault to tell
+pub fn forget_launch(child: &Arc<Mutex<Child>>) {
+    let mut g = LAUNCHED.lock().unwrap();
+    if g.as_ref().is_some_and(|l| Arc::ptr_eq(&l.child, child)) {
+        *g = None;
+    }
 }
 
 /// The code a game's log and its exit code say: RF-505 a map the game can't read, RF-504 the graphics card or driver
@@ -744,7 +787,8 @@ pub async fn launch_watch(app: tauri::State<'_, App>) -> Result<Value, String> {
         let (done, at, log_path) = {
             let mut g = LAUNCHED.lock().unwrap();
             let Some(l) = g.as_mut() else { return Ok(json!({ "ok": true, "none": true })) };
-            (l.child.try_wait().ok().flatten(), l.at, l.log.clone())
+            let exit = l.child.lock().unwrap().try_wait().ok().flatten();
+            (exit, l.at, l.log.clone())
         };
         if let Some(status) = done {
             let text = log_path.as_deref().map(|p| crate::tail(p, 64 * 1024)).unwrap_or_default();
@@ -1554,6 +1598,74 @@ mod tests {
         let e = space_verdict(Some(1000), &root, space_needed("game", 13_000_000, 0)).unwrap_err();
         assert!(e.starts_with("RF-303|needs ") && e.contains("free"), "{}", e);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // (0.23.25, TODO 338) a line that breaks every 3 MB, and is gone for a moment twice: the file comes whole in one go, each
+    // byte once; where nothing more comes, the error is given at once
+    #[test]
+    fn a_broken_download_goes_on_by_itself() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        let file: Vec<u8> = (0..10_000_001u32).map(|i| (i * 31 % 251) as u8).collect();
+        let sha = <sha2::Sha256 as sha2::Digest>::digest(&file).to_vec();
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        // each connection: the bytes sent before it is cut (0: cut before an answer); whether the rest of a file is given
+        let serve = |cuts: Vec<usize>, parts: bool| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            let (file, asked) = (file.clone(), asked.clone());
+            std::thread::spawn(move || {
+                for cut in cuts {
+                    let (mut s, _) = l.accept().unwrap();
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    let mut from = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break; }
+                        if let Some(v) = line.to_ascii_lowercase().trim().strip_prefix("range: bytes=") { from = v.trim_end_matches('-').parse().unwrap(); }
+                    }
+                    asked.lock().unwrap().push(from.to_string());
+                    if cut == 0 { continue; }
+                    if !parts { from = 0; }
+                    let head = if from > 0 { format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\n", from, file.len() - 1, file.len()) } else { "HTTP/1.1 200 OK\r\n".to_string() };
+                    let _ = s.write_all(format!("{}Content-Length: {}\r\n\r\n", head, file.len() - from).as_bytes());
+                    let _ = s.write_all(&file[from..(from + cut).min(file.len())]);
+                    let _ = s.flush();
+                }
+            });
+            Api::new(&format!("http://127.0.0.1:{}", port), "").unwrap()
+        };
+        let dir = std::env::temp_dir().join(format!("sc64-goes-on-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (to, part) = (dir.join("g.zip"), dir.join("g.part"));
+        let w = [Duration::from_millis(5), Duration::from_millis(10), Duration::from_millis(10)];
+        let mut said = Vec::new();
+        let api = serve(vec![3_000_000, 0, 3_000_000, 0, 0, 3_000_000, usize::MAX / 4], true);
+        let got = going_on(&part, &w, &mut |s| said.push(s.to_string()), &mut || api.download_from("/f", None, &to, true, &mut |_, _| {})).unwrap();
+        assert_eq!(got.to_vec(), sha);
+        assert!(fs::read(&to).unwrap() == file && !part.exists());
+        assert_eq!(*asked.lock().unwrap(), ["0", "3000000", "3000000", "6000000", "6000000", "6000000", "9000000"], "{:?}", said);
+        assert_eq!(said.iter().filter(|s| s.contains("going on")).count(), 3, "{:?}", said);
+        // a server that gives the whole file again each time: a second try that brings no more, then the error, the part kept
+        fs::remove_file(&to).unwrap();
+        asked.lock().unwrap().clear();
+        let api = serve(vec![3_000_000; 9], false);
+        let e = going_on(&part, &w, &mut |_| {}, &mut || api.download_from("/f", None, &to, true, &mut |_, _| {})).unwrap_err();
+        assert_eq!(code_of(&e), Some("RF-301"), "{}", e);
+        assert_eq!(asked.lock().unwrap().len(), 5, "one, one more that brought nothing, and the three waits");
+        assert!(part.exists() && !to.exists());
+        // a route that gives little or nothing is left at once
+        fs::remove_file(&part).unwrap();
+        for cut in [0, 16_384] {
+            asked.lock().unwrap().clear();
+            let api = serve(vec![cut; 3], true);
+            let e = going_on(&part, &w, &mut |_| {}, &mut || api.download_from("/f", None, &to, true, &mut |_, _| {})).unwrap_err();
+            assert!(matches!(code_of(&e), Some("RF-301") | Some("RF-202")), "{}", e);
+            assert_eq!(asked.lock().unwrap().len(), 1, "{}", cut);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

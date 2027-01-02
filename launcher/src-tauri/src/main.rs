@@ -18,6 +18,7 @@
 // manifest writes only inside the project folder; no shell; the UI is inside the exe and only it can call.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod briefing;
 mod brokenmods;
 mod catalog;
 mod chat;
@@ -63,6 +64,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -238,7 +240,9 @@ fn program_running(procs: &[(String, u32)], name: &str, exe: &Path) -> bool {
 
 // This install's own game running now: the name of the first of its engines whose program (that file) runs
 pub(crate) fn own_game_running(root: &Path) -> Option<String> {
-    let procs = processes();
+    // (TODO 340: a mission's briefing that this launcher opened is no game)
+    let briefing = briefing::pid();
+    let procs: Vec<(String, u32)> = processes().into_iter().filter(|(_, pid)| Some(*pid) != briefing).collect();
     let base = Base::now(root);
     for m in engine_manifests(root).into_iter().filter_map(|(_, m)| m.ok()) {
         let p = str_of(&m, "process").to_string();
@@ -1410,6 +1414,11 @@ fn plan(base: &Base, m: &Value, kind_name: &str, config: &Value) -> Result<Plan,
         }
         v.set("campaign", c.to_string());
     }
+    if kind_name == "briefing" {
+        let (mission, faction) = briefing::asked(str_of(config, "mission"), config["faction"].as_u64().unwrap_or(1))?;
+        v.set("mission", mission);
+        v.set("faction", faction);
+    }
     let session_file = (str_of(kind, "takes") == "gameconfig")
         .then(|| base.root.join("play").join("sessions").join(format!("session_{}.lua", base.stamp)));
     if let Some(s) = &session_file {
@@ -1965,7 +1974,7 @@ fn shown_command_of(program: &Path, args: &[String]) -> String {
 }
 
 #[tauri::command]
-fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
+fn launch(app: tauri::State<'_, App>, online: tauri::State<'_, online::Online>, config: Value, session: String) -> Value {
     let Some(root) = app.root.clone() else {
         return fail("The project folder was not found (set SC64_PROJECT to it).");
     };
@@ -1976,6 +1985,11 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     // of the same program name from another folder (another copy, a test or a development build) doesn't stop it
     if let Some(other) = own_game_running(&root) {
         return fail(format!("{} is already running. Close it first.", other));
+    }
+    // (TODO 340: a briefing still open makes room for the game)
+    let is_briefing = kind_of(&config) == "briefing";
+    if !is_briefing {
+        briefing::close();
     }
     // (fix-launcher2, item 28: a generated map made as this game build's marker rule says, as it is for every player; mapgen.rs.
     // TODO 253: before the plan, which names the folders the start finds)
@@ -2024,10 +2038,15 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     cmd.creation_flags(DETACHED_PROCESS);
-    match cmd.spawn() {
+    let mut spawn = || cmd.spawn().map_err(|e| format!("RF-502|{} did not start: {}", name, e));
+    let started = if is_briefing { briefing::start(|| online.game_on(), spawn) } else { spawn().map(|c| Arc::new(Mutex::new(c))) };
+    match started {
         Ok(child) => {
             // (launcher 0.18.3: watched for a few seconds, launch_watch: a game that ends at once says why)
-            let pid = child.id();
+            let pid = child.lock().unwrap().id();
+            if is_briefing {
+                briefing::follow(root.clone(), online.inner().clone(), child.clone());
+            }
             diag::log(&root, &format!("{} started ({}), pid {}", name, kind_of(&config), pid));
             diag::keep_launch(child, p.log.clone());
             json!({
@@ -2035,7 +2054,7 @@ fn launch(app: tauri::State<'_, App>, config: Value, session: String) -> Value {
                 "session": p.session_file.map(|s| s.display().to_string()), "log": p.log.map(|l| l.display().to_string()),
             })
         }
-        Err(e) => fail(format!("RF-502|{} did not start: {}", name, e)),
+        Err(e) => fail(e),
     }
 }
 
@@ -3300,8 +3319,13 @@ fn main() {
                                                  communityvault::cv_info, communityvault::cv_status, communityvault::cv_mods, communityvault::cv_lookup,
                                                  communityvault::cv_mine, communityvault::cv_report, communityvault::cv_counter, communityvault::cv_withdraw,
                                                  communityvault::cv_admin, communityvault::cv_mod_get, communityvault::cv_mod_share])
-        .run(tauri::generate_context!())
-        .expect("the launcher's window could not be opened");
+        .build(tauri::generate_context!())
+        .expect("the launcher's window could not be opened")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                briefing::close(); // (TODO 340: what this launcher opened goes with it)
+            }
+        });
 }
 
 #[cfg(test)]
@@ -3991,6 +4015,20 @@ mod tests {
         }
         for bad in ["", "load", "new; del", "/map X1CA_001"] {
             assert!(plan(&b, &m, "campaign", &json!({ "campaign": bad })).is_err(), "{}", bad);
+        }
+    }
+
+    // (TODO 340) A mission's briefing alone: the mission and the faction, nothing else; the scripts' own arguments stay behind them
+    #[test]
+    fn briefing_plans() {
+        for id in ["fa-remaster-fork", "fa-remaster-fork-test"] {
+            let m = find_engine(&project(), id).unwrap();
+            let p = plan(&base(), &m, "briefing", &json!({ "mission": "X1CA_004", "faction": 3, "size": "1600x900" })).unwrap();
+            assert!(p.args.ends_with(&["--window", "--size", "1600x900", "--briefing", "X1CA_004", "--briefing-faction", "3"].map(String::from)), "{:?}", p.args);
+            assert!(p.session_file.is_none() && !p.args.contains(&"--".to_string()));
+            for bad in [json!({ "mission": "X1CA_009" }), json!({ "mission": "X1CA_001", "faction": 4 }), json!({})] {
+                assert!(plan(&base(), &m, "briefing", &bad).is_err(), "{}", bad);
+            }
         }
     }
 

@@ -2035,6 +2035,7 @@ html[data-theme] .avatar.off { color: var(--text); }
 .coop-big .coop-pic { height: min(300px, 34vh); margin-bottom: 12px; }
 .coop-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 34px; margin-bottom: 8px; font-size: 13.5px; }
 .coop-line .lbl { min-width: 110px; }
+.coop-own { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 4px 0 6px; font-size: 13px; }
 .coop-go { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-top: 14px; }
 .coop-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .coop-row .coop-pic { flex: none; width: 74px; height: 48px; font-size: 18px; }
